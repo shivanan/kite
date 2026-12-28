@@ -24,12 +24,14 @@ interface Thread {
   accountTone: string;
   /** Such as "7 emails · 8 attachments · 5 people". */
   counts: string;
+  /** How many senders' pictures are held back. */
+  blocked: number;
   files: Attachment[];
   messages: Message[];
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const list = $<HTMLUListElement>("list");
+const list = $("list");
 const reader = $<HTMLIFrameElement>("reader");
 const strip = new Strip((index) => jumpTo(index));
 const rail = new Rail((index) => jumpTo(index));
@@ -117,9 +119,9 @@ function setRows(next: Row[], keepPlace: boolean, hold = false) {
   const shown = new Set(rows.map((r) => r.id));
   for (const id of elements.keys()) if (!shown.has(id)) elements.delete(id);
   for (const id of picked.keys()) if (!shown.has(id)) picked.delete(id);
-  list.replaceChildren(...drawAll());
+  $("rows").replaceChildren(...drawAll());
   drawPicked();
-  if (searchNote || !rows.length) list.append(el("li", "k-note", searchNote || nothing()));
+  if (searchNote || !rows.length) $("rows").append(el("li", "k-note", searchNote || nothing()));
   const element = mark();
   if (!keepPlace) list.scrollTop = 0;
   // New mail above must not push what you're looking at off the screen.
@@ -340,7 +342,8 @@ function drawSubject(thread: Thread) {
   subject.title = subject.textContent;
   $("about-account").textContent = thread.account;
   $("about-account").className = `k-chip k-tone-${thread.accountTone}`;
-  $("about-counts").textContent = thread.counts;
+  $("about-counts").textContent = thread.counts + (thread.blocked ? ` · pictures from ${count(thread.blocked, "sender")} hidden` : "");
+  $("show-pictures").hidden = !thread.blocked;
 }
 
 async function showDraft(id: number, draft: Draft) {
@@ -404,8 +407,6 @@ function jumpTo(index: number) {
 
 // Kite's own buttons inside the email page
 void listen<string>("page-action", ({ payload }) => {
-  const id = rows[selected]?.id;
-  if (payload === "images") void attempt(async () => (await invoke("allow_images", { id }), await show()));
   const file = rail.files[Number(/^file\/(\d+)$/.exec(payload)?.[1])];
   if (!file) return;
   rail.activate(file);
@@ -842,7 +843,7 @@ const openStatus = () =>
 
 const both: Command["where"] = ["list", "reader"];
 /** A screenful of the list, keeping one row in sight. */
-const page = () => Math.max(1, Math.floor(list.clientHeight / (mark()?.offsetHeight || 52)) - 1);
+const page = () => Math.max(1, Math.floor(list.clientHeight / (mark()?.offsetHeight || 56)) - 1);
 const goTo = (label: string) => () => go({ label });
 
 const group = (name: string, list: Omit<Command, "group">[]): Command[] => list.map((c) => ({ ...c, group: name }));
@@ -1012,6 +1013,12 @@ function searchFor(query: string) {
 const answerOrEdit = () => (current()?.draft ? openCurrent() : answer("replyAll")());
 
 $("back").onclick = () => (document.body.classList.contains("writing-new") ? void composer.close() : leave());
+$("show-pictures").onclick = () =>
+  void attempt(async () => {
+    await invoke("allow_images", { id: rows[selected]?.id });
+    await show();
+    reader.focus();
+  });
 $("do-archive").onclick = () => void act({ kind: "archive" }, "Archived");
 $("do-delete").onclick = () => void act({ kind: "trash" }, "Moved to bin");
 $("do-label").onclick = () => void labelPicker();

@@ -19,8 +19,6 @@ pub struct View<'a> {
     pub me: &'a [String],
     pub files: &'a [Listed],
     pub show_images: bool,
-    /// How many senders' pictures are held back.
-    pub blocked: usize,
     /// Links to this address are Kite's own buttons. It holds a secret, so no email can make one.
     pub actions: &'a str,
     /// A paperclip, as a `data:` address.
@@ -72,12 +70,7 @@ pub fn thread_page(messages: &[StoredMail], view: &View) -> String {
     if let Some(last) = cards.last_mut().filter(|_| messages.len() > 1) {
         *last = format!("<div class=\"kite-last\">{last}</div>");
     }
-    let blocked = match view.blocked {
-        0 => String::new(),
-        n => format!("<div class=\"kite-blocked\"><span>Pictures from {} are hidden.</span><a target=\"_top\" href=\"{}images\">Always show from {}</a></div>",
-            plural(n, "sender", "senders"), view.actions, if n == 1 { "this sender" } else { "these senders" }),
-    };
-    page(&format!("<main>{blocked}{}</main><i id=\"kite-end\"></i>", cards.concat()), view.show_images, view.clip, "")
+    page(&format!("<main>{}</main><i id=\"kite-end\"></i>", cards.concat()), view.show_images, view.clip, "")
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -330,10 +323,10 @@ mod tests {
         let messages = [StoredMail { id: 1, unread: false, mail, file_ids: vec![] }];
         let file = |name: &str, hidden| Listed { id: Some(1), url: None, name: name.into(), kind: "pdf", size: Some(1500), version: 1, message: 0, hidden };
         let files = [file("logo.png", true), file("a&b.pdf", false)];
-        let view = View { files: &files, actions: "https://kite.invalid/secret/", blocked: 1, ..View::default() };
+        let view = View { files: &files, actions: "https://kite.invalid/secret/", ..View::default() };
         let page = thread_page(&messages, &view);
         assert!(page.contains("secret/file/1\"") && page.contains("a&amp;b.pdf</span><small>2 KB") && !page.contains("logo.png"));
-        assert!(counts(&messages, &files).starts_with("1 email · 1 attachment · ") && page.contains("Pictures from 1 sender are hidden") && !page.contains("<b>Lee"));
+        assert!(counts(&messages, &files).starts_with("1 email · 1 attachment · ") && !page.contains("<b>Lee"));
         assert!(page.contains("<div class=\"kite-mail kite-paper\" id=\"kite-0\"><p>new</p><details"), "only the quote needs white paper");
         assert!(page.contains("<div class=\"kite-paper\" data-theme=\"light\"><div class=\"gmail_quote\">"));
         assert!(!print_page(&messages, false).contains("<details"));

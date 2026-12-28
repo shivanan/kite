@@ -330,6 +330,8 @@ pub struct ThreadView {
     account_tone: &'static str,
     /// Such as "7 emails · 8 attachments · 5 people".
     counts: String,
+    /// How many senders' pictures are held back.
+    blocked: usize,
     /// In the order the page shows them.
     messages: Vec<MessageView>,
     /// Oldest first.
@@ -391,7 +393,7 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
     let subject = thread.messages.first().map(|m| m.mail.subject.clone()).unwrap_or_default();
     let (files, now) = (attachments::list(&thread.messages), now());
     let view = View {
-        me: &me, files: &files, show_images: blocked == 0, blocked, now,
+        me: &me, files: &files, show_images: blocked == 0, now,
         actions: &app.actions, clip: app.symbols.get("clip").map_or("", String::as_str),
     };
     let html = thread_page(&thread.messages, &view);
@@ -416,7 +418,7 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
             file,
         }
     }).collect();
-    Ok(ThreadView { html, subject, account, account_tone: people::account_tone(at), counts, messages, files })
+    Ok(ThreadView { html, subject, account, account_tone: people::account_tone(at), counts, blocked, messages, files })
 }
 
 /// How many conversations are in the list on screen.

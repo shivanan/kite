@@ -23,9 +23,9 @@ export function showSheet(commands: Command[]) {
     dialog.close();
   };
   dialog.onclick = (e) => e.target === dialog && dialog.close();
-  dialog.onclose = () => focus?.focus();
+  dialog.onclose = () => focus?.focus({ preventScroll: true });
   document.getElementById("sheet-close")!.onclick = () => dialog.close();
   dialog.showModal();
   dialog.scrollTop = 0;
-  document.getElementById("sheet-groups")!.focus();
+  document.getElementById("sheet-groups")!.focus({ preventScroll: true });
 }
