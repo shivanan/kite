@@ -2,7 +2,7 @@
 
 A fast, local, keyboard-driven Gmail client. See [the plan](docs/PLAN.md).
 
-**Status:** build step 3, acting. You can read, search, archive, label, bin, write and send. With accounts connected, all of this changes your real mail: even looking at an email for a second marks it read in Gmail.
+**Status:** build step 4, extras. You can read, search, archive, label, bin, write, send, snooze, schedule emails, set reminders, use snippets and split the inbox. With accounts connected, all of this changes your real mail: even looking at an email for a second marks it read in Gmail.
 
 ## Run it
 ```
@@ -14,7 +14,11 @@ Accounts you signed in to with `risk_check` appear under **Add account**. Connec
 
 Keys: `Cmd+K` lists every command. `Z` undoes the last action, including a send within 10 seconds. See [all shortcuts](docs/SHORTCUTS.md).
 
-Actions work offline and reach Gmail when you're back online. Emails you are writing stay on this computer until you send them.
+Actions work offline and reach Gmail when you're back online. Emails you are writing stay on this computer until you send or schedule them.
+
+Closing the window keeps Kite running, so snoozed and scheduled mail is on time. Click it in the Dock to bring it back; `Cmd+Q` quits. Whatever came due while Kite was closed or the Mac was asleep happens once Kite is running and online again. Snoozed mail has the label `Kite/Snoozed` in Gmail. Use Kite on one computer only: a second one has no timers, so it would return snoozed mail at once.
+
+The inbox starts split into Important and Other. Use `Cmd+K` to add a part, such as `from:@company.com`, or to remove one. Without parts, it is one list again.
 
 Search understands `from:`, `to:`, `subject:`, `is:unread`, `is:starred`, `in:inbox`, `in:sent`, `has:attachment` and quotes offline. Gmail answers everything else.
 
@@ -22,7 +26,8 @@ Mail is kept in `~/Library/Application Support/kite`.
 
 ## Test it
 ```
-cargo test --workspace      # login, sync, search, actions, sending, email sanitising
+cargo test --workspace      # login, sync, search, actions, sending, snooze, email sanitising
+bun test ui                 # understanding times such as "3pm friday"
 ./scripts/window-test.sh    # real key presses in a real window; needs an unlocked screen
 KITE_DEMO=20000 ./scripts/window-test.sh
 cargo run --release -p kite-core --example speed_check   # 100,000 messages

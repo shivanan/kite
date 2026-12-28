@@ -29,6 +29,14 @@ export function chord({ key, code, meta, ctrl, alt, shift }: Key): string {
   return [meta && "cmd", ctrl && "ctrl", alt && "alt", showShift && "shift", name].filter(Boolean).join("+");
 }
 
+/** Focus has just left the email, but this key was still caught there. Give it to whatever has focus now. */
+function replay({ key, meta, ctrl, alt, shift, repeat }: Key) {
+  const target = document.activeElement ?? document.body;
+  const event = new KeyboardEvent("keydown", { key, metaKey: meta, ctrlKey: ctrl, altKey: alt, shiftKey: shift, repeat, bubbles: true, cancelable: true });
+  // Made-up key presses don't type anything by themselves.
+  if (target.dispatchEvent(event) && key.length === 1 && !meta && !ctrl) document.execCommand("insertText", false, key);
+}
+
 /**
  * One stream of key presses, wherever focus is. Presses inside the email frame never
  * reach this page, so they arrive from the native side (see reader_keys.rs) instead.
@@ -42,8 +50,9 @@ export async function onKey(reader: HTMLIFrameElement, handle: (chord: string, t
     if (handle(chord(key), key)) e.preventDefault();
   });
   const reading = () => document.activeElement === reader;
-  await listen<Key>("reader-key", ({ payload }) => {
+  await listen<Key & { caught: boolean }>("reader-key", ({ payload }) => {
     if (reading()) handle(chord(payload), payload);
+    else if (payload.caught) replay(payload);
   });
   // Moving into the email frame looks like the window losing focus.
   const tell = () => setTimeout(() => void invoke("set_reading", { reading: reading() }));

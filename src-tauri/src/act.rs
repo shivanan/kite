@@ -5,6 +5,7 @@ use kite_core::actions::{Action, Edit, Target};
 use kite_core::compose::{self, Attached, Content, Kind, LocalDraft, Source};
 use kite_core::email_html::{clean_outgoing, preview_page, print_page, IMAGE_SCHEME};
 use kite_core::store::{Sender, MUTED};
+use kite_core::timers::TimerBefore;
 use kite_core::{logins, mail};
 use serde::Serialize;
 use std::sync::atomic::Ordering;
@@ -18,6 +19,8 @@ pub enum Undo {
     Labels { edits: Vec<Edit>, what: String },
     /// An email in its undo window, and what "send and mark done" archived.
     Send { draft: i64, edits: Vec<Edit> },
+    /// A snooze or reminder that was set or removed.
+    Timers { edits: Vec<Edit>, timers: Vec<TimerBefore>, what: String },
     Discard { account: i64, content: Box<Content> },
 }
 
@@ -32,14 +35,14 @@ pub fn now() -> i64 {
     logins::now() as i64 * 1000
 }
 
-fn changed(handle: &AppHandle) {
+pub fn changed(handle: &AppHandle) {
     let app = handle.state::<App>();
     app.wake_outboxes();
     let _ = handle.emit("drafts-changed", ());
 }
 
 /// Makes sure a label exists. The first time needs a connection; after that it works offline.
-async fn ensure_label(app: &App, account: i64, name: &str) -> Answer<String> {
+pub async fn ensure_label(app: &App, account: i64, name: &str) -> Answer<String> {
     if let Some(id) = app.store.label_named(account, name).map_err(text)? {
         return Ok(id);
     }
@@ -93,6 +96,11 @@ pub fn undo(handle: AppHandle, app: State<App>) -> Answer<Option<Undone>> {
             }
             app.store.undo(&edits).map_err(text)?;
             Undone { what: "Not sent.".into(), draft: Some(draft) }
+        }
+        Undo::Timers { edits, timers, what } => {
+            app.store.undo(&edits).map_err(text)?;
+            app.store.undo_timers(&timers).map_err(text)?;
+            Undone { what: format!("Undone: {what}"), draft: None }
         }
         Undo::Discard { account, content } => {
             let id = app.store.new_draft(account, &content, now()).map_err(text)?;
@@ -210,15 +218,25 @@ pub fn attach(app: State<App>, name: String, mime: String, data: String) -> Answ
     Ok(Attached { name, mime, size: bytes.len() as i64, content_id: None, source: Source::Copy { path: path.to_string_lossy().into() } })
 }
 
-/// Queues a saved draft. An error means it can't be sent as it is.
+/// Queues a saved draft, or schedules it for `at`. An error means it can't be sent as it is.
 #[tauri::command(async)]
-pub fn send_draft(handle: AppHandle, app: State<App>, id: i64, instantly: bool, done: Option<Target>) -> Answer<()> {
+pub fn send_draft(handle: AppHandle, app: State<App>, id: i64, instantly: bool, at: Option<i64>, done: Option<Target>) -> Answer<()> {
     let draft = find_draft(&app, id)?;
     if let Some(problem) = compose::problem(&draft.content) {
         return Err(problem);
     }
-    let wait = if instantly { 0 } else { UNDO_WINDOW };
-    if !app.store.queue_draft(id, now() + wait, "user").map_err(text)? {
+    let send_at = at.unwrap_or(now() + if instantly { 0 } else { UNDO_WINDOW });
+    if at.is_some_and(|at| at <= now()) {
+        return Err("Choose a time in the future.".into());
+    }
+    if draft.content.remind.is_some_and(|remind| remind <= send_at) {
+        return Err("The reminder is due before this email goes out. Choose a later one with Cmd+Shift+H.".into());
+    }
+    let promised = match at {
+        Some(at) => app.store.schedule_draft(id, at, "user"),
+        None => app.store.queue_draft(id, send_at, "user"),
+    };
+    if !promised.map_err(text)? {
         return Err("This email is already being sent.".into());
     }
     let edits = match done {
@@ -234,10 +252,18 @@ pub fn send_draft(handle: AppHandle, app: State<App>, id: i64, instantly: bool, 
     Ok(())
 }
 
+/// Turns a scheduled email back into a draft. `false` means it has already gone out.
+#[tauri::command(async)]
+pub fn unschedule(handle: AppHandle, app: State<App>, id: i64) -> Answer<bool> {
+    let stopped = app.store.unqueue_draft(id).map_err(text)?;
+    changed(&handle);
+    Ok(stopped)
+}
+
 #[tauri::command(async)]
 pub fn discard_draft(handle: AppHandle, app: State<App>, id: i64, undoable: bool) -> Answer<()> {
     let draft = find_draft(&app, id)?;
-    if matches!(draft.state, compose::State::Queued | compose::State::Sending) {
+    if matches!(draft.state, compose::State::Queued | compose::State::Scheduled | compose::State::Sending) {
         return Err("This email is already being sent.".into());
     }
     // Copies of attachments stay until the next start, in case you undo.

@@ -4,8 +4,10 @@ import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
 import { label as keyLabel, Shortcuts, type Command } from "./commands";
 import { Composer, size, type Draft, type Target } from "./compose";
-import { confirm, pick, type Item } from "./menu";
+import { confirm, pick, pickTime, type Item } from "./menu";
 import { Reader } from "./reader";
+import { manageSnippets } from "./snippets";
+import { describeWhen } from "./when";
 
 interface Row {
   id: number;
@@ -18,6 +20,9 @@ interface Row {
   count: number;
   starred: boolean;
   newest: number;
+  /** When it came back to the inbox by itself, and when it will. */
+  returned: number | null;
+  due: number | null;
   /** Set for emails you are still writing, which have negative IDs. */
   draft?: Draft;
 }
@@ -42,7 +47,22 @@ const PAGE = 200;
 
 let accounts: Account[] = [];
 let place: { account: number | null; label: string } = { account: null, label: "INBOX" };
-type Filter = "unread" | "starred" | "important";
+type Filter = "unread" | "starred" | "important" | "noReply";
+const FILTERS: Record<Filter, string> = { unread: "unread", starred: "starred", important: "important", noReply: "waiting for a reply" };
+
+/** A part of the inbox. */
+interface Split {
+  id: number;
+  name: string;
+  query: string;
+  label: string;
+  unread: number;
+  count: number;
+}
+
+let splits: Split[] = [];
+/** The label of the part being shown. */
+let split = "";
 let filter: Filter | null = null;
 let rows: Row[] = [];
 /** Conversations selected with X, as they were on screen. */
@@ -78,12 +98,18 @@ function draw(row: Row) {
   element.classList.toggle("unread", row.unread);
   element.append(
     part("span", "senders", row.count > 1 ? `${row.senders} (${row.count})` : row.senders),
-    part("time", row.starred ? "star" : "", `${row.starred ? "★ " : ""}${shortDate(row.date)}`),
+    part("time", row.starred ? "star" : "", `${row.starred ? "★ " : ""}${rowTime(row)}`),
     part("span", "subject", row.subject || "(no subject)"),
     part("small", "", row.snippet),
   );
   elements.set(row.id, { row: key, element });
   return element;
+}
+
+function rowTime(row: Row) {
+  if (row.due) return `⏰ ${describeWhen(row.due)}`;
+  if (row.returned) return `Back ${shortDate(row.returned)}`;
+  return shortDate(row.date);
 }
 
 function shortDate(ms: number) {
@@ -115,14 +141,14 @@ function setRows(next: Row[], keepPlace: boolean) {
   void show();
 }
 
-const DRAFT_STATES = { editing: "Draft", queued: "Sending soon", sending: "Sending", failed: "Not sent", unconfirmed: "Maybe sent" };
+const DRAFT_STATES = { editing: "Draft", queued: "Sending soon", scheduled: "Scheduled", sending: "Sending", failed: "Not sent", unconfirmed: "Maybe sent" };
 
 function draftRow(draft: Draft): Row {
   const text = new DOMParser().parseFromString(draft.content.html, "text/html").body.textContent ?? "";
   return {
     id: -draft.id, accountId: draft.accountId, senders: `${DRAFT_STATES[draft.state]}: ${draft.content.to || "nobody yet"}`,
     subject: draft.content.subject, snippet: draft.note || text.slice(0, 120), date: draft.updated, unread: draft.state === "failed" || draft.state === "unconfirmed",
-    count: 1, starred: false, newest: 0, draft,
+    count: 1, starred: false, newest: 0, returned: null, due: draft.state === "scheduled" ? draft.sendAt : null, draft,
   };
 }
 
@@ -161,11 +187,48 @@ async function refresh(keepPlace: boolean) {
   searchNote = "";
   // While filtering, what you're reading stays listed even once it no longer matches.
   const keep = keepPlace ? rows[selected]?.id ?? null : null;
-  const [next, unsent] = await Promise.all([
-    invoke<Row[]>("threads", { ...place, filter, keep, limit }),
+  const label = place.label === "INBOX" && split ? split : place.label;
+  const [parts, next, unsent] = await Promise.all([
+    invoke<Split[]>("splits", { account: place.account }),
+    invoke<Row[]>("threads", { account: place.account, label, filter, keep, limit }),
     place.label === "DRAFT" ? invoke<Draft[]>("drafts", { account: place.account }) : [],
   ]);
-  if (mine === question) setRows([...unsent.map(draftRow), ...next], keepPlace);
+  if (mine !== question) return;
+  splits = parts;
+  drawSplits();
+  setRows([...unsent.map(draftRow), ...next], keepPlace);
+}
+
+function drawSplits() {
+  $("splits").hidden = place.label !== "INBOX" || !splits.length;
+  $("splits").replaceChildren(...splits.map((s) => {
+    const button = part("button", "", s.unread ? `${s.name} ${s.unread}` : s.name);
+    button.role = "tab";
+    button.ariaSelected = String(s.label === split);
+    button.title = s.query;
+    button.onclick = () => showSplit(s.label);
+    return button;
+  }));
+}
+
+function showSplit(label: string) {
+  split = label;
+  limit = PAGE;
+  picked.clear();
+  void refresh(false);
+  list.focus();
+}
+
+function nextSplit(step: number) {
+  if (place.label !== "INBOX" || !splits.length || search.value) return;
+  const at = splits.findIndex((s) => s.label === split);
+  showSplit(splits[(at + step + splits.length) % splits.length].label);
+}
+
+/** Reads the parts, and shows `preferred` or else the first one with something in it. */
+async function loadSplits(preferred = split) {
+  splits = await invoke<Split[]>("splits", { account: place.account });
+  split = (splits.find((s) => s.label === preferred) ?? splits.find((s) => s.count) ?? splits[0])?.label ?? "";
 }
 
 // Search: local results at once, then whatever else Gmail finds
@@ -290,7 +353,7 @@ async function showDraft(id: number, draft: Draft) {
   $("top").hidden = false;
   $("subject").textContent = draft.content.subject || "(no subject)";
   $("images").hidden = true;
-  $("files").replaceChildren(part("span", "", draft.note || "Press Enter to continue writing."));
+  $("files").replaceChildren(part("span", "", draft.note || (draft.state === "scheduled" ? `Will be sent ${describeWhen(draft.sendAt!)}. Press Enter to change it.` : "Press Enter to continue writing.")));
   conversation.messages = [];
   const html = await invoke<string>("preview", { html: draft.content.html + draft.content.below });
   if (id !== rows[selected]?.id || (showing.id === id && showing.html === html)) return;
@@ -366,7 +429,7 @@ function drawStatus() {
   status.title = status.textContent;
 }
 
-const PLACES = [["INBOX", "Inbox"], ["STARRED", "Starred"], ["DRAFT", "Drafts"], ["SENT", "Sent"], ["DONE", "Done"], ["MUTED", "Muted"],
+const PLACES = [["INBOX", "Inbox"], ["STARRED", "Starred"], ["REMINDERS", "Reminders"], ["DRAFT", "Drafts"], ["SENT", "Sent"], ["DONE", "Done"], ["MUTED", "Muted"],
   ["ALL", "All mail"], ["SPAM", "Spam"], ["TRASH", "Bin"]];
 
 function drawPlaces() {
@@ -408,7 +471,7 @@ function go(to: Partial<typeof place>) {
 function setFilter(next: Filter | null) {
   filter = filter === next ? null : next;
   $("filter").hidden = !filter;
-  $("filter").textContent = `Only ${filter} ×`;
+  $("filter").textContent = `Only ${filter && FILTERS[filter]} ×`;
   limit = PAGE;
   void refresh(false);
 }
@@ -459,12 +522,16 @@ async function attempt(work: () => Promise<unknown>) {
 
 /** Does something to the selected conversations. `step` then moves: 1 is the next one, -1 the previous. */
 function act(action: object, what: string, step = 1) {
+  return change((targets) => invoke<boolean>("act", { targets, action, what }), what, step);
+}
+
+function change(run: (targets: Target[]) => Promise<boolean>, what: string, step = 1) {
   return attempt(async () => {
     const on = targets();
     if (!on.length) return;
     const place = selected;
     const before = current()?.id;
-    const changed = await invoke<boolean>("act", { targets: on, action, what });
+    const changed = await run(on);
     picked.clear();
     await refresh(true);
     // What took its place is the next one already.
@@ -491,6 +558,54 @@ function toggleRead() {
   clearTimeout(readTimer);
   return act({ kind: "toggleRead" }, "Changed read state");
 }
+
+// Later
+
+const remindMe = () =>
+  attempt(async () => {
+    if (!targets().length) return;
+    const due = picked.size ? rows.some((r) => picked.has(r.id) && r.due) : current()?.due;
+    const at = await pickTime("Bring back", due ? [{ name: "Remove reminder", value: "none" as const }] : []);
+    if (at === "none") await change((targets) => invoke("cancel_timers", { targets, what: "Removed reminder" }), "Removed reminder");
+    else if (at) {
+      const what = `Back ${describeWhen(at)}`;
+      await change((targets) => invoke("snooze", { targets, until: at, what }), what);
+    }
+  });
+
+function showUnanswered() {
+  go({ label: "REMINDERS" });
+  setFilter("noReply");
+}
+
+function showPart(which: "first" | "other") {
+  go({ label: "INBOX" });
+  const label = which === "first" ? splits[0]?.label : splits.at(-1)?.label;
+  if (label) showSplit(label);
+}
+
+const addSplit = () =>
+  attempt(async () => {
+    const examples = ["from:@company.com", "label:receipts", "subject:invoice", "is:starred"].map((value) => ({ name: value, hint: "example", value }));
+    const query = await pick("Which emails? A search, such as from:@company.com", examples, (typed) => ({ name: `Emails matching ${typed}`, value: typed }), true);
+    if (!query) return;
+    const name = await pick<string>("A name for this part of the inbox", [], (typed) => ({ name: typed, value: typed }));
+    if (!name) return;
+    const id = await invoke<number>("add_split", { name, query });
+    go({ label: "INBOX" });
+    showSplit(`SPLIT:${id}`);
+  });
+
+const removeSplit = () =>
+  attempt(async () => {
+    const own = splits.filter((s) => s.id);
+    if (!own.length) return say("Your inbox isn't split.");
+    const which = await pick("Remove which part? Its emails stay in your inbox", own.map((s) => ({ name: s.name, hint: s.query, value: s })));
+    if (!which) return;
+    await invoke("remove_split", { id: which.id });
+    await loadSplits();
+    await refresh(false);
+  });
 
 // Labels
 
@@ -549,6 +664,14 @@ async function goToLabel() {
 async function openDraft(id: number, target: Target | null = null) {
   const draft = await invoke<Draft>("draft", { id });
   if (draft.state === "queued") return say("This is about to be sent. Press Z to stop it first.");
+  if (draft.state === "scheduled") {
+    const when = describeWhen(draft.sendAt!);
+    if (!(await confirm(`This will be sent ${when}. Stop that, so you can change it?`, "Stop and edit"))) return;
+    const stopped = await invoke<boolean>("unschedule", { id });
+    if (!stopped) return say("Too late: that email has just been sent.");
+    await composer.open(await invoke<Draft>("draft", { id }), target);
+    return say(`No longer scheduled for ${when}. Press Cmd+Shift+L to choose a time again.`, 10_000);
+  }
   if (draft.state === "sending") return say("This is being sent now, so it can't be changed.");
   await composer.open(draft, target);
 }
@@ -702,6 +825,10 @@ const commands: Command[] = [
   { name: "Jump to bottom", keys: ["cmd+arrowdown"], where: ["list"], run: () => select(rows.length - 1) },
   { name: "Show new messages", keys: ["shift+n"], where: both, run: () => (void invoke("check_now"), select(0)) },
 
+  { name: "Next part of the inbox", keys: ["tab"], where: ["list"], run: () => nextSplit(1) },
+  { name: "Previous part of the inbox", keys: ["shift+tab"], where: ["list"], run: () => nextSplit(-1) },
+
+  { name: "Remind me (snooze)", keys: ["h"], where: both, run: remindMe },
   { name: "Mark done", keys: ["e"], where: both, run: simple("archive", "Marked done") },
   { name: "Mark not done", keys: ["shift+e"], where: both, run: simple("unarchive", "Moved to inbox") },
   { name: "Star or remove star", keys: ["s"], where: both, run: simple("star", "Changed star") },
@@ -734,7 +861,12 @@ const commands: Command[] = [
   { name: "Expand all messages", keys: ["shift+o"], where: both, run: () => conversation.openAll() },
   { name: "Show or hide message details", keys: ["shift+h"], where: both, run: () => conversation.toggleHeaders() },
 
-  { name: "Go to inbox", keys: ["g i"], where: both, run: goTo("INBOX") },
+  { name: "Go to inbox", keys: ["g i"], where: both, run: () => showPart("first") },
+  { name: "Go to other", keys: ["g o"], where: both, run: () => showPart("other") },
+  { name: "Go to reminders", keys: ["g h"], where: both, run: goTo("REMINDERS") },
+  { name: "Snippets", keys: ["g ;"], where: both, run: () => attempt(manageSnippets) },
+  { name: "Add a part to the inbox", keys: [], where: both, run: addSplit },
+  { name: "Remove a part from the inbox", keys: [], where: both, run: removeSplit },
   { name: "Go to starred", keys: ["g s"], where: both, run: goTo("STARRED") },
   { name: "Go to drafts", keys: ["g d"], where: both, run: goTo("DRAFT") },
   { name: "Go to sent", keys: ["g t"], where: both, run: goTo("SENT") },
@@ -747,6 +879,7 @@ const commands: Command[] = [
   { name: "Show only unread", keys: ["shift+u"], where: both, run: () => setFilter("unread") },
   { name: "Show only starred", keys: ["shift+s"], where: both, run: () => setFilter("starred") },
   { name: "Show only important", keys: ["shift+i"], where: both, run: () => setFilter("important") },
+  { name: "Show only emails nobody answered", keys: ["shift+r"], where: both, run: showUnanswered },
   { name: "All accounts", keys: ["ctrl+0"], where: both, run: () => go({ account: null }) },
   ...Array.from({ length: 9 }, (_, i): Command => ({
     name: `Account ${i + 1}`, keys: [`ctrl+${i + 1}`], where: both, hidden: true, run: () => accounts[i] && go({ account: accounts[i].id }),
@@ -762,6 +895,9 @@ const commands: Command[] = [
   { name: "Send", keys: ["cmd+enter"], where: ["compose"], run: () => composer.send(false, false) },
   { name: "Send and mark done", keys: ["cmd+shift+enter"], where: ["compose"], run: () => composer.send(false, true) },
   { name: "Send instantly", keys: ["cmd+shift+z"], where: ["compose"], run: () => composer.send(true, false) },
+  { name: "Send later", keys: ["cmd+shift+l"], where: ["compose"], run: () => composer.sendLater() },
+  { name: "Remind me", keys: ["cmd+shift+h"], where: ["compose"], run: () => composer.remind() },
+  { name: "Use snippet", keys: ["cmd+;"], where: ["compose"], run: () => composer.snippet() },
   { name: "To", keys: ["cmd+shift+o"], where: ["compose"], run: () => composer.focus("to") },
   { name: "Cc", keys: ["cmd+shift+c"], where: ["compose"], run: () => composer.focus("cc") },
   { name: "Bcc", keys: ["cmd+shift+b"], where: ["compose"], run: () => composer.focus("bcc") },
@@ -800,6 +936,11 @@ await onKey(reader, (chord) => {
       composer.format(chord === "tab" ? "indent" : "outdent");
       return true;
     }
+    if (chord === "tab" && composer.nextBlank()) return true;
+    if (chord === ";" && composer.canStartSnippet) {
+      void composer.snippet(";");
+      return true;
+    }
     return shortcuts.press("compose", chord);
   }
   if (focus === findBox) {
@@ -829,7 +970,13 @@ await listen("mail-changed", () => {
 await listen("status", () => void loadAccounts());
 await listen("drafts-changed", () => void draftsChanged());
 await listen<string>("notice", ({ payload }) => say(payload, 10_000));
+await listen<number>("quit-asked", async ({ payload: count }) => {
+  const emails = count === 1 ? "An email is" : `${count} emails are`;
+  const yes = await confirm(`${emails} scheduled. Kite can only send while it is running. Quit anyway?`, "Quit");
+  await invoke("quit", { yes });
+});
 await loadAccounts();
+await loadSplits();
 await refresh(false);
 await draftsChanged();
 if (zoom !== 1) setZoom(zoom);

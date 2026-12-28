@@ -107,6 +107,10 @@ impl App {
             Event::MailChanged => {
                 let _ = reporter.emit("mail-changed", ());
             }
+            Event::Returned(count) => {
+                reporter.state::<App>().wake_outboxes();
+                returned(&reporter, count);
+            }
         }));
         let outbox_wake = Arc::new(Notify::new());
         let (reporter, sync_wake) = (handle.clone(), control.clone());
@@ -116,7 +120,7 @@ impl App {
                     sync_wake.wake.notify_one();
                     Ok(())
                 }
-                outbox::Event::Sent => reporter.emit("notice", "Sent.").and_then(|()| reporter.emit("drafts-changed", ())),
+                outbox::Event::Sent(late) => reporter.emit("notice", late.unwrap_or("Sent.".into())).and_then(|()| reporter.emit("drafts-changed", ())),
                 outbox::Event::Problem(problem) => {
                     let _ = reporter.emit("mail-changed", ());
                     reporter.emit("notice", problem).and_then(|()| reporter.emit("drafts-changed", ()))
@@ -142,11 +146,23 @@ pub fn start_all(handle: AppHandle) {
     });
 }
 
+fn returned(handle: &AppHandle, count: usize) {
+    let _ = handle.emit("mail-changed", ());
+    let _ = handle.emit("notice", if count == 1 { "A conversation is back in your inbox.".into() } else { format!("{count} conversations are back in your inbox.") });
+}
+
 /// Makes sample mode behave as if a mail server were there.
 pub fn pretend(handle: AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(500));
-        if handle.state::<App>().store.pretend_to_deliver(now()).is_ok_and(|sent| sent > 0) {
+        let store = &handle.state::<App>().store;
+        for account in store.accounts().unwrap_or_default() {
+            match store.run_timers(account.id, now()) {
+                Ok(count) if count > 0 => returned(&handle, count),
+                _ => {}
+            }
+        }
+        if store.pretend_to_deliver(now()).is_ok_and(|sent| sent > 0) {
             let _ = handle.emit("notice", "Sample mode: nothing was really sent.");
             let _ = handle.emit("drafts-changed", ());
         }

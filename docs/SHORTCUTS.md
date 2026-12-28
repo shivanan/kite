@@ -15,7 +15,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Next / previous message | N / P | works |
 | Open | Enter | works |
 | Back | Esc | works |
-| Next / previous split inbox | Tab / Shift+Tab | step 4 |
+| Next / previous split inbox | Tab / Shift+Tab | works |
 | Open label menu | Left | works |
 | Page down / up | Space / Shift+Space | works |
 | Jump to top / bottom | Cmd+Up / Cmd+Down | works |
@@ -24,7 +24,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | **Conversations** | | |
 | Mark done (archive) | E | works |
 | Mark not done | Shift+E | works |
-| Remind me (snooze) | H | step 4 |
+| Remind me (snooze) | H | works |
 | Star | S | works |
 | Mark read or unread | U | works |
 | Summarize | I | not in version 1 |
@@ -56,7 +56,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Expand or collapse header | Shift+H | works |
 | Expand all messages | Shift+O | works |
 | Show new messages | Shift+N | works |
-| Use snippet | Cmd+; | step 4 |
+| Use snippet | Cmd+; | works |
 | **Compose** | | |
 | To / Cc / Bcc | Cmd+Shift+O / C / B | works |
 | From | Cmd+Shift+F | works |
@@ -65,9 +65,9 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Attach | Cmd+Shift+U | works |
 | Discard draft | Cmd+Shift+, | works |
 | Instant intro (sender to Bcc) | Cmd+Shift+I | works |
-| Remind me | Cmd+Shift+H | step 4 |
-| Send later | Cmd+Shift+L | step 4 |
-| Use snippet inline | ; | step 4 |
+| Remind me | Cmd+Shift+H | works |
+| Send later | Cmd+Shift+L | works |
+| Use snippet inline | ; | works |
 | Insert emoji | : | works |
 | Send | Cmd+Enter | works |
 | Send instantly, without the undo wait | Cmd+Shift+Z | works |
@@ -89,12 +89,12 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Inbox / starred / drafts / sent | G then I / S / D / T | works |
 | Done / muted / spam / bin / all mail | G then E / M / ! / # / A | works |
 | Label | G then L | works |
-| Important / other | G then I / O | step 4, with split inboxes |
-| Reminders | G then H | step 4 |
-| Snippets | G then ; | step 4 |
+| Important / other | G then I / O | works; I goes to the first part |
+| Reminders | G then H | works |
+| Snippets | G then ; | works |
 | **Filters** | | |
 | Unread / starred / important | Shift+U / S / I | works |
-| No reply | Shift+R | step 4, with reminders. In a conversation, Superhuman uses it for a pop-out reply |
+| No reply | Shift+R | works. In a conversation, Superhuman uses it for a pop-out reply |
 | **Windows** | | |
 | Bigger / smaller / normal text | Cmd+= / Cmd+- / Cmd+0 | works |
 | Find within page | Cmd+F | works |

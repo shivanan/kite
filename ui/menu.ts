@@ -1,3 +1,5 @@
+import { describeWhen, parseWhen, usualTimes } from "./when";
+
 export interface Item<T> {
   name: string;
   hint?: string;
@@ -22,8 +24,8 @@ function score(name: string, typed: string) {
   return 100 - from;
 }
 
-/** Asks you to choose something. `create` offers what you typed as a new choice. */
-export function pick<T>(title: string, items: Item<T>[], create?: (typed: string) => Item<T> | null): Promise<T | null> {
+/** Asks you to choose something. `create` offers what you typed as a new choice, first in the list if `createFirst`. */
+export function pick<T>(title: string, items: Item<T>[], create?: (typed: string) => Item<T> | null, createFirst = false): Promise<T | null> {
   return new Promise((resolve) => {
     let shown: Item<T>[] = [];
     let at = 0;
@@ -41,7 +43,8 @@ export function pick<T>(title: string, items: Item<T>[], create?: (typed: string
         ? items.map((item) => ({ item, score: score(item.name, lower) })).filter((x) => x.score >= 0).sort((a, b) => b.score - a.score).map((x) => x.item)
         : [...items];
       const extra = typed && !items.some((i) => i.name.toLowerCase() === lower) ? create?.(typed) : null;
-      if (extra) shown.push(extra);
+      if (extra && createFirst) shown.unshift(extra);
+      else if (extra) shown.push(extra);
       at = 0;
       list.replaceChildren(...shown.map((item, i) => {
         const li = document.createElement("li");
@@ -104,4 +107,13 @@ export function confirm(question: string, yes: string): Promise<boolean> {
     };
     dialog.showModal();
   });
+}
+
+/** Asks for a time. `extra` adds other choices, such as removing the one that is set. */
+export async function pickTime<T extends string = never>(title: string, extra: Item<T>[] = []): Promise<number | T | null> {
+  const usual = usualTimes().map(([name, time]) => ({ name, hint: describeWhen(time.getTime()), value: time.getTime() }));
+  return pick<number | T>(`${title}: 3pm friday, 2 days…`, [...extra, ...usual], (typed) => {
+    const time = parseWhen(typed)?.getTime();
+    return time ? { name: describeWhen(time), hint: "", value: time } : null;
+  }, true);
 }

@@ -15,7 +15,10 @@
       <button id="write" title="Compose (C)">Compose</button>
       <button id="add">Add account</button>
     </header>
-    <ul id="list" role="listbox" aria-label="Conversations" aria-multiselectable="true" tabindex="0"></ul>
+    <section id="left">
+      <div id="splits" role="tablist" aria-label="Parts of the inbox" hidden></div>
+      <ul id="list" role="listbox" aria-label="Conversations" aria-multiselectable="true" tabindex="0"></ul>
+    </section>
     <main>
       <div id="top">
         <h1 id="subject"></h1>
@@ -37,6 +40,8 @@
         <details id="below"><summary>Signature and quoted email</summary><iframe id="below-page" title="Signature and quoted email" sandbox=""></iframe></details>
         <div class="buttons">
           <button type="submit" id="send">Send</button>
+          <button type="button" id="later" title="Cmd+Shift+L">Send later</button>
+          <button type="button" id="remind" title="Bring this back if nobody replies (Cmd+Shift+H)">Remind me</button>
           <button type="button" id="attach">Attach</button>
           <button type="button" id="discard">Discard</button>
           <span id="draft-message" role="status"></span>
@@ -53,6 +58,18 @@
       <p id="confirm-text"></p>
       <button id="confirm-yes"></button>
       <button id="confirm-no">Cancel</button>
+    </dialog>
+    <dialog id="snippet">
+      <form id="snippet-form" autocomplete="off">
+        <h1>Snippet</h1>
+        <input id="snippet-name" placeholder="Name" aria-label="Name" />
+        <div id="snippet-text" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Text"></div>
+        <p>Put blanks in curly brackets, like {date}. Kite fills in {first name} by itself.</p>
+        <p id="snippet-message" role="alert"></p>
+        <button type="submit">Save</button>
+        <button type="button" id="snippet-cancel">Cancel</button>
+        <button type="button" id="snippet-delete">Delete</button>
+      </form>
     </dialog>
     <dialog id="setup">
       <h1>Add a Gmail account</h1>

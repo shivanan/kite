@@ -7,7 +7,11 @@ header select { width: 200px; }
 #search { width: 320px; font: inherit; padding: 4px 8px; }
 #status { flex: 1; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-#list { margin: 0; padding: 0; list-style: none; overflow: auto; outline: none; border-right: 1px solid #8884; }
+#left { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid #8884; }
+#splits { display: flex; flex: none; overflow-x: auto; border-bottom: 1px solid #8884; }
+#splits button { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--quiet); font: inherit; padding: 7px 12px 5px; white-space: nowrap; }
+#splits button[aria-selected="true"] { color: inherit; border-color: #1f5fd0; font-weight: 600; }
+#list { flex: 1 1 0; min-height: 0; margin: 0; padding: 0; list-style: none; overflow: auto; outline: none; }
 #list li { box-sizing: border-box; height: 64px; padding: 7px 14px; display: grid; grid-template-columns: 1fr auto; gap: 0 8px;
   align-content: start; border-bottom: 1px solid #8882; content-visibility: auto; contain-intrinsic-size: auto 64px; }
 #list li > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -62,3 +66,8 @@ main.writing-new #compose { flex: 1 1 0; min-height: 0; max-height: none; border
 #menu-list kbd { color: var(--quiet); font: inherit; white-space: nowrap; }
 #menu-list li[aria-selected="true"], #suggestions li[aria-selected="true"] { background: #1f5fd0; color: white; }
 #menu-list li[aria-selected="true"] kbd { color: white; }
+
+#snippet { width: 480px; }
+#snippet-name { box-sizing: border-box; width: 100%; font: inherit; padding: 5px 8px; }
+#snippet-text { min-height: 120px; max-height: 300px; overflow: auto; border: 1px solid #8886; border-radius: 4px; padding: 8px; overflow-wrap: anywhere; }
+#snippet p { color: var(--quiet); }

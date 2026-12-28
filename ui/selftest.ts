@@ -16,7 +16,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
     });
   addEventListener("error", (e) => stop(e.message));
   addEventListener("unhandledrejection", (e) => stop(String(e.reason)));
-  setTimeout(() => stop("timed out"), 55_000);
+  setTimeout(() => stop("timed out"), 80_000);
   let pageKeys = 0;
   let escaped = false;
   addEventListener("keydown", () => pageKeys++);
@@ -87,8 +87,12 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
 
   // Search, starting from inside an email.
   const search = document.querySelector<HTMLInputElement>("#search")!;
+  // Typed without a pause, as people do.
   await invoke("selftest_key", { key: "/", code: 44, mods: "" });
+  await invoke("selftest_key", { key: "x", code: 7, mods: "" });
   await wait(200);
+  results.push(["the first letter after / is never lost", search.value === "x"]);
+  search.value = "";
   results.push(["/ moves from an email to search", document.activeElement === search && search.value === ""]);
   const place = selected();
   await invoke("selftest_key", { key: "j", code: 38, mods: "" });
@@ -192,6 +196,77 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   await type("#", 20, "shift");
   check("# moves to the bin", !list.querySelector(`li[data-id="${binned}"]`) && say().includes("bin"));
   await type("z", 6);
+
+  // The inbox in parts, and things that happen later.
+  const tab = () => $("splits").querySelector('[aria-selected="true"]')?.textContent ?? "";
+  const choose = async (text: string) => {
+    const box = $<HTMLInputElement>("menu-search");
+    box.value = text;
+    box.dispatchEvent(new Event("input"));
+    await type("\r", 36);
+  };
+  const shows = (id: string | undefined) => list.querySelector<HTMLElement>(`li[data-id="${id}"]`);
+  check("the inbox opens on its first part", tab().startsWith("Important") && $("splits").children.length === 2, tab());
+  const important = row();
+  reader.focus();
+  await wait(100);
+  // Straight after leaving an email, where Tab means something else.
+  list.focus();
+  await type("\t", 48);
+  check("Tab shows the next part", tab().startsWith("Other") && !!row() && !shows(important), tab());
+  await type("\u0019", 48, "shift");
+  check("Shift+Tab goes back", tab().startsWith("Important") && !!shows(important), tab());
+  check("the parts sit above the list", $("splits").getBoundingClientRect().bottom <= list.getBoundingClientRect().top + 1);
+
+  const snoozed = row();
+  await type("h", 4);
+  check("H asks when", $<HTMLDialogElement>("menu").open && $("menu-list").children.length > 3);
+  await choose("tomorrow 9am");
+  check("a snoozed conversation leaves the inbox", !shows(snoozed) && say().startsWith("Back tomorrow"));
+  await type("g", 5);
+  await type("h", 4);
+  check("G then H lists it with its time", shows(snoozed)?.querySelector("time")?.textContent?.startsWith("⏰ tomorrow") ?? false, list.textContent?.slice(0, 80));
+  await type("z", 6);
+  await type("g", 5);
+  await type("i", 34);
+  check("Z ends the snooze", !!shows(snoozed));
+  await type("j", 38);
+  const later = row();
+  const newest = Number.MAX_SAFE_INTEGER;
+  await invoke("snooze", { targets: [{ thread: Number(later), newest }], until: Date.now() + 2000, what: "test" });
+  await wait(4000);
+  const back = list.querySelector<HTMLElement>("li");
+  check("it comes back on top by itself", back?.dataset.id === later && !!back?.querySelector("time")?.textContent?.startsWith("Back"), back?.textContent ?? "");
+
+  await invoke("save_snippet", { id: null, name: "Meet", html: "Hi {first name}, are you free on {date}?" });
+  await type("c", 8);
+  const put = (id: string, value: string) => {
+    $<HTMLInputElement>(id).value = value;
+    $(id).dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  put("to", "Ann Lee <ann@team.example>");
+  put("draft-subject", "Lunch");
+  await type("L", 37, "cmd+shift");
+  await choose("tomorrow");
+  await wait(200);
+  check("Cmd+Shift+L schedules an email", $("compose").hidden && say().startsWith("Will be sent tomorrow"));
+  await type("g", 5);
+  await type("d", 2);
+  check("scheduled emails are listed in Drafts", !!list.textContent?.includes("Scheduled: Ann Lee"), list.textContent?.slice(0, 80));
+  await type("z", 6);
+  await wait(300);
+  check("Z takes it back", !$("compose").hidden && $<HTMLInputElement>("draft-subject").value === "Lunch");
+  editor.focus();
+  await type(";", 41);
+  await choose("meet");
+  check("; inserts a snippet, fills in the name and selects the blank", editor.textContent === "Hi Ann, are you free on {date}?" && getSelection()?.toString() === "{date}", `${editor.textContent} / ${getSelection()}`);
+  await type("\r", 36, "cmd");
+  check("an unfilled blank asks before sending", $<HTMLDialogElement>("confirm").open);
+  await type("\u001b", 53);
+  await type("<", 43, "cmd+shift");
+  await type("g", 5);
+  await type("i", 34);
+  check("closing the window only hides it", await invoke<boolean>("selftest_close"));
 
   await type("k", 40, "cmd");
   const menu = $<HTMLInputElement>("menu-search");

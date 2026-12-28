@@ -100,6 +100,17 @@ pub fn selftest_pause() -> Option<String> {
     std::env::var("KITE_PAUSE_AT").ok()
 }
 
+/// Presses the window's close button. Returns whether Kite only hid it, then brings it back as the Dock would.
+#[tauri::command]
+pub async fn selftest_close(app: AppHandle, window: WebviewWindow) -> bool {
+    window.close().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let hidden = !window.is_visible().unwrap();
+    crate::later::show(&app);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    hidden && window.is_visible().unwrap()
+}
+
 #[tauri::command]
 pub fn selftest_focus(window: WebviewWindow) {
     assert!(enabled());

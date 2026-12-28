@@ -25,6 +25,8 @@ struct Key {
     alt: bool,
     shift: bool,
     repeat: bool,
+    /// It stopped here, so the page is the only one to hear of it.
+    caught: bool,
 }
 
 /// Call once, on the main thread.
@@ -42,8 +44,9 @@ pub fn forward(app: AppHandle) {
             return event.as_ptr();
         }
         let mut ours = false;
-        if let Some(key) = read(press) {
+        if let Some(mut key) = read(press) {
             ours = READING.load(Ordering::Relaxed) && is_shortcut(&key);
+            key.caught = ours;
             if let Err(e) = app.emit_to("main", "reader-key", key) {
                 eprintln!("could not forward a key press: {e}");
             }
@@ -77,6 +80,7 @@ fn read(event: &NSEvent) -> Option<Key> {
         alt: has(NSEventModifierFlags::Option),
         shift: has(NSEventModifierFlags::Shift),
         repeat: event.isARepeat(),
+        caught: false,
     })
 }
 
@@ -103,7 +107,7 @@ mod tests {
 
     #[test]
     fn scrolling_and_copying_are_left_to_macos() {
-        let key = |key: &str, meta| super::Key { key: key.into(), meta, ctrl: false, alt: false, shift: false, repeat: false };
+        let key = |key: &str, meta| super::Key { key: key.into(), meta, ctrl: false, alt: false, shift: false, repeat: false, caught: false };
         assert!(super::is_shortcut(&key("j", false)) && super::is_shortcut(&key("Tab", false)) && super::is_shortcut(&key("k", true)));
         assert!(!super::is_shortcut(&key(" ", false)) && !super::is_shortcut(&key("c", true)) && !super::is_shortcut(&key("q", true)));
     }

@@ -2,6 +2,7 @@
 
 mod act;
 mod app;
+mod later;
 mod reader_keys;
 #[cfg(debug_assertions)]
 mod selftest;
@@ -85,7 +86,9 @@ fn main() {
                 act::act, act::mark_read, act::undo, act::label_choices, act::create_label, act::senders, act::people,
                 act::drafts, act::draft, act::new_draft, act::answer_draft, act::save_draft, act::change_sender, act::attach,
                 act::send_draft, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,
-                act::print, act::set_zoom, act::zoom, act::set_reading, act::open_url, act::check_now, $($extra),*
+                act::print, act::set_zoom, act::zoom, act::set_reading, act::open_url, act::check_now, act::unschedule,
+                later::snooze, later::cancel_timers, later::splits, later::add_split, later::remove_split,
+                later::snippets, later::save_snippet, later::delete_snippet, later::quit, $($extra),*
             ]
         };
     }
@@ -94,6 +97,7 @@ fn main() {
         selftest::selftest_start,
         selftest::selftest_focus,
         selftest::selftest_pause,
+        selftest::selftest_close,
         selftest::selftest_key,
         selftest::selftest_click,
         selftest::selftest_render,
@@ -106,6 +110,8 @@ fn main() {
 
     builder
         .manage(app)
+        .menu(later::menu)
+        .on_menu_event(|handle, event| later::on_menu(handle, event.id().as_ref()))
         .register_asynchronous_uri_scheme_protocol(IMAGE_SCHEME, |context, request, responder| {
             let handle = context.app_handle().clone();
             tauri::async_runtime::spawn(async move { responder.respond(app::image(handle, request.uri().path().into()).await) });
@@ -125,7 +131,10 @@ fn main() {
                 .on_navigation(allow_navigation)
                 .build()?;
             #[cfg(target_os = "macos")]
-            reader_keys::forward(app.handle().clone());
+            {
+                reader_keys::forward(app.handle().clone());
+                later::stay_awake();
+            }
             if !app.state::<App>().sample {
                 app::start_all(app.handle().clone());
             } else {
@@ -134,10 +143,15 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+            // Snoozed and scheduled mail needs Kite running. Clicking it in the Dock brings the window back.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
             if let WindowEvent::Focused(focused) = event {
-                if window.label() != "main" {
-                    return;
-                }
                 #[cfg(target_os = "macos")]
                 reader_keys::IN_FRONT.store(*focused, std::sync::atomic::Ordering::Relaxed);
                 window.state::<App>().set_in_use(*focused);
@@ -145,9 +159,14 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("Kite could not start")
-        .run(move |_, event| {
-            if let (RunEvent::Exit, Some(folder)) = (event, &sample_folder) {
-                let _ = std::fs::remove_dir_all(folder);
+        .run(move |handle, event| match event {
+            RunEvent::Exit => {
+                if let Some(folder) = &sample_folder {
+                    let _ = std::fs::remove_dir_all(folder);
+                }
             }
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => later::show(handle),
+            _ => {}
         });
 }

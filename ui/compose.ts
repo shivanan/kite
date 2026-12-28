@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
-import { confirm, pick } from "./menu";
+import { confirm, pick, pickTime } from "./menu";
+import { fill, firstBlank, loadSnippets, selectBlank, snippetItems } from "./snippets";
+import { describeWhen } from "./when";
 
 export interface Target {
   thread: number;
@@ -25,14 +27,17 @@ interface Content {
   files: Attached[];
   thread: string | null;
   answers: number | null;
+  /** Bring the conversation back then if nobody has answered. */
+  remind: number | null;
 }
 
 export interface Draft {
   id: number;
   accountId: number;
-  state: "editing" | "queued" | "sending" | "failed" | "unconfirmed";
+  state: "editing" | "queued" | "scheduled" | "sending" | "failed" | "unconfirmed";
   content: Content;
   note: string;
+  sendAt: number | null;
   updated: number;
 }
 
@@ -59,6 +64,7 @@ export class Composer {
   private original = "";
   private saveTimer = 0;
   private saving: Promise<unknown> = Promise.resolve();
+  private hasSnippets = false;
 
   constructor(private readonly closed: (message?: string) => void) {
     document.execCommand("defaultParagraphSeparator", false, "div");
@@ -71,6 +77,8 @@ export class Composer {
     });
     from.addEventListener("change", () => void this.changeSender());
     $("attach").onclick = () => this.attach();
+    $("later").onclick = () => void this.sendLater();
+    $("remind").onclick = () => void this.remind();
     $("discard").onclick = () => void this.discard();
     fileInput.onchange = () => {
       void this.addFiles([...(fileInput.files ?? [])]);
@@ -112,6 +120,8 @@ export class Composer {
     $<HTMLDetailsElement>("below").open = false;
     $("below").hidden = !c.below;
     this.drawFiles();
+    this.drawReminder();
+    this.hasSnippets = (await loadSnippets()).length > 0;
     form.hidden = false;
     form.parentElement!.classList.toggle("writing-new", c.answers === null);
     this.original = this.fingerprint();
@@ -180,19 +190,83 @@ export class Composer {
     this.closed(message);
   }
 
-  async send(instantly: boolean, markDone: boolean) {
+  async sendLater() {
+    const at = await this.keepingPlace(() => pickTime("Send"));
+    if (at) await this.send(false, false, at);
+  }
+
+  async remind() {
+    const draft = this.draft;
+    if (!draft) return;
+    const remove = draft.content.remind ? [{ name: "No reminder", value: "none" as const }] : [];
+    const at = await this.keepingPlace(() => pickTime("Remind me if nobody replies", remove));
+    if (!at || this.draft !== draft) return;
+    draft.content.remind = at === "none" ? null : at;
+    this.drawReminder();
+    await this.save();
+  }
+
+  private drawReminder() {
+    const at = this.draft!.content.remind;
+    $("remind").textContent = at ? `Reminder ${describeWhen(at)}` : "Remind me";
+  }
+
+  /** Whether ";" here would start a snippet rather than be punctuation. */
+  get canStartSnippet() {
+    const selection = getSelection();
+    const node = selection?.anchorNode;
+    if (!this.hasSnippets || document.activeElement !== editor || !selection?.isCollapsed) return false;
+    return !(node instanceof Text) || /(^|\s)$/.test(node.data.slice(0, selection.anchorOffset));
+  }
+
+  /** `typed` is what to leave behind if you change your mind. */
+  async snippet(typed = "") {
+    const snippets = await loadSnippets();
+    if (!snippets.length) {
+      $("draft-message").textContent = "You have no snippets yet. Close this email and press G then ; to add one.";
+      return;
+    }
+    if (document.activeElement !== editor) editor.focus();
+    const chosen = await this.keepingPlace(() => pick("Insert a snippet", snippetItems(snippets)));
+    if (!chosen) {
+      if (typed) this.format("insertText", typed);
+      return;
+    }
+    const name = fields.to.value.includes("<") ? fields.to.value.split("<")[0].replace(/["']/g, "").trim() : "";
+    // "Lee, Ann" is written last name first.
+    const first = (name.includes(",") ? name.split(",")[1] : name).trim().split(/\s+/)[0] ?? "";
+    this.format("insertHTML", fill(chosen.html, first));
+    selectBlank(editor, true);
+  }
+
+  /** Tab goes to the next blank while there is one. */
+  nextBlank() {
+    return document.activeElement === editor && selectBlank(editor);
+  }
+
+  private async keepingPlace<T>(ask: () => Promise<T>) {
+    const range = this.selection();
+    const answer = await ask();
+    if (range) this.restore(range);
+    return answer;
+  }
+
+  async send(instantly: boolean, markDone: boolean, at: number | null = null) {
     const draft = this.draft;
     if (!draft) return;
     const say = $("draft-message");
     try {
       await this.save();
       if (!draft.content.subject.trim() && !(await confirm("Send this without a subject?", "Send"))) return;
+      const blank = firstBlank(editor);
+      if (blank && !(await confirm(`This still has a blank: ${blank}. Send it anyway?`, "Send"))) return;
       if (draft.state === "unconfirmed" && !(await confirm("This may already have been sent. Send it again?", "Send again"))) return;
-      await invoke("send_draft", { id: draft.id, instantly, done: markDone ? this.target : null });
+      await invoke("send_draft", { id: draft.id, instantly, at, done: markDone ? this.target : null });
     } catch (e) {
       say.textContent = String(e);
       return;
     }
+    if (at) return this.hide(`Will be sent ${describeWhen(at)}. Press Z to undo.`);
     this.hide(instantly ? "Sending…" : "Sending in 10 seconds. Press Z to undo.");
   }
 
