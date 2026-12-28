@@ -2,18 +2,26 @@
 
 A fast, local, keyboard-driven Gmail client. See [the plan](docs/PLAN.md).
 
-**Status:** build step 1, proving the risks. The window shows sample email; real mail arrives in step 2.
+**Status:** build step 2, reading. Accounts, sync, inbox, reader and search work. Kite can't change anything in Gmail yet, so opening an email doesn't mark it read there.
 
 ## Run it
 ```
 bun install
-bunx tauri dev
+bunx tauri dev                    # your accounts
+KITE_DEMO=2000 bunx tauri dev     # 2,000 made-up emails, no network
 ```
+Accounts you signed in to with `risk_check` appear under **Add account**. Connect them there; don't sign in again, or the 8-day login test starts over. macOS will ask to let Kite read the Keychain, and asks again after each rebuild.
+
+Keys: `J`/`K` or arrows to move, `/` to search, `Esc` to go back. Search understands `from:`, `to:`, `subject:`, `is:unread`, `is:starred`, `in:inbox`, `in:sent`, `has:attachment` and quotes offline. Gmail answers everything else.
+
+Mail is kept in `~/Library/Application Support/kite`.
 
 ## Test it
 ```
-cargo test --workspace      # login, send recovery, email sanitising
+cargo test --workspace      # login, sync, search, send recovery, email sanitising
 ./scripts/window-test.sh    # real key presses in a real window; needs an unlocked screen
+KITE_DEMO=20000 ./scripts/window-test.sh
+cargo run --release -p kite-core --example speed_check   # 100,000 messages
 ```
 
 ## Check it against real Google accounts
@@ -32,6 +40,6 @@ cargo run -p kite-core --example risk_check -- check                  # run agai
 Sign in with one personal Gmail and one Workspace account. Logins are kept in the macOS Keychain.
 
 ## Layout
-- `crates/kite-core`: login, Gmail, sending, email sanitising. No user interface.
-- `src-tauri`: the Mac app, including key presses inside emails (`reader_keys.rs`).
+- `crates/kite-core`: everything without a user interface. `sync.rs` keeps `store.rs` (SQLite) matching `gmail.rs`; `quota.rs` paces it.
+- `src-tauri`: the Mac app. `app.rs` holds the commands the interface calls; `reader_keys.rs` handles key presses inside emails.
 - `ui`: the interface.

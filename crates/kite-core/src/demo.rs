@@ -40,18 +40,18 @@ fn mail(i: usize, me: &str) -> Mail {
     let thread = i / 3;
     let name = NAMES[pick(1, NAMES.len())];
     let topic = TOPICS[thread % TOPICS.len()];
-    let text = (0..60).map(|w| WORDS[pick(w + 2, WORDS.len())]).collect::<Vec<_>>().join(" ") + &format!(" ref{i}");
+    let text = (0..60).map(|w| WORDS[pick(w + 2, WORDS.len())]).collect::<Vec<_>>().join(" ") + &format!(" ref{i:06}");
     let mut labels = vec![];
     if thread < 2000 {
         labels.push("INBOX".to_string());
     }
-    if thread % 5 == 0 && i % 3 == 0 {
+    if thread.is_multiple_of(5) && i.is_multiple_of(3) {
         labels.push("UNREAD".into());
     }
     if topic == "Invoice" {
         labels.push("Label_1".into());
     }
-    let files = if topic == "Invoice" && i % 3 == 0 {
+    let files = if topic == "Invoice" && i.is_multiple_of(3) {
         vec![File { attachment_id: format!("a{i}"), name: format!("invoice-{thread}.pdf"), mime: "application/pdf".into(), size: 48_213, content_id: None }]
     } else {
         vec![]

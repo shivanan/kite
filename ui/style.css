@@ -1,6 +1,32 @@
-:root { color-scheme: light dark; font: 14px/1.4 -apple-system, sans-serif; }
-body { margin: 0; height: 100vh; display: grid; grid-template-columns: 360px 1fr; }
+:root { color-scheme: light dark; font: 14px/1.4 -apple-system, sans-serif;
+  --quiet: color-mix(in srgb, CanvasText 65%, Canvas); }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: grid; overflow: hidden; grid-template: auto minmax(0, 1fr) / 380px minmax(0, 1fr); }
+header { grid-column: 1 / -1; display: flex; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #8884; }
+header select { width: 200px; }
+#search { width: 320px; font: inherit; padding: 4px 8px; }
+#status { flex: 1; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 #list { margin: 0; padding: 0; list-style: none; overflow: auto; outline: none; border-right: 1px solid #8884; }
-#list li { padding: 10px 16px; }
-#list li[aria-selected="true"] { background: AccentColor; color: AccentColorText; }
+#list li { box-sizing: border-box; height: 64px; padding: 7px 14px; display: grid; grid-template-columns: 1fr auto; gap: 0 8px;
+  align-content: start; border-bottom: 1px solid #8882; content-visibility: auto; contain-intrinsic-size: auto 64px; }
+#list li > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#list li time, #list li small { color: var(--quiet); font-size: 12px; }
+#list li small { grid-column: 1 / -1; }
+#list li .subject { grid-column: 1 / -1; font-size: 13px; }
+#list li.unread .senders, #list li.unread .subject { font-weight: 600; }
+#list li[aria-selected="true"] { background: #1f5fd0; }
+#list li[aria-selected="true"] * { color: white; }
+#list li.note { height: auto; color: var(--quiet); }
+
+main { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+#top { padding: 12px 20px; border-bottom: 1px solid #8884; }
+#top h1 { font-size: 17px; margin: 0; }
+#images { margin-top: 8px; }
+#files { display: flex; flex-wrap: wrap; gap: 6px; }
+#files button { margin-top: 8px; max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
 #reader { width: 100%; height: 100%; border: 0; background: white; }
+
+dialog { max-width: 460px; border: 1px solid #8886; border-radius: 10px; padding: 20px; }
+dialog h1 { font-size: 17px; margin: 0 0 12px; }
+dialog button, dialog input { margin: 4px 0; }

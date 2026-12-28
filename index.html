@@ -7,7 +7,30 @@
     <script type="module" src="/ui/main.ts"></script>
   </head>
   <body>
-    <ul id="list" role="listbox" aria-label="Inbox" tabindex="0"></ul>
-    <iframe id="reader" title="Email" sandbox="allow-top-navigation-by-user-activation"></iframe>
+    <header>
+      <select id="view" aria-label="Mailbox"></select>
+      <input id="search" type="search" placeholder="Search ( / )" aria-label="Search" autocomplete="off" spellcheck="false" />
+      <span id="status" role="status"></span>
+      <button id="add">Add account</button>
+    </header>
+    <ul id="list" role="listbox" aria-label="Conversations" tabindex="0"></ul>
+    <main>
+      <div id="top">
+        <h1 id="subject"></h1>
+        <button id="images" hidden></button>
+        <div id="files"></div>
+      </div>
+      <iframe id="reader" title="Email" sandbox="allow-top-navigation-by-user-activation"></iframe>
+    </main>
+    <dialog id="setup">
+      <h1>Add a Gmail account</h1>
+      <div id="available"></div>
+      <div id="sign-in">
+        <p id="same"></p>
+        <label>Sign in with a client file from Google Cloud: <input id="client-file" type="file" accept=".json,application/json" /></label>
+      </div>
+      <p id="setup-message" role="status"></p>
+      <button id="setup-close">Close</button>
+    </dialog>
   </body>
 </html>

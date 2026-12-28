@@ -20,7 +20,7 @@ pub fn record_link(url: &Url) {
     LINKS.lock().unwrap().push(url.to_string());
 }
 
-/// Returns the port of a local server that counts every request, or `None` outside a self-test.
+/// Returns the port of a local server that counts every connection, or `None` outside a self-test.
 #[tauri::command]
 pub fn selftest_start(window: WebviewWindow) -> Option<u16> {
     if !enabled() {
@@ -81,11 +81,29 @@ pub fn selftest_click(window: WebviewWindow, x: f64, y: f64) {
 }
 
 #[tauri::command]
+pub fn selftest_focus(window: WebviewWindow) {
+    assert!(enabled());
+    window.set_focus().unwrap();
+}
+
+/// The page for one email, exactly as a conversation would show it.
+#[tauri::command]
+pub fn selftest_render(html: String, images: bool) -> String {
+    use kite_core::{email_html, mail::Mail, store::StoredMail};
+    let mail = Mail { html: Some(html), ..Mail::default() };
+    email_html::thread_page(&[StoredMail { id: 1, unread: false, mail, file_ids: vec![] }], images, &email_html::Inline::new())
+}
+
+#[tauri::command]
+pub fn selftest_remote_loads() -> usize {
+    REMOTE_LOADS.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
 pub fn selftest_finish(app: AppHandle, mut results: Vec<(String, bool)>, info: String) {
     assert!(enabled());
     let links = LINKS.lock().unwrap().clone();
     results.push(("links open outside Kite, once".into(), links == ["https://example.com/kite"]));
-    results.push(("blocked images are never requested".into(), REMOTE_LOADS.load(Ordering::SeqCst) == 0));
     for (what, ok) in &results {
         println!("{}  {what}", if *ok { "PASS" } else { "FAIL" });
     }

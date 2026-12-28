@@ -1,15 +1,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app;
 mod reader_keys;
 #[cfg(debug_assertions)]
 mod selftest;
 
-use tauri::{Url, WebviewUrl, WebviewWindowBuilder};
-
-#[tauri::command]
-fn render_email(html: String) -> String {
-    kite_core::email_html::render(&html)
-}
+use app::App;
+use kite_core::{demo, logins};
+use std::path::PathBuf;
+use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 /// The window only ever shows Kite itself. Links go to the browser.
 fn allow_navigation(url: &Url) -> bool {
@@ -35,20 +34,67 @@ fn open_link(url: &Url) -> std::io::Result<()> {
     open::that_detached(url.as_str())
 }
 
-fn main() {
-    let builder = tauri::Builder::default();
+/// How many made-up messages to use instead of real accounts. Set KITE_DEMO=2000 to try it.
+fn sample_size() -> Option<usize> {
+    let set = std::env::var("KITE_DEMO").ok().and_then(|n| n.parse().ok());
     #[cfg(debug_assertions)]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        render_email,
+    let set = set.or(selftest::enabled().then_some(2000));
+    set
+}
+
+type Setup = Result<(App, Option<PathBuf>), Box<dyn std::error::Error>>;
+
+fn set_up() -> Setup {
+    if let Some(count) = sample_size() {
+        let folder = std::env::temp_dir().join(format!("kite-sample-{}", std::process::id()));
+        std::fs::create_dir_all(&folder)?;
+        let store = app::open_store(&folder)?;
+        demo::fill(&store, count)?;
+        return Ok((App::new(store, true), Some(folder)));
+    }
+    let folder = logins::data_dir()?;
+    // Two copies syncing the same mailbox would waste its quota. The lock ends with the process.
+    let lock = std::fs::File::create(folder.join("kite.lock"))?;
+    if lock.try_lock().is_err() {
+        return Err("Kite is already running.".into());
+    }
+    std::mem::forget(lock);
+    Ok((App::new(app::open_store(&folder)?, false), None))
+}
+
+fn main() {
+    let (app, sample_folder) = match set_up() {
+        Ok(ready) => ready,
+        Err(e) => {
+            eprintln!("Kite could not start: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    let builder = tauri::Builder::default();
+    macro_rules! commands {
+        ($($extra:path),*) => {
+            tauri::generate_handler![
+                app::accounts, app::connect, app::sign_in, app::threads, app::search, app::search_gmail,
+                app::thread, app::complete_thread, app::allow_images, app::save_attachment, $($extra),*
+            ]
+        };
+    }
+    #[cfg(debug_assertions)]
+    let builder = builder.invoke_handler(commands![
         selftest::selftest_start,
+        selftest::selftest_focus,
         selftest::selftest_key,
         selftest::selftest_click,
+        selftest::selftest_render,
+        selftest::selftest_remote_loads,
         selftest::selftest_finish
     ]);
     #[cfg(not(debug_assertions))]
-    let builder = builder.invoke_handler(tauri::generate_handler![render_email]);
+    let builder = builder.invoke_handler(commands![]);
 
     builder
+        .manage(app)
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Kite")
@@ -57,8 +103,21 @@ fn main() {
                 .build()?;
             #[cfg(target_os = "macos")]
             reader_keys::forward(app.handle().clone());
+            if !app.state::<App>().sample {
+                app::start_all(app.handle().clone());
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("Kite could not start");
+        .on_window_event(|window, event| {
+            if let WindowEvent::Focused(focused) = event {
+                window.state::<App>().set_in_use(*focused);
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("Kite could not start")
+        .run(move |_, event| {
+            if let (RunEvent::Exit, Some(folder)) = (event, &sample_folder) {
+                let _ = std::fs::remove_dir_all(folder);
+            }
+        });
 }

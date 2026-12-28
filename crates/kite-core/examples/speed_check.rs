@@ -39,7 +39,7 @@ fn main() -> Result<()> {
         Ok(())
     })?;
     // Common words, a prefix, one exact match, a filter and no match at all.
-    for query in ["review", "t", "me", "please review the", "ref77777", "from:ana invoice", "is:unread budget", "is:starred", "zzzz"] {
+    for query in ["review", "t", "me", "please review the", "ref077777", "from:ana invoice", "is:unread budget", "is:starred", "zzzz"] {
         measure(&format!("search \"{query}\""), 100.0, &mut || store.search(None, query, 100).map(drop))?;
     }
     std::process::exit(slow as i32);

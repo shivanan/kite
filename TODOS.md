@@ -12,5 +12,7 @@ Deferred from version 1 (see [the plan](docs/PLAN.md)):
 
 Needed during version 1:
 - Get Superhuman's full shortcut list (Cmd+K in the app).
-- Email `<style>` blocks and embedded images are dropped by the sanitiser. Support them in step 2.
-- Remote images are always blocked. Add the per-sender allow option in step 2.
+- Opening an email doesn't mark it read. Add with the action queue in step 3.
+- Closing the window quits Kite. Snooze and send later (step 4) need it to keep running.
+- The first sync of a large inbox is slow: about 80 messages a minute. If it annoys, fetch headers first at a third of the cost.
+- There is no way to remove an account yet.
