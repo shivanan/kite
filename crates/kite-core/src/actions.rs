@@ -7,11 +7,11 @@ use crate::mail::Mail;
 use crate::store::{add_label, find, label_id, labels_of, refresh_threads, Store, MUTED, SNOOZED};
 use crate::{Error, Result};
 use rusqlite::{params, OptionalExtension, Transaction};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// A conversation as it was on screen.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub struct Target {
     pub thread: i64,
     /// Messages after this one had not been seen, so they are left alone.

@@ -94,19 +94,36 @@ pub fn on_menu(handle: &AppHandle, id: &str) {
     }
     let count = handle.state::<App>().store.scheduled().unwrap_or(0);
     // Asking again means yes, so a stuck window can't keep Kite open.
-    if count == 0 || ASKED.swap(true, Ordering::Relaxed) {
+    if ASKED.swap(true, Ordering::Relaxed) {
         return handle.exit(0);
+    }
+    if count == 0 {
+        return save_and_quit(handle);
     }
     show(handle);
     let _ = handle.emit("quit-asked", count);
 }
 
+/// What you're writing is saved first.
+fn save_and_quit(handle: &AppHandle) {
+    let handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        if crate::writing::close_all(&handle).await {
+            return handle.exit(0);
+        }
+        let _ = handle.emit("notice", "An email you're writing could not be saved. Quit again to quit without it.");
+        // Changing your mind brings the question back later.
+        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        ASKED.store(false, Ordering::Relaxed);
+    });
+}
+
 /// The answer to the warning.
 #[tauri::command]
 pub fn quit(handle: AppHandle, yes: bool) {
-    ASKED.store(false, Ordering::Relaxed);
+    ASKED.store(yes, Ordering::Relaxed);
     if yes {
-        handle.exit(0);
+        save_and_quit(&handle);
     }
 }
 

@@ -1,6 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { size } from "./compose";
-import { count, el, icon } from "./parts";
+import { count, el, icon, size } from "./parts";
 import { hush, say } from "./toast";
 
 export interface Attachment {

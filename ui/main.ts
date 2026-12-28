@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
 import { Shortcuts, type Command } from "./commands";
-import { Composer, type Draft, type Target } from "./compose";
+import type { Draft, Target } from "./compose";
 import { confirm, pick, pickTime, type Item } from "./menu";
 import { count, el, loadIcons } from "./parts";
 import { Rail, type Attachment } from "./rail";
@@ -11,11 +11,13 @@ import { Reader } from "./reader";
 import { draftRow, drawRow, headingFor, quickActions, type Row } from "./rows";
 import { showSheet } from "./sheet";
 import { isMailbox, placeName, Sidebar, type Place } from "./sidebar";
-import { manageSnippets } from "./snippets";
+import { manageSnippets } from "./snippet-editor";
 import { showStatus } from "./status";
 import { Strip, type Message } from "./strip";
 import { onUndo, say } from "./toast";
 import { describeWhen } from "./when";
+import { writingCommands } from "./writing-keys";
+import { restoreZoom, zoomCommands } from "./zoom";
 
 interface Thread {
   html: string;
@@ -151,8 +153,6 @@ function select(index: number) {
   else list.scrollTop = 0;
   if (selected > rows.length - 50) void loadMore();
   if (screen === "list") return;
-  // A reply belongs to the conversation you're leaving.
-  if (composer.isOpen) void composer.close();
   void show();
   visit();
 }
@@ -387,7 +387,6 @@ function enter() {
 /** Back to the list, just where you left it. */
 function leave() {
   if (screen === "list") return;
-  if (composer.isOpen) void composer.close();
   screen = "list";
   document.body.dataset.screen = screen;
   delete document.body.dataset.draft;
@@ -516,12 +515,6 @@ addEventListener("focus", () => {
 });
 
 // Actions
-
-const composer = new Composer((message, options) => {
-  if (message) say(message, { time: 10_000, ...options });
-  void draftsChanged();
-  (screen === "list" ? list : reader).focus();
-});
 
 const current = () => rows[selected];
 
@@ -685,7 +678,21 @@ async function goToLabel() {
 
 // Writing
 
-async function openDraft(id: number, target: Target | null = null) {
+let opening = false;
+
+/** Runs `prepare` and shows the email it names in a window of its own, so that you can still read. */
+async function write(prepare: () => Promise<{ id: number; target?: Target; note?: string; fresh?: boolean } | void>) {
+  if (opening) return;
+  opening = true;
+  try {
+    const email = await prepare();
+    if (email) await invoke("write", { ...email });
+  } finally {
+    opening = false;
+  }
+}
+
+async function openDraft(id: number) {
   const draft = await invoke<Draft>("draft", { id });
   if (draft.state === "queued") return say("This is about to be sent. Press Z to stop it first.");
   if (draft.state === "scheduled") {
@@ -693,18 +700,17 @@ async function openDraft(id: number, target: Target | null = null) {
     if (!(await confirm(`This will be sent ${when}. Stop that, so you can change it?`, "Stop and edit"))) return;
     const stopped = await invoke<boolean>("unschedule", { id });
     if (!stopped) return say("Too late: that email has just been sent.");
-    await composer.open(await invoke<Draft>("draft", { id }), target);
-    return say(`No longer scheduled for ${when}. Press Cmd+Shift+L to choose a time again.`, { time: 10_000 });
+    return write(async () => ({ id, note: `No longer scheduled for ${when}. Press Cmd+Shift+L to choose a time again.` }));
   }
   if (draft.state === "sending") return say("This is being sent now, so it can't be changed.");
-  await composer.open(draft, target);
+  await write(async () => ({ id }));
 }
 
 const compose = () =>
   attempt(async () => {
     const account = place.account ?? current()?.accountId ?? accounts[0]?.id;
     if (account === undefined) return say("Add an account first.");
-    await composer.open(await invoke<Draft>("new_draft", { account }));
+    await write(() => invoke<Draft>("new_draft", { account }).then(({ id }) => ({ id, fresh: true })));
   });
 
 const answer = (kind: "reply" | "replyAll" | "forward") => () =>
@@ -714,8 +720,11 @@ const answer = (kind: "reply" | "replyAll" | "forward") => () =>
     // From the list, open the conversation first.
     if (screen === "list") await enter();
     if (conversation.message === undefined) return;
-    const draft = await invoke<Draft>("answer_draft", { thread: row.id, message: conversation.message, kind });
-    await composer.open(draft, { thread: row.id, newest: row.newest });
+    const { message } = conversation;
+    await write(async () => {
+      const { id } = await invoke<Draft>("answer_draft", { thread: row.id, message, kind });
+      return { id, target: { thread: row.id, newest: row.newest }, fresh: true };
+    });
   });
 
 function openCurrent() {
@@ -783,9 +792,11 @@ const unsubscribe = () =>
     type Way = { kind: "request"; site: string } | { kind: "page"; url: string; site: string } | { kind: "email"; address: string; subject: string };
     const way = await invoke<Way>("unsubscribe_options", { thread: row.id });
     if (way.kind === "email") {
-      const draft = await invoke<Draft>("new_draft", { account: row.accountId });
-      draft.content = { ...draft.content, to: way.address, subject: way.subject, html: "Please unsubscribe me." };
-      return composer.open(draft);
+      return write(async () => {
+        const { id, accountId: account, content } = await invoke<Draft>("new_draft", { account: row.accountId });
+        await invoke("save_draft", { id, account, content: { ...content, to: way.address, subject: way.subject, html: "Please unsubscribe me." } });
+        return { id };
+      });
     }
     const question = way.kind === "request" ? `Ask ${way.site} to take you off this list?` : `Open ${way.site} in your browser to unsubscribe?`;
     if (!(await confirm(question, way.kind === "request" ? "Unsubscribe" : "Open"))) return;
@@ -817,13 +828,6 @@ function findNext(backwards = false) {
 
 findBox.addEventListener("input", () => findNext());
 
-let zoom = await invoke<number>("zoom");
-
-function setZoom(next: number) {
-  zoom = Math.max(0.5, Math.min(3, next));
-  void attempt(() => invoke("set_zoom", { zoom }));
-}
-
 const print = () =>
   attempt(async () => {
     const row = current();
@@ -831,7 +835,7 @@ const print = () =>
   });
 
 const openStatus = () =>
-  attempt(() => showStatus(() => composer.close(), async () => {
+  attempt(() => showStatus(() => invoke("put_away"), async () => {
     await loadAccounts();
     await loadSplits();
     // The list may have been showing the account that is gone.
@@ -948,42 +952,13 @@ const commands: Command[] = [
     })),
   ]),
   ...group("Kite", [
-    { name: "Bigger text", keys: ["cmd+="], where: ["list", "reader", "compose"], run: () => setZoom(zoom + 0.1) },
-    { name: "Smaller text", keys: ["cmd+-"], where: ["list", "reader", "compose"], run: () => setZoom(zoom - 0.1) },
-    { name: "Normal text size", keys: ["cmd+0"], where: ["list", "reader", "compose"], run: () => setZoom(1) },
+    ...zoomCommands,
     { name: "Find in conversation", keys: ["cmd+f"], where: both, run: openFind },
     { name: "Add account", keys: [], where: both, run: () => $("add").click() },
     { name: "Status and activity", keys: [], where: both, run: openStatus },
     { name: "Remove an account", keys: [], where: both, run: openStatus },
   ]),
-  ...group("Writing", [
-    { name: "Close draft", keys: ["escape"], where: ["compose"], run: () => composer.close() },
-    { name: "Send", keys: ["cmd+enter"], where: ["compose"], run: () => composer.send(false, false) },
-    { name: "Send and mark done", keys: ["cmd+shift+enter"], where: ["compose"], run: () => composer.send(false, true) },
-    { name: "Send instantly", keys: ["cmd+shift+z"], where: ["compose"], run: () => composer.send(true, false) },
-    { name: "Send later", keys: ["cmd+shift+l"], where: ["compose"], run: () => composer.sendLater() },
-    { name: "Remind me", keys: ["cmd+shift+h"], where: ["compose"], run: () => composer.remind() },
-    { name: "Use snippet", keys: ["cmd+;"], where: ["compose"], run: () => composer.snippet() },
-    { name: "To", keys: ["cmd+shift+o"], where: ["compose"], run: () => composer.focus("to") },
-    { name: "Cc", keys: ["cmd+shift+c"], where: ["compose"], run: () => composer.focus("cc") },
-    { name: "Bcc", keys: ["cmd+shift+b"], where: ["compose"], run: () => composer.focus("bcc") },
-    { name: "From", keys: ["cmd+shift+f"], where: ["compose"], run: () => composer.focus("from") },
-    { name: "Subject", keys: ["cmd+shift+s"], where: ["compose"], run: () => composer.focus("subject") },
-    { name: "Attach", keys: ["cmd+shift+u"], where: ["compose"], run: () => composer.attach() },
-    { name: "Discard draft", keys: ["cmd+shift+,"], where: ["compose"], run: () => composer.discard() },
-    { name: "Move introducer to Bcc", keys: ["cmd+shift+i"], where: ["compose"], run: () => composer.intro() },
-    { name: "Bold", keys: ["cmd+b"], where: ["compose"], run: () => composer.format("bold") },
-    { name: "Italic", keys: ["cmd+i"], where: ["compose"], run: () => composer.format("italic") },
-    { name: "Underline", keys: ["cmd+u"], where: ["compose"], run: () => composer.format("underline") },
-    { name: "Strikethrough", keys: ["cmd+shift+x"], where: ["compose"], run: () => composer.format("strikeThrough") },
-    { name: "Link", keys: ["cmd+k"], where: ["compose"], run: () => composer.link() },
-    { name: "Colour", keys: ["cmd+o"], where: ["compose"], run: () => composer.colour() },
-    { name: "Numbered list", keys: ["cmd+shift+7"], where: ["compose"], run: () => composer.format("insertOrderedList") },
-    { name: "Bulleted list", keys: ["cmd+shift+8"], where: ["compose"], run: () => composer.format("insertUnorderedList") },
-    { name: "Quote", keys: ["cmd+shift+9"], where: ["compose"], run: () => composer.format("formatBlock", "blockquote") },
-    { name: "Increase indent", keys: ["cmd+]"], where: ["compose"], run: () => composer.format("indent") },
-    { name: "Decrease indent", keys: ["cmd+["], where: ["compose"], run: () => composer.format("outdent") },
-  ]),
+  ...writingCommands(),
 ];
 
 const shortcuts = new Shortcuts(commands);
@@ -1012,7 +987,7 @@ function searchFor(query: string) {
 /** Enter on a draft continues it. */
 const answerOrEdit = () => (current()?.draft ? openCurrent() : answer("replyAll")());
 
-$("back").onclick = () => (document.body.classList.contains("writing-new") ? void composer.close() : leave());
+$("back").onclick = () => leave();
 $("show-pictures").onclick = () =>
   void attempt(async () => {
     await invoke("allow_images", { id: rows[selected]?.id });
@@ -1029,21 +1004,10 @@ onUndo(() => void undo());
 $("write").onclick = () => void compose();
 
 await onKey(reader, (chord) => {
+  // These were meant for the email whose window is on its way.
+  if (opening) return true;
   if (document.querySelector("dialog[open]")) return false;
   const focus = document.activeElement;
-  // While a new email fills the window, nothing behind it should react.
-  if ($("compose").contains(focus) || document.body.classList.contains("writing-new")) {
-    if (composer.inList && (chord === "tab" || chord === "shift+tab")) {
-      composer.format(chord === "tab" ? "indent" : "outdent");
-      return true;
-    }
-    if (chord === "tab" && composer.nextBlank()) return true;
-    if (chord === ";" && composer.canStartSnippet) {
-      void composer.snippet(";");
-      return true;
-    }
-    return shortcuts.press("compose", chord);
-  }
   if (focus === findBox) {
     if (chord === "enter" || chord === "shift+enter") findNext(chord === "shift+enter");
     else if (chord === "escape") closeFind();
@@ -1070,6 +1034,10 @@ await listen("mail-changed", () => {
 });
 await listen("status", () => void loadAccounts());
 await listen("drafts-changed", () => void draftsChanged());
+await listen<{ message: string | null; options: Parameters<typeof say>[1] | null }>("written", ({ payload: { message, options } }) => {
+  if (message) say(message, { time: 10_000, ...options });
+  void draftsChanged();
+});
 await listen<string>("notice", ({ payload }) => say(payload, { time: 10_000 }));
 await listen<number>("quit-asked", async ({ payload: count }) => {
   const emails = count === 1 ? "An email is" : `${count} emails are`;
@@ -1080,7 +1048,7 @@ await Promise.all([loadIcons(), loadAccounts()]);
 await loadSplits();
 await refresh(false);
 await draftsChanged();
-if (zoom !== 1) setZoom(zoom);
+await restoreZoom();
 list.focus();
 const startupNote = await invoke<string | null>("startup_note");
 if (startupNote) await confirm(startupNote, "OK", false);

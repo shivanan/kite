@@ -9,6 +9,7 @@ mod reader_keys;
 #[cfg(debug_assertions)]
 mod selftest;
 mod symbols;
+mod writing;
 
 use app::App;
 use kite_core::email_html::IMAGE_SCHEME;
@@ -103,6 +104,7 @@ fn main() {
                 act::print, act::set_zoom, act::zoom, act::set_reading, act::open_url, act::check_now, act::unschedule,
                 later::snooze, later::cancel_timers, later::splits, later::add_split, later::remove_split,
                 later::snippets, later::save_snippet, later::delete_snippet, later::quit,
+                writing::write, writing::name_window, writing::written, writing::put_away,
                 health::overview, health::startup_note, health::back_up, health::retry_downloads, health::remove_account, $($extra),*
             ]
         };
@@ -118,6 +120,8 @@ fn main() {
         selftest::selftest_preview,
         selftest::selftest_pause,
         selftest::selftest_close,
+        selftest::selftest_windows,
+        selftest::selftest_ask,
         selftest::selftest_key,
         selftest::selftest_click,
         selftest::selftest_render,
@@ -172,6 +176,17 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if writing::is_writing(window.label()) {
+                match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        writing::ask_to_close(window.app_handle(), window.label());
+                    }
+                    WindowEvent::Focused(focused) => window.state::<App>().set_in_use(*focused),
+                    _ => {}
+                }
+                return;
+            }
             if window.label() != "main" {
                 return;
             }

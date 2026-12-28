@@ -50,6 +50,28 @@ pub fn selftest_start(window: WebviewWindow) -> Option<u16> {
     Some(port)
 }
 
+/// The main window, or the one called `label`.
+fn aim(window: WebviewWindow, label: Option<String>) -> Option<WebviewWindow> {
+    label.map_or(Some(window.clone()), |label| window.get_webview_window(&label))
+}
+
+/// The names of every window with an email being written.
+#[tauri::command]
+pub fn selftest_windows(app: AppHandle) -> Vec<String> {
+    let mut all: Vec<_> = app.webview_windows().into_keys().filter(|l| crate::writing::is_writing(l)).collect();
+    all.sort_by_key(|l| (l.len(), l.clone()));
+    all
+}
+
+/// What a script in another window's page returns, as JSON.
+#[tauri::command]
+pub async fn selftest_ask(app: AppHandle, label: String, script: String) -> Option<String> {
+    assert!(enabled());
+    let (send, answer) = std::sync::mpsc::channel();
+    app.get_webview_window(&label)?.eval_with_callback(script, move |said| drop(send.send(said))).ok()?;
+    answer.recv_timeout(std::time::Duration::from_secs(2)).ok()
+}
+
 fn post(window: &WebviewWindow, make: impl Fn(&NSWindow, f64) -> Option<objc2::rc::Retained<NSEvent>> + Send + 'static) {
     let target = window.clone();
     window
@@ -63,8 +85,9 @@ fn post(window: &WebviewWindow, make: impl Fn(&NSWindow, f64) -> Option<objc2::r
 }
 
 #[tauri::command]
-pub fn selftest_key(window: WebviewWindow, key: String, code: u16, mods: String) {
+pub fn selftest_key(window: WebviewWindow, key: String, code: u16, mods: String, label: Option<String>) {
     assert!(enabled());
+    let Some(window) = aim(window, label) else { return };
     for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
         let text = key.clone();
         let mut flags = NSEventModifierFlags::empty();
@@ -102,7 +125,11 @@ pub fn selftest_pause() -> Option<String> {
 
 /// Presses the window's close button. Returns whether Kite only hid it, then brings it back as the Dock would.
 #[tauri::command]
-pub async fn selftest_close(app: AppHandle, window: WebviewWindow) -> bool {
+pub async fn selftest_close(app: AppHandle, window: WebviewWindow, label: Option<String>) -> bool {
+    if let Some(writing) = label.and_then(|l| app.get_webview_window(&l)) {
+        writing.close().unwrap();
+        return true;
+    }
     window.close().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
     let hidden = !window.is_visible().unwrap();
@@ -137,8 +164,9 @@ pub fn selftest_status(app: AppHandle, state: String) {
 }
 
 #[tauri::command]
-pub fn selftest_theme(window: WebviewWindow, dark: bool) {
+pub fn selftest_theme(window: WebviewWindow, dark: bool, label: Option<String>) {
     assert!(enabled());
+    let Some(window) = aim(window, label) else { return };
     window.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light })).unwrap();
 }
 
@@ -159,7 +187,8 @@ pub async fn selftest_look(app: AppHandle) -> bool {
 
 /// Saves a picture of Kite's window to the file named by KITE_PICTURES and `name`.
 #[tauri::command]
-pub async fn selftest_preview(window: WebviewWindow, name: String) {
+pub async fn selftest_preview(window: WebviewWindow, name: String, label: Option<String>) {
+    let Some(window) = aim(window, label) else { return };
     let Some(folder) = std::env::var_os("KITE_PICTURES") else { return };
     let (send, number) = std::sync::mpsc::channel();
     let target = window.clone();
@@ -172,8 +201,9 @@ pub async fn selftest_preview(window: WebviewWindow, name: String) {
 }
 
 #[tauri::command]
-pub fn selftest_focus(window: WebviewWindow) {
+pub fn selftest_focus(window: WebviewWindow, label: Option<String>) {
     assert!(enabled());
+    let Some(window) = aim(window, label) else { return };
     window.set_focus().unwrap();
 }
 

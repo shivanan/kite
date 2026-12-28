@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { confirm, pick, pickTime } from "./menu";
+import { size } from "./parts";
 import { addressOf, mentionIn, nameOf, splitPeople, whoMatches } from "./people";
 import { fill, firstBlank, loadSnippets, selectBlank, snippetItems } from "./snippets";
 import { Suggestions } from "./suggestions";
-import { say } from "./toast";
+import type { say } from "./toast";
 import { describeWhen } from "./when";
 
 export interface Target {
@@ -57,13 +58,12 @@ const EMOJI: Record<string, string> = {
   check: "✅", x: "❌", warning: "⚠️", star: "⭐", sparkles: "✨", coffee: "☕", cake: "🎂", sun: "☀️", bulb: "💡", calendar: "📅",
 };
 
-export const size = (bytes: number) => (bytes < 1_000_000 ? `${Math.ceil(bytes / 1000)} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`);
-
 /** The email being written. Saved on this computer as you type. */
 export class Composer {
   private draft: Draft | null = null;
   private target: Target | null = null;
   private original = "";
+  private fresh = false;
   private saveTimer = 0;
   private saving: Promise<unknown> = Promise.resolve();
   private hasSnippets = false;
@@ -97,10 +97,11 @@ export class Composer {
     return !!this.draft;
   }
 
-  async open(draft: Draft, target: Target | null = null) {
-    await this.close();
+  /** `fresh` means you have only just started it, so it can go if you never touch it. */
+  async open(draft: Draft, target: Target | null = null, fresh = false) {
     this.draft = draft;
     this.target = target;
+    this.fresh = fresh;
     const c = draft.content;
     for (const name of ["to", "cc", "bcc", "subject"] as const) fields[name].value = c[name];
     // Cleaned when it was saved, and nothing in Kite's own page runs inline scripts.
@@ -126,8 +127,6 @@ export class Composer {
     this.drawReminder();
     this.hasSnippets = (await loadSnippets()).length > 0;
     form.hidden = false;
-    // An answer sits below its conversation. Anything else gets the window to itself.
-    document.body.classList.toggle("writing-new", c.answers === null || document.body.dataset.screen !== "conversation");
     this.original = this.fingerprint();
     if (!c.to) fields.to.focus();
     else {
@@ -170,13 +169,11 @@ export class Composer {
     return this.saving;
   }
 
-  /** Puts the composer away. The draft stays in Drafts unless you never touched it. */
+  /** Puts the composer away. It stays in Drafts, unless you just started it and never touched it. */
   async close(message?: string) {
     const draft = this.draft;
     if (!draft) return;
-    const untouched = this.fingerprint() === this.original && draft.state === "editing" && !draft.note;
-    const isBlank = !editor.textContent?.trim() && !editor.querySelector("img");
-    if (untouched && isBlank && !draft.content.files.some((f) => f.source.from === "copy")) {
+    if (this.fresh && this.fingerprint() === this.original && !draft.content.files.some((f) => f.source.from === "copy")) {
       await invoke("discard_draft", { id: draft.id, undoable: false });
     } else {
       await this.save();
@@ -188,8 +185,6 @@ export class Composer {
   private hide(message?: string, options?: Parameters<typeof say>[1]) {
     clearTimeout(this.saveTimer);
     this.draft = null;
-    form.hidden = true;
-    document.body.classList.remove("writing-new");
     this.closed(message, options);
   }
 
@@ -226,7 +221,7 @@ export class Composer {
   async snippet(typed = "") {
     const snippets = await loadSnippets();
     if (!snippets.length) {
-      $("draft-message").textContent = "You have no snippets yet. Close this email and press G then ; to add one.";
+      $("draft-message").textContent = "You have no snippets yet. Press G then ; in the main window to add one.";
       return;
     }
     if (document.activeElement !== editor) editor.focus();

@@ -80,10 +80,11 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Send instantly, without the undo wait | Cmd+Shift+Z | works |
 | Send and mark done | Cmd+Shift+Enter | works |
 | **Pop-out compose** | | |
-| Compose / reply all / reply / forward in a pop-out | Shift+C / Enter / R / F | undecided: not in the plan |
-| Pop a draft out or in | Cmd+Shift+P | undecided: not in the plan |
-| Pop out draft and search | Cmd+/ | undecided: not in the plan |
-| Toggle focus | Cmd+D | undecided: not in the plan |
+| Compose / reply all / reply / forward in a pop-out | Shift+C / Enter / R / F | not needed: C, Enter, R and F always open a window |
+| Pop a draft out or in | Cmd+Shift+P | not needed |
+| Pop out draft and search | Cmd+/ | not needed: Cmd+` goes to the main window |
+| Toggle focus | Cmd+D | Cmd+`, as everywhere on a Mac |
+| Save and close | Esc / Cmd+W | works |
 | **Format** | | |
 | Bold / italics / underline | Cmd+B / I / U | works |
 | Hyperlink | Cmd+K | works |

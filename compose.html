@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>New email</title>
+    <link rel="stylesheet" href="/ui/tokens.css" />
+    <link rel="stylesheet" href="/ui/style.css" />
+    <script type="module" src="/ui/compose-window.ts"></script>
+  </head>
+  <body class="writing">
+    <!-- The window's red, yellow and green buttons sit on this. -->
+    <div id="grip" data-tauri-drag-region></div>
+    <form id="compose" hidden autocomplete="off">
+      <p id="draft-note" role="alert" hidden></p>
+      <div class="field"><label for="from">From</label><select id="from"></select><i class="icon icon-more"></i></div>
+      <div class="field"><label for="to">To</label><input id="to" spellcheck="false" /></div>
+      <div class="field"><label for="cc">Cc</label><input id="cc" spellcheck="false" /></div>
+      <div class="field"><label for="bcc">Bcc</label><input id="bcc" spellcheck="false" /></div>
+      <div class="field"><label for="draft-subject">Subject</label><input id="draft-subject" /></div>
+      <div id="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
+      <div id="draft-files"></div>
+      <details id="below"><summary>Signature and quoted email</summary><iframe id="below-page" title="Signature and quoted email" sandbox=""></iframe></details>
+      <div class="buttons">
+        <button type="submit" id="send">Send</button>
+        <button type="button" id="later" title="Cmd+Shift+L">Send later</button>
+        <button type="button" id="remind" title="Bring this back if nobody replies (Cmd+Shift+H)">Remind me</button>
+        <button type="button" id="attach">Attach</button>
+        <button type="button" id="discard">Discard</button>
+        <span id="draft-message" role="status"></span>
+        <input id="attach-file" type="file" multiple hidden />
+      </div>
+      <ul id="suggestions" role="listbox" aria-label="People" hidden></ul>
+    </form>
+    <div id="toast" class="k-toast" role="status" hidden></div>
+    <dialog id="menu" aria-label="Commands">
+      <input id="menu-search" aria-label="Filter" autocomplete="off" spellcheck="false" />
+      <ul id="menu-list" role="listbox"></ul>
+    </dialog>
+    <dialog id="confirm">
+      <p id="confirm-text"></p>
+      <button id="confirm-yes"></button>
+      <button id="confirm-no">Cancel</button>
+    </dialog>
+  </body>
+</html>

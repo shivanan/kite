@@ -20,6 +20,8 @@ It is signed with your own Apple Development certificate, so it only runs on thi
 
 Keys: `Cmd+K` runs any command or search, and `?` shows every shortcut. `Z` undoes the last action, including a send within 10 seconds. See [all shortcuts](docs/SHORTCUTS.md).
 
+Every email you write, answer or forward has a window of its own, so you can keep reading. ``Cmd+` `` switches between windows. Closing one saves the email in Drafts.
+
 While writing, `@` and a name or address mentions someone, and `+` also adds them to the email unless they are already on it.
 
 Actions work offline and reach Gmail when you're back online. Emails you are writing stay on this computer until you send or schedule them.

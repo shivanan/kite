@@ -13,8 +13,8 @@ body { margin: 0; height: 100vh; overflow: hidden; font: var(--type-body); backg
 /* Two screens, one over the other, so the list keeps its place while you read. */
 #inbox, #conversation { position: absolute; inset: 0; background: var(--surface); }
 #inbox { display: grid; grid-template: var(--toolbar) minmax(0, 1fr) / var(--sidebar-width) minmax(0, 1fr); }
-#conversation, [data-screen="conversation"] #inbox, .writing-new #inbox { visibility: hidden; }
-[data-screen="conversation"] #conversation, .writing-new #conversation { visibility: visible; }
+#conversation, [data-screen="conversation"] #inbox { visibility: hidden; }
+[data-screen="conversation"] #conversation { visibility: visible; }
 
 /* Small parts */
 .icon { flex: none; display: block; width: var(--size, 14px); height: var(--size, 14px); background: currentColor;
@@ -63,9 +63,7 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 #show-pictures { padding: 0; border: 0; background: transparent; font: inherit; font-weight: 600; color: var(--accent); }
 #show-pictures:hover { text-decoration: underline; }
 #reader { flex: 1 1 0; min-height: 0; width: 100%; border: 0; outline: none; background: var(--surface); }
-.writing-new #strip, .writing-new #rail, .writing-new #about, [data-draft] #about, .writing-new #reader, .writing-new #find, .writing-new #toolbar .reading { display: none; }
-.writing-new main { grid-column: 1 / 4; }
-.writing-new #toolbar { grid-column: 1 / 4; }
+[data-draft] #about { display: none; }
 [data-draft] #strip, [data-draft] #toolbar .reading { visibility: hidden; }
 
 #strip { grid-area: 2 / 1; display: flex; flex-direction: column; align-items: center; min-height: 0; }
@@ -236,8 +234,10 @@ dialog button, dialog input { margin: 4px 0; }
 #find { flex: none; margin: 8px 40px; align-self: start; width: 260px; }
 
 /* Below a conversation it is a pane of its own. */
-#compose { --control: var(--surface-raised); position: relative; box-sizing: border-box; flex: none; display: flex; flex-direction: column; max-height: 60vh; overflow: auto; padding: var(--space-3) calc(var(--space-8) + var(--space-2)); background: var(--surface-sunken); }
-.writing-new #compose { --control: var(--surface-sunken); flex: 1 1 0; min-height: 0; max-height: none; background: transparent; }
+/* It has a window of its own. */
+.writing { display: flex; flex-direction: column; }
+#grip { flex: none; height: var(--toolbar); }
+#compose { position: relative; box-sizing: border-box; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: auto; padding: 0 var(--space-6) var(--space-5); }
 #compose > * { box-sizing: border-box; width: 100%; max-width: 720px; }
 #compose > #suggestions { width: auto; max-width: calc(100vw - 16px); }
 .field { flex: none; min-height: 32px; display: flex; align-items: center; }
@@ -251,8 +251,9 @@ dialog button, dialog input { margin: 4px 0; }
 #below { color: var(--ink-muted); padding: 4px 0; }
 #below iframe { width: 100%; height: 160px; border: 0; border-radius: var(--radius-sm); background: var(--control); }
 #draft-note { margin: 0 0 6px; padding: 6px 10px; border-radius: 6px; background: var(--row-checked); }
-.buttons { display: flex; gap: 8px; align-items: center; padding-top: 8px; }
-#draft-message { color: var(--ink-muted); }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-top: 8px; }
+#draft-message { flex-basis: 100%; color: var(--ink-muted); }
+#draft-message:empty { display: none; }
 #suggestions, #menu-list { list-style: none; margin: 0; padding: 0; }
 #suggestions { position: fixed; z-index: 2; background: var(--surface-raised); border-radius: var(--radius-sm); box-shadow: var(--shadow-popover); }
 #suggestions li { display: flex; align-items: center; gap: var(--space-4); padding: 5px 12px; }

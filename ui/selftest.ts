@@ -485,56 +485,118 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("Cmd+F finds text in the email", reader.contentWindow!.getSelection()?.toString().toLowerCase() === "hi", `found "${reader.contentWindow!.getSelection()}"`);
   await type("\u001b", 53);
 
-  await type("r", 15);
-  const editor = $("editor");
-  check("R answers the sender", !$("compose").hidden && document.activeElement === editor && $<HTMLInputElement>("to").value.includes("@team.example"));
-  check("the reply sits below the conversation", ...laidOut("toolbar", "reader", "compose"));
-  await picture("reply");
-  await type("j", 38);
-  await type("b", 11, "cmd");
-  await type("k", 40);
-  check("letters typed in an email are text, and Cmd+B is bold", editor.textContent === "jk" && /<b>k<\/b>|font-weight/.test(editor.innerHTML), editor.innerHTML);
-  await type("k", 40, "cmd");
-  check("Cmd+K adds a link while writing", $<HTMLDialogElement>("menu").open && $<HTMLInputElement>("menu-search").placeholder.includes("web address"));
-  await type("\u001b", 53);
-  await type("\r", 36, "cmd");
-  await wait(200);
-  check("Cmd+Enter sends, with time to undo", $("compose").hidden && say().startsWith("Sending in ") && undoable());
-  await type("z", 6);
-  await wait(200);
-  check("Z stops the send and reopens the email", !$("compose").hidden && editor.textContent === "jk");
-  await type("<", 43, "cmd+shift");
-  check("Cmd+Shift+, discards", $("compose").hidden && say().includes("discarded"));
-
-  await type("r", 15);
-  const line = (name: string) => $<HTMLInputElement>(name).value;
-  const write = async (words: string) => {
-    for (const letter of words) await type(letter, CODES[letter.toLowerCase()] ?? 0, letter === "@" || letter === "+" ? "shift" : "");
+  // Every email being written has a window of its own.
+  interface Page { focus: string; front: boolean; title: string; text: string; html: string; to: string; cc: string; subject: string; message: string; offered: string[]; menu: string; asks: boolean; selected: string; tidy: boolean; borders: string[]; x: number }
+  const windows = () => invoke<string[]>("selftest_windows");
+  const lastOpened = async () => (await windows()).at(-1);
+  const inPage = async <T>(script: string, label?: string): Promise<T> =>
+    JSON.parse((await invoke<string | null>("selftest_ask", { label: label ?? (await lastOpened()) ?? "", script: `(() => { const $ = (id) => document.getElementById(id); ${script} })()` })) ?? "null");
+  const see = async () =>
+    (await inPage<Page | null>(`
+      const editor = $("editor"), menu = $("menu"), form = $("compose").getBoundingClientRect(), send = $("send").getBoundingClientRect();
+      return { focus: document.activeElement.id, front: document.hasFocus(), title: document.title, text: editor.textContent, html: editor.innerHTML, to: $("to").value, cc: $("cc").value,
+        subject: $("draft-subject").value, message: $("draft-message").textContent, offered: $("suggestions").hidden ? [] : [...$("suggestions").children].map((li) => li.firstChild.textContent),
+        menu: menu.open ? $("menu-search").placeholder : "", asks: $("confirm").open, selected: String(getSelection()), x: screenX,
+        tidy: form.top >= $("grip").getBoundingClientRect().bottom && send.height > 0 && send.bottom <= innerHeight && editor.clientHeight > 100, borders: (${bordered})(document) };`)) ??
+    ({ focus: "no window", text: "", html: "", to: "", cc: "", subject: "", message: "", offered: [], menu: "", selected: "", title: "", borders: [] } as unknown as Page);
+  /** Types in the lastOpened of those windows. */
+  const pen = async (key: string, code: number, mods = "") => {
+    await paused;
+    stage = `typing ${mods}${key} in an email`;
+    const label = await lastOpened();
+    for (let i = 0; !(await see()).front; i++) {
+      if (i === 0) lost++;
+      if (i === 30) throw new Error("the window with the email never got the focus");
+      await invoke("selftest_focus", { label });
+      await wait(100);
+    }
+    await invoke("selftest_key", { key, code, mods, label });
+    await wait(250);
   };
-  const offered = () => ($("suggestions").hidden ? [] : [...$("suggestions").children].map((li) => li.firstChild!.textContent!));
-  const first3 = (person: string) => nameOf(person).slice(0, 3).toLowerCase();
-  const [answered] = splitPeople(line("to"));
-  const other = (await invoke<string[]>("people", { typed: "team.example" })).find((p) => !line("to").includes(addressOf(p)) && first3(p) !== first3(answered))!;
-  const [to, cc] = [line("to"), line("cc")];
-  await write(`@${first3(answered)}`);
-  check("@ offers people on the email first", offered()[0] === answered, offered().join("; "));
-  await picture("mention");
-  await type("\r", 36);
-  check("Enter names them in the text", editor.textContent!.startsWith(`@${nameOf(answered)}`) && editor.querySelector("a")?.getAttribute("href") === `mailto:${addressOf(answered)}`, editor.innerHTML);
-  await write(`+${first3(other)}`);
-  await type("\r", 36);
-  check("+ adds someone to Cc", line("to") === to && line("cc").includes(addressOf(other)) && editor.textContent!.includes(`+${nameOf(other)}`), `${line("cc")}; ${editor.innerHTML}`);
-  const added = line("cc");
-  await write(`+${first3(other)}`);
-  await type("\r", 36);
-  check("+ never adds anyone twice", added !== cc && line("cc") === added && $("draft-message").textContent!.includes("already"), line("cc"));
-  await type("<", 43, "cmd+shift");
+  const pictureOf = async (name: string) => {
+    const label = await lastOpened();
+    for (const dark of [false, true]) {
+      await invoke("selftest_theme", { dark, label });
+      await wait(400);
+      await invoke("selftest_preview", { name: `${name}-${dark ? "dark" : "light"}`, label });
+    }
+    await invoke("selftest_theme", { dark: false, label });
+  };
+  const allClosed = async () => {
+    for (let i = 0; (await windows()).length && i < 20; i++) await wait(50);
+    return !(await windows()).length;
+  };
 
+  const reading = row();
+  await type("r", 15);
+  let mail = await see();
+  check("R answers the sender in a window of its own", (await windows()).length === 1 && mail.front && mail.focus === "editor" && mail.to.includes("@team.example"), JSON.stringify(mail));
+  check("the email stays in view beside it", ...laidOut("toolbar", "about", "reader"));
+  check("its title is the subject", mail.title.length > 0 && mail.title === mail.subject, mail.title);
+  check("everything fits in it, without borders", mail.tidy && !mail.borders.length, mail.borders.join("; "));
+  notes.push(`the email starts at ${Math.round(screenX + reader.getBoundingClientRect().left)}, the reply at ${mail.x}, the screen ends at ${screen.width}`);
+  await pictureOf("reply");
+  await pen("j", 38);
+  await pen("b", 11, "cmd");
+  await pen("k", 40);
+  mail = await see();
+  check("letters typed in an email are text, and Cmd+B is bold", mail.text === "jk" && /<b>k<\/b>|font-weight/.test(mail.html) && row() === reading, mail.html);
+  await pen("`", 50, "cmd");
+  const toMain = document.hasFocus();
+  await type("j", 38);
+  const moved = row() !== reading;
+  await type("k", 40);
+  check("Cmd+` goes to the main window, where J and K still move", toMain && moved && row() === reading, `to main ${toMain}, moved ${moved}`);
+  await type("`", 50, "cmd");
+  mail = await see();
+  check("Cmd+` goes back to the reply, just as it was", mail.front && mail.text === "jk", JSON.stringify(mail));
+  await pen("k", 40, "cmd");
+  check("Cmd+K adds a link while writing", (await see()).menu.includes("web address"));
+  await pen("\u001b", 53);
+  await pen("\r", 36, "cmd");
+  await wait(200);
+  check("Cmd+Enter sends, with time to undo", (await allClosed()) && document.hasFocus() && say().startsWith("Sending in ") && undoable());
+  await type("z", 6);
+  await wait(400);
+  check("Z stops the send and reopens the email", (await see()).text === "jk");
+  await pen("<", 43, "cmd+shift");
+  check("Cmd+Shift+, discards", (await allClosed()) && say().includes("discarded"));
+
+  await type("r", 15);
+  const write = async (words: string) => {
+    for (const letter of words) await pen(letter, CODES[letter.toLowerCase()] ?? 0, letter === "@" || letter === "+" ? "shift" : "");
+  };
+  const first3 = (person: string) => nameOf(person).slice(0, 3).toLowerCase();
+  const { to, cc } = await see();
+  const [answered] = splitPeople(to);
+  const other = (await invoke<string[]>("people", { typed: "team.example" })).find((p) => !to.includes(addressOf(p)) && first3(p) !== first3(answered))!;
+  await write(`@${first3(answered)}`);
+  mail = await see();
+  check("@ offers people on the email first", mail.offered[0] === answered, mail.offered.join("; "));
+  await pictureOf("mention");
+  await pen("\r", 36);
+  mail = await see();
+  check("Enter names them in the text", mail.text.startsWith(`@${nameOf(answered)}`) && mail.html.includes(`href="mailto:${addressOf(answered)}"`), mail.html);
+  await write(`+${first3(other)}`);
+  await pen("\r", 36);
+  mail = await see();
+  check("+ adds someone to Cc", mail.to === to && mail.cc.includes(addressOf(other)) && mail.text.includes(`+${nameOf(other)}`), `${mail.cc}; ${mail.html}`);
+  const added = mail.cc;
+  await write(`+${first3(other)}`);
+  await pen("\r", 36);
+  mail = await see();
+  check("+ never adds anyone twice", added !== cc && mail.cc === added && mail.message.includes("already"), mail.cc);
+
+  await invoke("selftest_focus");
   await type("c", 8);
-  check("C starts an empty email that fills the pane", document.activeElement === $("to") && editor.textContent === "" && laidOut("toolbar", "compose")[0] && reader.getClientRects().length === 0, laidOut("toolbar", "compose")[1]);
-  await picture("compose");
-  await type("\u001b", 53);
-  check("Escape drops an email you never touched", $("compose").hidden && !say().includes("Saved"));
+  mail = await see();
+  check("C starts an empty email in another window", (await windows()).length === 2 && mail.focus === "to" && !mail.text && mail.title === "New email", JSON.stringify(mail));
+  await pictureOf("compose");
+  await pen("\u001b", 53);
+  check("Escape drops an email you never touched", (await windows()).length === 1 && !say().includes("Saved"));
+  await invoke("selftest_close", { label: await lastOpened() });
+  check("closing a window saves the email in it", (await allClosed()) && say().includes("Saved in Drafts"));
+  await inFront();
   for (const [key, code, title] of [["l", 37, "Add or remove"], ["v", 9, "Move to"]] as const) {
     await type(key, code);
     check(`${key.toUpperCase()} opens the label menu`, $<HTMLDialogElement>("menu").open && $<HTMLInputElement>("menu-search").placeholder.startsWith(title));
@@ -590,30 +652,30 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
 
   await invoke("save_snippet", { id: null, name: "Meet", html: "Hi {first name}, are you free on {date}?" });
   await type("c", 8);
-  const put = (id: string, value: string) => {
-    $<HTMLInputElement>(id).value = value;
-    $(id).dispatchEvent(new Event("input", { bubbles: true }));
+  await inPage(`for (const [id, value] of [["to", "Ann Lee <ann@team.example>"], ["draft-subject", "Lunch"]]) { $(id).value = value; $(id).dispatchEvent(new Event("input", { bubbles: true })); }`);
+  const chooseThere = async (text: string) => {
+    await inPage(`$("menu-search").value = ${JSON.stringify(text)}; $("menu-search").dispatchEvent(new Event("input"));`);
+    await pen("\r", 36);
   };
-  put("to", "Ann Lee <ann@team.example>");
-  put("draft-subject", "Lunch");
-  await type("L", 37, "cmd+shift");
-  await choose("tomorrow");
+  await pen("L", 37, "cmd+shift");
+  await chooseThere("tomorrow");
   await wait(200);
-  check("Cmd+Shift+L schedules an email", $("compose").hidden && say().startsWith("Will be sent tomorrow"));
+  check("Cmd+Shift+L schedules an email", (await allClosed()) && say().startsWith("Will be sent tomorrow"));
   await type("g", 5);
   await type("d", 2);
   check("scheduled emails are listed in Drafts", !!list.textContent?.includes("Scheduled: Ann Lee"), list.textContent?.slice(0, 80));
   await type("z", 6);
   await wait(300);
-  check("Z takes it back", !$("compose").hidden && $<HTMLInputElement>("draft-subject").value === "Lunch");
-  editor.focus();
-  await type(";", 41);
-  await choose("meet");
-  check("; inserts a snippet, fills in the name and selects the blank", editor.textContent === "Hi Ann, are you free on {date}?" && getSelection()?.toString() === "{date}", `${editor.textContent} / ${getSelection()}`);
-  await type("\r", 36, "cmd");
-  check("an unfilled blank asks before sending", $<HTMLDialogElement>("confirm").open);
-  await type("\u001b", 53);
-  await type("<", 43, "cmd+shift");
+  check("Z takes it back", (await see()).subject === "Lunch");
+  await inPage(`$("editor").focus();`);
+  await pen(";", 41);
+  await chooseThere("meet");
+  mail = await see();
+  check("; inserts a snippet, fills in the name and selects the blank", mail.text === "Hi Ann, are you free on {date}?" && mail.selected === "{date}", `${mail.text} / ${mail.selected}`);
+  await pen("\r", 36, "cmd");
+  check("an unfilled blank asks before sending", (await see()).asks);
+  await pen("\u001b", 53);
+  await pen("<", 43, "cmd+shift");
   await type("g", 5);
   await type("i", 34);
   check("closing the window only hides it", await invoke<boolean>("selftest_close"));

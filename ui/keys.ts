@@ -37,18 +37,23 @@ function replay({ key, meta, ctrl, alt, shift, repeat }: Key) {
   if (target.dispatchEvent(event) && key.length === 1 && !meta && !ctrl) document.execCommand("insertText", false, key);
 }
 
-/**
- * One stream of key presses, wherever focus is. Presses inside the email frame never
- * reach this page, so they arrive from the native side (see reader_keys.rs) instead.
- * Exactly one source is live at a time, so nothing fires twice.
- */
-export async function onKey(reader: HTMLIFrameElement, handle: (chord: string, typed: Key) => boolean) {
+/** Key presses in Kite's own page. `handle` says whether it used one. */
+export function onPageKey(handle: (chord: string, typed: Key) => boolean) {
   window.addEventListener("keydown", (e) => {
     // Half-typed characters from an input method aren't shortcuts.
     if (e.isComposing) return;
     const key = { key: e.key, code: e.code, meta: e.metaKey, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, repeat: e.repeat };
     if (handle(chord(key), key)) e.preventDefault();
   });
+}
+
+/**
+ * One stream of key presses, wherever focus is. Presses inside the email frame never
+ * reach this page, so they arrive from the native side (see reader_keys.rs) instead.
+ * Exactly one source is live at a time, so nothing fires twice.
+ */
+export async function onKey(reader: HTMLIFrameElement, handle: (chord: string, typed: Key) => boolean) {
+  onPageKey(handle);
   const reading = () => document.activeElement === reader;
   await listen<Key & { caught: boolean }>("reader-key", ({ payload }) => {
     if (reading()) handle(chord(payload), payload);
