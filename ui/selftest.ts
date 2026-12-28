@@ -16,7 +16,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
     });
   addEventListener("error", (e) => stop(e.message));
   addEventListener("unhandledrejection", (e) => stop(String(e.reason)));
-  setTimeout(() => stop("timed out"), 35_000);
+  setTimeout(() => stop("timed out"), 55_000);
   let pageKeys = 0;
   let escaped = false;
   addEventListener("keydown", () => pageKeys++);
@@ -59,6 +59,9 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
 
   // The first conversation shows the same logo in all three messages.
   results.push(["a repeated embedded image is loaded once", (await invoke("selftest_image_loads")) === 1]);
+
+  await wait(700);
+  results.push(["starting Kite doesn't mark anything as read", !!document.querySelector('#list li[aria-selected="true"].unread')]);
 
   const inList = await press("j", 38);
   results.push(["J moves one email with the list focused", inList.moved === 1 && !focused()]);
@@ -103,11 +106,14 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   results.push(["Escape brings the inbox back", found() >= 200 && document.activeElement === document.querySelector("#list")]);
 
   // Acting, undoing and writing, by keyboard alone.
+  const pauseAt = (await invoke<string | null>("selftest_pause"))?.split(",") ?? [];
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const list = $("list");
   const say = () => $("status").textContent ?? "";
   const row = () => list.querySelector<HTMLElement>('li[aria-selected="true"]')?.dataset.id;
+  let paused: Promise<unknown> = Promise.resolve();
   const type = async (key: string, code: number, mods = "") => {
+    await paused;
     stage = `typing ${mods}${key}`;
     await inFront();
     await invoke("selftest_key", { key, code, mods });
@@ -115,7 +121,15 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   };
   const check = (what: string, ok: boolean, detail = "") => {
     results.push([what, ok]);
+    if (pauseAt.some((p) => what.startsWith(p))) paused = wait(4000);
     if (!ok) notes.push(`${what}: ${detail || `status "${say()}", focus ${document.activeElement?.id}, in front ${document.hasFocus()}`}`);
+  };
+  /** Everything visible is inside the window, one below the other. */
+  const laidOut = (...ids: string[]) => {
+    const boxes = [document.querySelector("header")!, ...ids.map($)].map((e) => e.getBoundingClientRect());
+    const inOrder = boxes.every((b, i) => b.height > 0 && b.top >= (i ? boxes[i - 1].bottom - 1 : 0));
+    const ok = inOrder && boxes.at(-1)!.bottom <= innerHeight + 1 && list.getBoundingClientRect().bottom <= innerHeight + 1;
+    return [ok, boxes.map((b) => `${b.top.toFixed(0)}-${b.bottom.toFixed(0)}`).join(", ") + ` of ${innerHeight}`] as const;
   };
   const first = row();
   await type("e", 14);
@@ -148,6 +162,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   await type("r", 15);
   const editor = $("editor");
   check("R answers the sender", !$("compose").hidden && document.activeElement === editor && $<HTMLInputElement>("to").value.includes("@team.example"));
+  check("the reply sits below the conversation", ...laidOut("top", "reader", "compose"));
   await type("j", 38);
   await type("b", 11, "cmd");
   await type("k", 40);
@@ -164,6 +179,20 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   await type("<", 43, "cmd+shift");
   check("Cmd+Shift+, discards", $("compose").hidden && say().includes("discarded"));
 
+  await type("c", 8);
+  check("C starts an empty email that fills the pane", document.activeElement === $("to") && editor.textContent === "" && laidOut("compose")[0], laidOut("compose")[1]);
+  await type("\u001b", 53);
+  check("Escape drops an email you never touched", $("compose").hidden && !say().includes("Saved"));
+  for (const [key, code, title] of [["l", 37, "Add or remove"], ["v", 9, "Move to"]] as const) {
+    await type(key, code);
+    check(`${key.toUpperCase()} opens the label menu`, $<HTMLDialogElement>("menu").open && $<HTMLInputElement>("menu-search").placeholder.startsWith(title));
+    await type("\u001b", 53);
+  }
+  const binned = row();
+  await type("#", 20, "shift");
+  check("# moves to the bin", !list.querySelector(`li[data-id="${binned}"]`) && say().includes("bin"));
+  await type("z", 6);
+
   await type("k", 40, "cmd");
   const menu = $<HTMLInputElement>("menu-search");
   menu.value = "go to done";
@@ -173,6 +202,10 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   await type("g", 5);
   await type("i", 34);
   check("G then I returns to the inbox", JSON.parse($<HTMLSelectElement>("view").value).label === "INBOX");
+  const target = list.querySelector<HTMLElement>("li.unread")!;
+  target.click();
+  await wait(1500);
+  check("reading an email marks it read", !list.querySelector(`li[data-id="${target.dataset.id}"]`)!.classList.contains("unread"));
   await type("U", 32, "shift");
   await wait(200);
   const unread = list.querySelectorAll("li[data-id]").length;

@@ -144,6 +144,7 @@ function select(index: number) {
   mark()!.scrollIntoView({ block: "nearest" });
   if (selected > rows.length - 50) void loadMore();
   void show();
+  visit();
 }
 
 async function loadMore() {
@@ -232,7 +233,6 @@ let leaveUnread = 0;
 async function show() {
   const id = rows[selected]?.id;
   clearTimeout(completeTimer);
-  clearTimeout(readTimer);
   if (id === undefined) {
     showing = { id: 0, html: "" };
     reader.srcdoc = "";
@@ -240,7 +240,10 @@ async function show() {
     return;
   }
   const isNew = showing.id !== id;
-  if (isNew) leaveUnread = 0;
+  if (isNew) {
+    leaveUnread = 0;
+    clearTimeout(readTimer);
+  }
   const draft = rows[selected].draft;
   if (draft) return showDraft(id, draft);
   let thread: Thread;
@@ -272,7 +275,6 @@ async function show() {
     showing = { id, html: thread.html };
     reader.srcdoc = thread.html;
   }
-  if (rows[selected].unread && id !== leaveUnread) readTimer = window.setTimeout(() => void markRead(id), 1000);
   if (!isNew) return;
   // Wait until J/K settles before using the network.
   completeTimer = window.setTimeout(async () => {
@@ -294,6 +296,13 @@ async function showDraft(id: number, draft: Draft) {
   if (id !== rows[selected]?.id || (showing.id === id && showing.html === html)) return;
   showing = { id, html };
   reader.srcdoc = html;
+}
+
+/** You went to this conversation, so it counts as read after a moment. Just being shown, as when Kite starts, doesn't. */
+function visit() {
+  const row = rows[selected];
+  clearTimeout(readTimer);
+  if (row?.unread && row.id !== leaveUnread) readTimer = window.setTimeout(() => void markRead(row.id), 1000);
 }
 
 async function markRead(id: number) {
@@ -454,11 +463,13 @@ function act(action: object, what: string, step = 1) {
     const on = targets();
     if (!on.length) return;
     const place = selected;
+    const before = current()?.id;
     const changed = await invoke<boolean>("act", { targets: on, action, what });
     picked.clear();
     await refresh(true);
     // What took its place is the next one already.
     if (step < 0 && place > 0) select(place - 1);
+    else if (current()?.id !== before) visit();
     const many = on.length > 1 ? ` (${on.length})` : "";
     say(changed ? `${what}${many}. Press Z to undo.` : "Nothing to change.");
   });
@@ -536,7 +547,10 @@ async function goToLabel() {
 // Writing
 
 async function openDraft(id: number, target: Target | null = null) {
-  await composer.open(await invoke<Draft>("draft", { id }), target);
+  const draft = await invoke<Draft>("draft", { id });
+  if (draft.state === "queued") return say("This is about to be sent. Press Z to stop it first.");
+  if (draft.state === "sending") return say("This is being sent now, so it can't be changed.");
+  await composer.open(draft, target);
 }
 
 const compose = () =>
@@ -557,7 +571,10 @@ const answer = (kind: "reply" | "replyAll" | "forward") => () =>
 function openCurrent() {
   const draft = current()?.draft;
   if (draft) void attempt(() => openDraft(draft.id));
-  else if (current()) reader.focus();
+  else if (current()) {
+    reader.focus();
+    visit();
+  }
 }
 
 async function draftsChanged() {

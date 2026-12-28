@@ -6,98 +6,98 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Action | Keys | Kite |
 |---|---|---|
 | **Actions** | | |
-| Command menu | Cmd+K | step 3 |
+| Command menu | Cmd+K | works |
 | Search | / | works |
-| Undo | Z | step 3 |
+| Undo | Z | works |
 | Ask AI | ? | not in version 1 |
 | **Navigation** | | |
 | Next / previous conversation | J / K | works |
-| Next / previous message | N / P | step 3 |
-| Open | Enter | step 3 |
-| Back | Esc | works for search |
+| Next / previous message | N / P | works |
+| Open | Enter | works |
+| Back | Esc | works |
 | Next / previous split inbox | Tab / Shift+Tab | step 4 |
-| Open label menu | Left | step 3 |
-| Page down / up | Space / Shift+Space | step 3 |
-| Jump to top / bottom | Cmd+Up / Cmd+Down | step 3 |
-| Switch accounts | Ctrl+1 to 9 | step 3 |
+| Open label menu | Left | works |
+| Page down / up | Space / Shift+Space | works |
+| Jump to top / bottom | Cmd+Up / Cmd+Down | works |
+| Switch accounts | Ctrl+1 to 9 | works |
 | Superhuman Focus | Right, Left, Down, Up | Up and Down move like K and J; the rest is undecided |
 | **Conversations** | | |
-| Mark done (archive) | E | step 3 |
-| Mark not done | Shift+E | step 3 |
+| Mark done (archive) | E | works |
+| Mark not done | Shift+E | works |
 | Remind me (snooze) | H | step 4 |
-| Star | S | step 3 |
-| Mark read or unread | U | step 3 |
+| Star | S | works |
+| Mark read or unread | U | works |
 | Summarize | I | not in version 1 |
-| Mute | Shift+M | step 3 |
-| Bin | # | step 3 |
-| Mark as spam | ! | step 3 |
-| Unsubscribe | Cmd+U | undecided: not in the plan |
-| Print | Cmd+P | undecided: not in the plan |
-| Select conversation | X | step 3 |
-| Clear selection | Esc | step 3 |
-| Select all from here | Cmd+A | step 3 |
-| Select all | Cmd+Shift+A | step 3 |
+| Mute | Shift+M | works |
+| Bin | # | works |
+| Mark as spam | ! | works |
+| Unsubscribe | Cmd+U | works |
+| Print | Cmd+P | works |
+| Select conversation | X | works |
+| Clear selection | Esc | works |
+| Select all from here | Cmd+A | works |
+| Select all | Cmd+Shift+A | works |
 | Share conversation | Cmd+S | not in version 1: needs a server |
 | Comment, emoji reaction, delete comment | M, :, Cmd+Delete | not in version 1: needs a server |
 | **Labels** | | |
-| Move | V | step 3 |
-| Add or remove label | L | step 3 |
-| Remove label | Y | step 3 |
-| Remove label, then next / previous | [ / ] | step 3 |
-| Remove all labels | Shift+Y | step 3 |
+| Move | V | works |
+| Add or remove label | L | works |
+| Remove label | Y | works |
+| Remove label, then next / previous | [ / ] | works |
+| Remove all labels | Shift+Y | works |
 | **Messages** | | |
-| Compose | C | step 3 |
-| Reply all | Enter | step 3 |
-| Reply | R | step 3 |
-| Forward | F | step 3 |
-| Open links and attachments | Cmd+O | step 3 |
-| Cycle through links | Tab | step 3 |
-| Expand message | O | step 3 |
-| Expand or collapse header | Shift+H | step 3 |
-| Expand all messages | Shift+O | step 3 |
-| Show new messages | Shift+N | step 3 |
+| Compose | C | works |
+| Reply all | Enter | works |
+| Reply | R | works |
+| Forward | F | works |
+| Open links and attachments | Cmd+O | works |
+| Cycle through links | Tab | works |
+| Expand message | O | works |
+| Expand or collapse header | Shift+H | works |
+| Expand all messages | Shift+O | works |
+| Show new messages | Shift+N | works |
 | Use snippet | Cmd+; | step 4 |
 | **Compose** | | |
-| To / Cc / Bcc | Cmd+Shift+O / C / B | step 3 |
-| From | Cmd+Shift+F | step 3 |
-| Edit subject | Cmd+Shift+S | step 3 |
+| To / Cc / Bcc | Cmd+Shift+O / C / B | works |
+| From | Cmd+Shift+F | works |
+| Edit subject | Cmd+Shift+S | works |
 | Superhuman AI | Cmd+J | not in version 1 |
-| Attach | Cmd+Shift+U | step 3 |
-| Discard draft | Cmd+Shift+, | step 3 |
-| Instant intro (sender to Bcc) | Cmd+Shift+I | step 3 |
+| Attach | Cmd+Shift+U | works |
+| Discard draft | Cmd+Shift+, | works |
+| Instant intro (sender to Bcc) | Cmd+Shift+I | works |
 | Remind me | Cmd+Shift+H | step 4 |
 | Send later | Cmd+Shift+L | step 4 |
 | Use snippet inline | ; | step 4 |
-| Insert emoji | : | step 3 |
-| Send | Cmd+Enter | step 3 |
-| Send instantly, without the undo wait | Cmd+Shift+Z | step 3 |
-| Send and mark done | Cmd+Shift+Enter | step 3 |
+| Insert emoji | : | works |
+| Send | Cmd+Enter | works |
+| Send instantly, without the undo wait | Cmd+Shift+Z | works |
+| Send and mark done | Cmd+Shift+Enter | works |
 | **Pop-out compose** | | |
 | Compose / reply all / reply / forward in a pop-out | Shift+C / Enter / R / F | undecided: not in the plan |
 | Pop a draft out or in | Cmd+Shift+P | undecided: not in the plan |
 | Pop out draft and search | Cmd+/ | undecided: not in the plan |
 | Toggle focus | Cmd+D | undecided: not in the plan |
 | **Format** | | |
-| Bold / italics / underline | Cmd+B / I / U | step 3 |
-| Hyperlink | Cmd+K | step 3 |
-| Colour | Cmd+O | step 3 |
-| Strikethrough | Cmd+Shift+X | step 3 |
-| Numbers / bullets / quote | Cmd+Shift+7 / 8 / 9 | step 3 |
-| Indent / outdent list | Tab / Shift+Tab | step 3 |
-| Increase / decrease indent | Cmd+] / Cmd+[ | step 3 |
+| Bold / italics / underline | Cmd+B / I / U | works |
+| Hyperlink | Cmd+K | works |
+| Colour | Cmd+O | works |
+| Strikethrough | Cmd+Shift+X | works |
+| Numbers / bullets / quote | Cmd+Shift+7 / 8 / 9 | works |
+| Indent / outdent list | Tab / Shift+Tab | works |
+| Increase / decrease indent | Cmd+] / Cmd+[ | works |
 | **Go to** | | |
-| Inbox / starred / drafts / sent | G then I / S / D / T | step 3 |
-| Done / muted / spam / bin / all mail | G then E / M / ! / # / A | step 3 |
-| Label | G then L | step 3 |
+| Inbox / starred / drafts / sent | G then I / S / D / T | works |
+| Done / muted / spam / bin / all mail | G then E / M / ! / # / A | works |
+| Label | G then L | works |
 | Important / other | G then I / O | step 4, with split inboxes |
 | Reminders | G then H | step 4 |
 | Snippets | G then ; | step 4 |
 | **Filters** | | |
-| Unread / starred / important | Shift+U / S / I | step 3 |
+| Unread / starred / important | Shift+U / S / I | works |
 | No reply | Shift+R | step 4, with reminders. In a conversation, Superhuman uses it for a pop-out reply |
 | **Windows** | | |
-| Bigger / smaller / normal text | Cmd+= / Cmd+- / Cmd+0 | step 3 |
-| Find within page | Cmd+F | step 3 |
+| Bigger / smaller / normal text | Cmd+= / Cmd+- / Cmd+0 | works |
+| Find within page | Cmd+F | works |
 | New / next / previous / close tab | Cmd+T / Cmd+Shift+] / Cmd+Shift+[ / Cmd+W | undecided: tabs are not in the plan |
 | Copy private link | Ctrl+/ | not in version 1: needs a server |
 | **Calendar** | | |

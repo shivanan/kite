@@ -294,3 +294,32 @@ async fn labels_are_created_once() {
     assert_eq!(w.syncer.ensure_label("projects").await.unwrap(), first);
     assert_eq!(w.gmail().labels.len(), 1);
 }
+
+#[tokio::test]
+async fn big_attachments_arrive_whole_and_in_the_right_conversation() {
+    use kite_core::compose::{Attached, Source};
+    let w = synced(inbox).await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("copy");
+    std::fs::write(&path, vec![b'k'; 3_000_000]).unwrap();
+    let file = Attached { name: "big.bin".into(), mime: "application/octet-stream".into(), size: 3_000_000, content_id: None,
+        source: Source::Copy { path: path.to_string_lossy().into() } };
+    w.write_email(Content { files: vec![file], thread: Some("t1".into()), ..Content::default() });
+    assert!(w.send(2).await.is_empty());
+    let gmail = w.gmail();
+    let (thread, _, raw) = &gmail.messages[&gmail.sent()[0]];
+    assert_eq!(thread, "t1");
+    assert!(raw.contains("big.bin") && raw.len() > 4_000_000, "{}", raw.len());
+    assert!(!path.exists(), "the copy is removed once sent");
+}
+
+#[tokio::test]
+async fn a_missing_attachment_stops_the_email_and_says_so() {
+    use kite_core::compose::{Attached, Source};
+    let w = synced(inbox).await;
+    let file = Attached { name: "gone.txt".into(), mime: "text/plain".into(), size: 1, content_id: None, source: Source::Copy { path: "/nowhere/gone".into() } };
+    let id = w.write_email(Content { files: vec![file], ..Content::default() });
+    assert_eq!(w.send(2).await.len(), 1);
+    assert_eq!(w.store.draft(id).unwrap().unwrap().state, State::Failed);
+    assert!(w.gmail().writes.is_empty());
+}

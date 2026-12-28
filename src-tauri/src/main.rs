@@ -93,6 +93,7 @@ fn main() {
     let builder = builder.invoke_handler(commands![
         selftest::selftest_start,
         selftest::selftest_focus,
+        selftest::selftest_pause,
         selftest::selftest_key,
         selftest::selftest_click,
         selftest::selftest_render,

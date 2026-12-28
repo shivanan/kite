@@ -2,7 +2,7 @@
 
 A fast, local, keyboard-driven Gmail client. See [the plan](docs/PLAN.md).
 
-**Status:** build step 2, reading. Accounts, sync, inbox, reader and search work. Kite can't change anything in Gmail yet, so opening an email doesn't mark it read there.
+**Status:** build step 3, acting. You can read, search, archive, label, bin, write and send. With accounts connected, all of this changes your real mail: even looking at an email for a second marks it read in Gmail.
 
 ## Run it
 ```
@@ -12,13 +12,17 @@ KITE_DEMO=2000 bunx tauri dev     # 2,000 made-up emails, no network
 ```
 Accounts you signed in to with `risk_check` appear under **Add account**. Connect them there; don't sign in again, or the 8-day login test starts over. macOS will ask to let Kite read the Keychain, and asks again after each rebuild.
 
-Keys: `J`/`K` or arrows to move, `/` to search, `Esc` to go back. Search understands `from:`, `to:`, `subject:`, `is:unread`, `is:starred`, `in:inbox`, `in:sent`, `has:attachment` and quotes offline. Gmail answers everything else.
+Keys: `Cmd+K` lists every command. `Z` undoes the last action, including a send within 10 seconds. See [all shortcuts](docs/SHORTCUTS.md).
+
+Actions work offline and reach Gmail when you're back online. Emails you are writing stay on this computer until you send them.
+
+Search understands `from:`, `to:`, `subject:`, `is:unread`, `is:starred`, `in:inbox`, `in:sent`, `has:attachment` and quotes offline. Gmail answers everything else.
 
 Mail is kept in `~/Library/Application Support/kite`.
 
 ## Test it
 ```
-cargo test --workspace      # login, sync, search, send recovery, email sanitising
+cargo test --workspace      # login, sync, search, actions, sending, email sanitising
 ./scripts/window-test.sh    # real key presses in a real window; needs an unlocked screen
 KITE_DEMO=20000 ./scripts/window-test.sh
 cargo run --release -p kite-core --example speed_check   # 100,000 messages
@@ -41,5 +45,5 @@ Sign in with one personal Gmail and one Workspace account. Logins are kept in th
 
 ## Layout
 - `crates/kite-core`: everything without a user interface. `sync.rs` keeps `store.rs` (SQLite) matching `gmail.rs`; `quota.rs` paces it.
-- `src-tauri`: the Mac app. `app.rs` holds the commands the interface calls; `reader_keys.rs` handles key presses inside emails.
-- `ui`: the interface.
+- `src-tauri`: the Mac app. `app.rs` holds the commands the interface calls; `act.rs` holds those that change mail; `reader_keys.rs` handles key presses inside emails.
+- `ui`: the interface. Every shortcut is in the table in `main.ts`.

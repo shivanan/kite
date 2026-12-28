@@ -94,6 +94,12 @@ pub fn selftest_click(window: WebviewWindow, x: f64, y: f64) {
     }
 }
 
+/// The check to pause after, for taking a picture.
+#[tauri::command]
+pub fn selftest_pause() -> Option<String> {
+    std::env::var("KITE_PAUSE_AT").ok()
+}
+
 #[tauri::command]
 pub fn selftest_focus(window: WebviewWindow) {
     assert!(enabled());

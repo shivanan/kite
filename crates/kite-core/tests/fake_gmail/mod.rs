@@ -70,10 +70,10 @@ impl Mailbox {
         let number = self.writes.len();
         self.writes.push(format!("{method} {path}"));
         match self.fail_write {
-            Some((n, false, status)) if n == number => return (status, json!({})),
+            Some((n, false, status)) if n == number => (status, json!({})),
             Some((n, true, status)) if n == number => {
                 self.change(method, path, body);
-                return (status, json!({}));
+                (status, json!({}))
             }
             _ => self.change(method, path, body),
         }
@@ -227,6 +227,26 @@ fn base64(text: &str) -> String {
     URL_SAFE.encode(text)
 }
 
+/// Plain JSON, or Gmail's two-part upload: JSON details, then the raw email.
+fn body_of(request: &Request) -> Value {
+    let kind = request.headers.get("content-type").map(|v| v.to_str().unwrap()).unwrap_or_default();
+    let Some(boundary) = kind.strip_prefix("multipart/related; boundary=") else {
+        return serde_json::from_slice(&request.body).unwrap_or_default();
+    };
+    assert_eq!(request.url.query(), Some("uploadType=multipart"));
+    let text = String::from_utf8(request.body.clone()).unwrap();
+    let parts: Vec<_> = text.split(&format!("--{boundary}")).collect();
+    assert_eq!((parts.len(), parts[0], parts[3]), (4, "", "--"));
+    let content = |part: &str, kind: &str| {
+        let (head, body) = part.split_once("\r\n\r\n").unwrap();
+        assert!(head.contains(kind), "{head}");
+        body.strip_suffix("\r\n").unwrap().to_string()
+    };
+    let mut details: Value = serde_json::from_str(&content(parts[1], "application/json")).unwrap();
+    details["message"]["raw"] = base64(&content(parts[2], "message/rfc822")).into();
+    details
+}
+
 struct Server(Arc<Mutex<Mailbox>>);
 
 impl Respond for Server {
@@ -235,7 +255,7 @@ impl Respond for Server {
         let mut mailbox = self.0.lock().unwrap();
         let (status, body) = match request.method.as_str() {
             "GET" => mailbox.answer(request.url.path(), &query),
-            method => mailbox.write(method, request.url.path(), &serde_json::from_slice(&request.body).unwrap_or_default()),
+            method => mailbox.write(method, request.url.path(), &body_of(request)),
         };
         ResponseTemplate::new(status).set_body_json(body)
     }
