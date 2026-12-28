@@ -4,6 +4,12 @@ body { margin: 0; height: 100vh; overflow: hidden; font: var(--type-body); backg
 
 /* No borders or dividers anywhere: panes and controls are told apart by their background alone. */
 
+/* macOS draws a line beside its scrollbars. */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: var(--radius-pill); background: var(--line-strong) padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--ink-faint); }
+
 /* Two screens, one over the other, so the list keeps its place while you read. */
 #inbox, #conversation { position: absolute; inset: 0; background: var(--surface); }
 #inbox { display: grid; grid-template: var(--toolbar) minmax(0, 1fr) / var(--sidebar-width) minmax(0, 1fr); }
@@ -64,7 +70,8 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 
 #strip { grid-area: 2 / 1; display: flex; flex-direction: column; align-items: center; min-height: 0; }
 #strip-count { flex: none; padding: var(--space-3) 0 var(--space-2); font: var(--type-meta); font-weight: 600; color: var(--ink-faint); }
-#strip-scroll { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; }
+#strip-scroll { flex: 1; min-height: 0; overflow: hidden auto; }
+#strip-scroll::-webkit-scrollbar { display: none; }
 #stops { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; width: 64px; padding: 0 6px; }
 #stops::before { content: ""; position: absolute; left: 50%; top: 22px; bottom: 54px; width: 1px; margin-left: -.5px; background: var(--line); }
 .stop { --ground: var(--surface); position: relative; flex: none; display: flex; flex-direction: column; align-items: center; gap: 3px; width: 64px; padding: 8px 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); cursor: default; }
@@ -211,9 +218,10 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 .k-note { padding: var(--space-4) calc(var(--space-6) + var(--space-3)); color: var(--ink-muted); }
 
 #sheet { width: 860px; max-width: calc(100vw - 80px); max-height: calc(100vh - 80px); box-sizing: border-box; padding: 0; overflow: auto; }
+#sheet:focus-visible { outline: none; }
 #sheet header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); background: var(--surface-raised); }
 #sheet header h1 { margin: 0; }
-#sheet-groups { outline: none; columns: 2; column-gap: var(--space-6); padding: var(--space-2) var(--space-5) var(--space-5); }
+#sheet-groups { columns: 2; column-gap: var(--space-6); padding: var(--space-2) var(--space-5) var(--space-5); }
 #sheet section { break-inside: avoid; }
 #sheet h2 { margin: 0; padding: var(--space-4) 0 var(--space-1); break-after: avoid; font: var(--type-meta); font-weight: 600; color: var(--ink-faint); }
 .sheet-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); min-height: 24px; break-inside: avoid; font: var(--type-snippet); }
@@ -235,7 +243,8 @@ dialog button, dialog input { margin: 4px 0; }
 .field { flex: none; min-height: 32px; display: flex; align-items: center; }
 .field label { width: 60px; color: var(--ink-muted); }
 .field input, .field select { flex: 1; border: 0; outline: none; background: none; color: inherit; font: inherit; padding: 6px 0; }
-.field select { flex: none; }
+.field select { flex: none; appearance: none; -webkit-appearance: none; padding-right: 18px; }
+.field select + .icon { --size: 10px; margin-left: -14px; transform: rotate(90deg); color: var(--ink-muted); pointer-events: none; }
 #editor { flex: 1 0 110px; min-height: 0; overflow: auto; outline: none; padding: 10px 0; overflow-wrap: anywhere; }
 #editor blockquote { margin: 0 0 0 .8ex; border-left: 1px solid var(--line-strong); padding-left: 1ex; }
 #draft-files { display: flex; flex-wrap: wrap; gap: 6px; }

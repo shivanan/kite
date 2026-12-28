@@ -68,7 +68,7 @@
         <iframe id="reader" title="Email" sandbox="allow-same-origin allow-top-navigation-by-user-activation"></iframe>
         <form id="compose" hidden autocomplete="off">
           <p id="draft-note" role="alert" hidden></p>
-          <div class="field"><label for="from">From</label><select id="from"></select></div>
+          <div class="field"><label for="from">From</label><select id="from"></select><i class="icon icon-more"></i></div>
           <div class="field"><label for="to">To</label><input id="to" spellcheck="false" /></div>
           <div class="field"><label for="cc">Cc</label><input id="cc" spellcheck="false" /></div>
           <div class="field"><label for="bcc">Bcc</label><input id="bcc" spellcheck="false" /></div>
@@ -111,9 +111,9 @@
       <input id="menu-search" aria-label="Filter" autocomplete="off" spellcheck="false" />
       <ul id="menu-list" role="listbox"></ul>
     </dialog>
-    <dialog id="sheet" aria-labelledby="sheet-title">
+    <dialog id="sheet" tabindex="-1" aria-labelledby="sheet-title">
       <header><h1 id="sheet-title">Keyboard shortcuts</h1><button type="button" id="sheet-close" class="k-icon-btn" title="Close · esc" aria-label="Close"><i class="icon icon-close"></i></button></header>
-      <div id="sheet-groups" tabindex="0"></div>
+      <div id="sheet-groups"></div>
     </dialog>
     <dialog id="confirm">
       <p id="confirm-text"></p>

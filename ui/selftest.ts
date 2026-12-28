@@ -154,6 +154,10 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     if (pauseAt.some((p) => what.startsWith(p))) paused = wait(4000);
     if (!ok) notes.push(`${what}: ${detail || `status "${say()}", focus ${document.activeElement?.id}, in front ${document.hasFocus()}`}`);
   };
+  const inOrder = (...ids: string[]) => {
+    const boxes = ids.map($).map((e) => e.getBoundingClientRect());
+    return [boxes.every((b, i) => b.height > 0 && (!i || b.top >= boxes[i - 1].bottom - 1)), boxes.map((b) => `${b.top.toFixed(0)}-${b.bottom.toFixed(0)}`).join(", ")] as const;
+  };
   /** Everything visible is inside the window, one below the other. */
   const laidOut = (...ids: string[]) => {
     const boxes = ids.map($).map((e) => e.getBoundingClientRect());
@@ -258,7 +262,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
 
     await type("?", 44, "shift");
     const sheet = $<HTMLDialogElement>("sheet");
-    check("? lists the shortcuts", sheet.open && ["Archive", "Snooze", "Go to starred", "Next conversation"].every((name) => sheet.textContent!.includes(name)));
+    check("? lists the shortcuts", sheet.open && sheet.scrollTop === 0 && ["Archive", "Snooze", "Go to starred", "Next conversation"].every((name) => sheet.textContent!.includes(name)));
     await picture("shortcuts");
     await type("?", 44, "shift");
     check("? closes them again", !sheet.open);
@@ -562,7 +566,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("Tab shows the next part", tab().startsWith("Other") && !!row() && !shows(important), tab());
   await type("\u0019", 48, "shift");
   check("Shift+Tab goes back", tab().startsWith("Important") && !!shows(important), tab());
-  check("the parts sit above the list", $("splits").getBoundingClientRect().bottom <= list.getBoundingClientRect().top + 1);
+  check("the parts sit between the title and the first row", ...inOrder("place-name", "splits", "rows"));
 
   const snoozed = row();
   await type("b", 11);
