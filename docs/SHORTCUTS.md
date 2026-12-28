@@ -92,6 +92,9 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Important / other | G then I / O | step 4, with split inboxes |
 | Reminders | G then H | step 4 |
 | Snippets | G then ; | step 4 |
+| **Filters** | | |
+| Unread / starred / important | Shift+U / S / I | step 3 |
+| No reply | Shift+R | step 4, with reminders. In a conversation, Superhuman uses it for a pop-out reply |
 | **Windows** | | |
 | Bigger / smaller / normal text | Cmd+= / Cmd+- / Cmd+0 | step 3 |
 | Find within page | Cmd+F | step 3 |
