@@ -131,6 +131,14 @@ pub fn split_address(from: &str) -> (String, String) {
     }
 }
 
+/// The one-click request from RFC 8058. Sends nothing about you beyond the address the sender put in the link.
+pub async fn one_click_unsubscribe(url: &str) -> crate::Result<()> {
+    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(20)).build()?;
+    let response = client.post(url).form(&[("List-Unsubscribe", "One-Click")]).send().await?;
+    let status = response.status().as_u16();
+    if status < 400 { Ok(()) } else { Err(crate::Error::Api { status, reason: "unsubscribe failed".into() }) }
+}
+
 /// Splits `Ann <a@x>, "Lee, Bo" <b@x>` into names and addresses. Entries without an `@` are dropped.
 pub fn addresses(list: &str) -> Vec<(String, String)> {
     let (mut parts, mut current, mut quoted, mut angle) = (vec![], String::new(), false, false);

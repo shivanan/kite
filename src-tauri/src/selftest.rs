@@ -63,14 +63,18 @@ fn post(window: &WebviewWindow, make: impl Fn(&NSWindow, f64) -> Option<objc2::r
 }
 
 #[tauri::command]
-pub fn selftest_key(window: WebviewWindow, key: String, code: u16) {
+pub fn selftest_key(window: WebviewWindow, key: String, code: u16, mods: String) {
     assert!(enabled());
     for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
         let text = key.clone();
+        let mut flags = NSEventModifierFlags::empty();
+        for (name, flag) in [("cmd", NSEventModifierFlags::Command), ("shift", NSEventModifierFlags::Shift)] {
+            flags.set(flag, mods.contains(name));
+        }
         post(&window, move |ns, now| {
             let text = NSString::from_str(&text);
             NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-                kind, NSPoint::new(0.0, 0.0), NSEventModifierFlags::empty(), now, ns.windowNumber(), None, &text, &text, false, code,
+                kind, NSPoint::new(0.0, 0.0), flags, now, ns.windowNumber(), None, &text, &text, false, code,
             )
         });
     }

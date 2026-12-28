@@ -2,6 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
+import { label as keyLabel, Shortcuts, type Command } from "./commands";
+import { Composer, size, type Draft, type Target } from "./compose";
+import { confirm, pick, type Item } from "./menu";
+import { Reader } from "./reader";
 
 interface Row {
   id: number;
@@ -12,6 +16,10 @@ interface Row {
   date: number;
   unread: boolean;
   count: number;
+  starred: boolean;
+  newest: number;
+  /** Set for emails you are still writing, which have negative IDs. */
+  draft?: Draft;
 }
 
 interface Thread {
@@ -20,11 +28,13 @@ interface Thread {
   account: string;
   blocked: string[];
   files: { id: number; name: string; size: number }[];
+  messages: number[];
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const list = $<HTMLUListElement>("list");
 const reader = $<HTMLIFrameElement>("reader");
+const conversation = new Reader(reader);
 const search = $<HTMLInputElement>("search");
 const view = $<HTMLSelectElement>("view");
 const status = $("status");
@@ -32,7 +42,11 @@ const PAGE = 200;
 
 let accounts: Account[] = [];
 let place: { account: number | null; label: string } = { account: null, label: "INBOX" };
+type Filter = "unread" | "starred" | "important";
+let filter: Filter | null = null;
 let rows: Row[] = [];
+/** Conversations selected with X, as they were on screen. */
+const picked = new Map<number, Target>();
 let selected = 0;
 let limit = PAGE;
 /** Results only Gmail knew about, shown below the local ones. */
@@ -64,7 +78,7 @@ function draw(row: Row) {
   element.classList.toggle("unread", row.unread);
   element.append(
     part("span", "senders", row.count > 1 ? `${row.senders} (${row.count})` : row.senders),
-    part("time", "", shortDate(row.date)),
+    part("time", row.starred ? "star" : "", `${row.starred ? "★ " : ""}${shortDate(row.date)}`),
     part("span", "subject", row.subject || "(no subject)"),
     part("small", "", row.snippet),
   );
@@ -90,13 +104,31 @@ function setRows(next: Row[], keepPlace: boolean) {
   selected = index >= 0 ? index : Math.max(0, Math.min(selected, rows.length - 1));
   const shown = new Set(rows.map((r) => r.id));
   for (const id of elements.keys()) if (!shown.has(id)) elements.delete(id);
+  for (const id of picked.keys()) if (!shown.has(id)) picked.delete(id);
   list.replaceChildren(...rows.map(draw));
+  drawPicked();
   if (searchNote || !rows.length) list.append(part("li", "note", searchNote || "Nothing here."));
   const element = mark();
   if (!keepPlace) list.scrollTop = 0;
   // New mail above must not push what you're looking at off the screen.
   else if (list.scrollTop > 0 && index >= 0 && element && before !== undefined) list.scrollTop += element.offsetTop - before;
   void show();
+}
+
+const DRAFT_STATES = { editing: "Draft", queued: "Sending soon", sending: "Sending", failed: "Not sent", unconfirmed: "Maybe sent" };
+
+function draftRow(draft: Draft): Row {
+  const text = new DOMParser().parseFromString(draft.content.html, "text/html").body.textContent ?? "";
+  return {
+    id: -draft.id, accountId: draft.accountId, senders: `${DRAFT_STATES[draft.state]}: ${draft.content.to || "nobody yet"}`,
+    subject: draft.content.subject, snippet: draft.note || text.slice(0, 120), date: draft.updated, unread: draft.state === "failed" || draft.state === "unconfirmed",
+    count: 1, starred: false, newest: 0, draft,
+  };
+}
+
+function drawPicked() {
+  for (const row of rows) elements.get(row.id)!.element.ariaChecked = String(picked.has(row.id));
+  drawStatus();
 }
 
 function mark() {
@@ -116,7 +148,7 @@ function select(index: number) {
 
 async function loadMore() {
   // Fewer rows than asked for means this is already everything.
-  if (search.value.trim() || rows.length < limit) return;
+  if (search.value.trim() || rows.filter((r) => !r.draft).length < limit) return;
   limit += PAGE;
   await refresh(true);
 }
@@ -126,8 +158,13 @@ async function refresh(keepPlace: boolean) {
   const query = search.value.trim();
   if (query) return find(query, mine, keepPlace);
   searchNote = "";
-  const next = await invoke<Row[]>("threads", { ...place, limit });
-  if (mine === question) setRows(next, keepPlace);
+  // While filtering, what you're reading stays listed even once it no longer matches.
+  const keep = keepPlace ? rows[selected]?.id ?? null : null;
+  const [next, unsent] = await Promise.all([
+    invoke<Row[]>("threads", { ...place, filter, keep, limit }),
+    place.label === "DRAFT" ? invoke<Draft[]>("drafts", { account: place.account }) : [],
+  ]);
+  if (mine === question) setRows([...unsent.map(draftRow), ...next], keepPlace);
 }
 
 // Search: local results at once, then whatever else Gmail finds
@@ -188,10 +225,14 @@ function closeSearch() {
 
 let showing = { id: 0, html: "" };
 let completeTimer = 0;
+let readTimer = 0;
+/** You marked this one unread, so looking at it must not undo that. */
+let leaveUnread = 0;
 
 async function show() {
   const id = rows[selected]?.id;
   clearTimeout(completeTimer);
+  clearTimeout(readTimer);
   if (id === undefined) {
     showing = { id: 0, html: "" };
     reader.srcdoc = "";
@@ -199,6 +240,9 @@ async function show() {
     return;
   }
   const isNew = showing.id !== id;
+  if (isNew) leaveUnread = 0;
+  const draft = rows[selected].draft;
+  if (draft) return showDraft(id, draft);
   let thread: Thread;
   try {
     thread = await invoke<Thread>("thread", { id });
@@ -212,6 +256,7 @@ async function show() {
   $("top").hidden = false;
   $("subject").textContent = thread.subject || "(no subject)";
   $("subject").title = thread.account;
+  conversation.messages = thread.messages;
   const images = $<HTMLButtonElement>("images");
   images.hidden = !thread.blocked.length;
   images.textContent = `Always show images from ${thread.blocked.length > 1 ? `these ${thread.blocked.length} senders` : thread.blocked[0]}`;
@@ -227,6 +272,7 @@ async function show() {
     showing = { id, html: thread.html };
     reader.srcdoc = thread.html;
   }
+  if (rows[selected].unread && id !== leaveUnread) readTimer = window.setTimeout(() => void markRead(id), 1000);
   if (!isNew) return;
   // Wait until J/K settles before using the network.
   completeTimer = window.setTimeout(async () => {
@@ -238,10 +284,27 @@ async function show() {
   }, 250);
 }
 
+async function showDraft(id: number, draft: Draft) {
+  $("top").hidden = false;
+  $("subject").textContent = draft.content.subject || "(no subject)";
+  $("images").hidden = true;
+  $("files").replaceChildren(part("span", "", draft.note || "Press Enter to continue writing."));
+  conversation.messages = [];
+  const html = await invoke<string>("preview", { html: draft.content.html + draft.content.below });
+  if (id !== rows[selected]?.id || (showing.id === id && showing.html === html)) return;
+  showing = { id, html };
+  reader.srcdoc = html;
+}
+
+async function markRead(id: number) {
+  const row = rows[selected];
+  if (row?.id !== id || !document.hasFocus()) return;
+  if (await invoke<boolean>("mark_read", { target: { thread: id, newest: row.newest } })) await refresh(true);
+}
+
 function fileButton(file: Thread["files"][number]) {
   const button = document.createElement("button");
-  const size = file.size < 1_000_000 ? `${Math.ceil(file.size / 1000)} KB` : `${(file.size / 1_000_000).toFixed(1)} MB`;
-  button.textContent = `${file.name} (${size})`;
+  button.textContent = `${file.name} (${size(file.size)})`;
   button.title = "Save to Downloads";
   button.onclick = async () => {
     button.disabled = true;
@@ -259,17 +322,18 @@ function fileButton(file: Thread["files"][number]) {
 
 // Accounts and status
 
+let unsent: Draft[] = [];
 let message = "";
 let messageTimer = 0;
 
-function say(text: string) {
+function say(text: string, time = 6000) {
   message = text;
   drawStatus();
   clearTimeout(messageTimer);
   messageTimer = window.setTimeout(() => {
     message = "";
     drawStatus();
-  }, 6000);
+  }, time);
 }
 
 function drawStatus() {
@@ -286,11 +350,15 @@ function drawStatus() {
   // Problems first, since only the start may fit.
   const order = ["stopped", "retrying"];
   const sorted = [...accounts].sort((a, b) => order.indexOf(b.status?.state ?? "") - order.indexOf(a.status?.state ?? ""));
-  status.textContent = message || sorted.map(describe).filter(Boolean).join("   ·   ") || (accounts.length ? "Up to date" : "");
+  const attention = unsent.filter((d) => d.state === "failed" || d.state === "unconfirmed").length;
+  const waiting = attention ? `${attention} email${attention > 1 ? "s" : ""} not sent: press G then D   ·   ` : "";
+  const count = picked.size ? `${picked.size} selected   ·   ` : "";
+  status.textContent = message || count + waiting + sorted.map(describe).filter(Boolean).join("   ·   ") || count + waiting || (accounts.length ? "Up to date" : "");
   status.title = status.textContent;
 }
 
-const PLACES = [["INBOX", "Inbox"], ["STARRED", "Starred"], ["SENT", "Sent"], ["ALL", "All mail"]];
+const PLACES = [["INBOX", "Inbox"], ["STARRED", "Starred"], ["DRAFT", "Drafts"], ["SENT", "Sent"], ["DONE", "Done"], ["MUTED", "Muted"],
+  ["ALL", "All mail"], ["SPAM", "Spam"], ["TRASH", "Bin"]];
 
 function drawPlaces() {
   const group = (title: string, account: number | null, places: string[][]) => {
@@ -306,17 +374,37 @@ function drawPlaces() {
   };
   view.replaceChildren(
     group("All accounts", null, PLACES),
-    ...accounts.map((a) => group(a.email, a.id, [...PLACES, ["SPAM", "Spam"], ["TRASH", "Bin"], ...a.labels])),
+    ...accounts.map((a) => group(a.email, a.id, [...PLACES, ...a.labels])),
   );
   view.value = JSON.stringify(place);
 }
 
 view.addEventListener("change", () => {
-  place = JSON.parse(view.value);
+  go(JSON.parse(view.value));
+});
+
+function go(to: Partial<typeof place>) {
+  place = { ...place, ...to };
+  // A label belongs to one account, so it can't follow you to another.
+  const known = [...view.options].some((o) => o.value === JSON.stringify(place));
+  if (!known) place = { ...place, label: "INBOX" };
+  view.value = JSON.stringify(place);
+  search.value = "";
+  clearTimeout(gmailTimer);
+  picked.clear();
+  setFilter(null);
+  list.focus();
+}
+
+function setFilter(next: Filter | null) {
+  filter = filter === next ? null : next;
+  $("filter").hidden = !filter;
+  $("filter").textContent = `Only ${filter} ×`;
   limit = PAGE;
   void refresh(false);
-  list.focus();
-});
+}
+
+$("filter").onclick = () => setFilter(null);
 
 const loadAccounts = setUpAccounts((next) => {
   const names = (all: Account[]) => JSON.stringify(all.map((a) => [a.id, a.email, a.labels]));
@@ -331,32 +419,390 @@ list.addEventListener("click", (e) => {
   const id = (e.target as HTMLElement).closest("li")?.dataset.id;
   if (id) select(rows.findIndex((r) => r.id === Number(id)));
 });
+list.addEventListener("dblclick", openCurrent);
 list.addEventListener("scroll", () => {
   if (list.scrollTop + list.clientHeight * 3 > list.scrollHeight) void loadMore();
 });
 
-await onKey(reader, ({ key, meta, ctrl, alt }) => {
-  if ($<HTMLDialogElement>("setup").open || meta || ctrl || alt) return false;
-  if (key === "Escape") {
-    closeSearch();
+// Actions
+
+const composer = new Composer((message) => {
+  if (message) say(message, 10_000);
+  void draftsChanged();
+  (rows[selected]?.draft || !showing.id ? list : reader).focus();
+});
+
+const current = () => rows[selected];
+
+function targets(): Target[] {
+  if (picked.size) return [...picked.values()];
+  const row = current();
+  return row && !row.draft ? [{ thread: row.id, newest: row.newest }] : [];
+}
+
+async function attempt(work: () => Promise<unknown>) {
+  try {
+    await work();
+  } catch (e) {
+    say(String(e), 10_000);
+  }
+}
+
+/** Does something to the selected conversations. `step` then moves: 1 is the next one, -1 the previous. */
+function act(action: object, what: string, step = 1) {
+  return attempt(async () => {
+    const on = targets();
+    if (!on.length) return;
+    const place = selected;
+    const changed = await invoke<boolean>("act", { targets: on, action, what });
+    picked.clear();
+    await refresh(true);
+    // What took its place is the next one already.
+    if (step < 0 && place > 0) select(place - 1);
+    const many = on.length > 1 ? ` (${on.length})` : "";
+    say(changed ? `${what}${many}. Press Z to undo.` : "Nothing to change.");
+  });
+}
+
+const simple = (kind: string, what: string) => () => act({ kind }, what);
+
+async function undo() {
+  await attempt(async () => {
+    const done = await invoke<{ what: string; draft: number | null } | null>("undo");
+    say(done?.what ?? "Nothing to undo.");
+    await refresh(true);
+    if (done?.draft) await openDraft(done.draft);
+  });
+}
+
+function toggleRead() {
+  leaveUnread = current()?.id ?? 0;
+  clearTimeout(readTimer);
+  return act({ kind: "toggleRead" }, "Changed read state");
+}
+
+// Labels
+
+interface Choices {
+  account: number;
+  labels: [string, string, boolean][];
+}
+
+const isUserLabel = () => !PLACES.some(([label]) => label === place.label);
+
+async function chooseLabel(title: string, then: (id: string, name: string, isOn: boolean) => unknown) {
+  await attempt(async () => {
+    const on = targets();
+    if (!on.length) return;
+    const { account, labels } = await invoke<Choices>("label_choices", { targets: on });
+    type Choice = { id: string | null; name: string; isOn: boolean };
+    const items: Item<Choice>[] = labels.map(([id, name, isOn]) => ({ name, hint: isOn ? "✓" : "", value: { id, name, isOn } }));
+    const choice = await pick(title, items, (name) => ({ name: `Create "${name}"`, value: { id: null, name, isOn: false } }));
+    if (!choice) return;
+    const id = choice.id ?? (await invoke<string>("create_label", { account, name: choice.name }));
+    await then(id, choice.name, choice.isOn);
+    await loadAccounts();
+  });
+}
+
+const labelPicker = () =>
+  chooseLabel("Add or remove a label", (id, name, isOn) =>
+    act({ kind: "labels", add: isOn ? [] : [id], remove: isOn ? [id] : [] }, `${isOn ? "Removed" : "Added"} label ${name}`));
+
+const move = () =>
+  chooseLabel("Move to", (id, name) =>
+    act({ kind: "labels", add: [id], remove: ["INBOX", ...(isUserLabel() && place.label !== id ? [place.label] : [])] }, `Moved to ${name}`));
+
+/** In the inbox, "remove label" means take it out of the inbox. */
+function removeLabel(step = 1) {
+  if (place.label === "INBOX") return act({ kind: "archive" }, "Marked done", step);
+  if (!isUserLabel()) return say("Open a label first. Y removes the label you are looking at.");
+  return act({ kind: "labels", add: [], remove: [place.label] }, "Removed label", step);
+}
+
+const removeAllLabels = () =>
+  attempt(async () => {
+    const { labels } = await invoke<Choices>("label_choices", { targets: targets() });
+    await act({ kind: "labels", add: [], remove: labels.filter(([, , isOn]) => isOn).map(([id]) => id) }, "Removed all labels");
+  });
+
+async function goToLabel() {
+  const several = accounts.length > 1;
+  const items = accounts.flatMap((a) => a.labels.map(([label, name]) => ({ name, hint: several ? a.email : "", value: { account: a.id, label } })));
+  const to = await pick("Go to label", items);
+  if (to) go(to);
+}
+
+// Writing
+
+async function openDraft(id: number, target: Target | null = null) {
+  await composer.open(await invoke<Draft>("draft", { id }), target);
+}
+
+const compose = () =>
+  attempt(async () => {
+    const account = place.account ?? current()?.accountId ?? accounts[0]?.id;
+    if (account === undefined) return say("Add an account first.");
+    await composer.open(await invoke<Draft>("new_draft", { account }));
+  });
+
+const answer = (kind: "reply" | "replyAll" | "forward") => () =>
+  attempt(async () => {
+    const row = current();
+    if (!row || row.draft || conversation.message === undefined) return;
+    const draft = await invoke<Draft>("answer_draft", { thread: row.id, message: conversation.message, kind });
+    await composer.open(draft, { thread: row.id, newest: row.newest });
+  });
+
+function openCurrent() {
+  const draft = current()?.draft;
+  if (draft) void attempt(() => openDraft(draft.id));
+  else if (current()) reader.focus();
+}
+
+async function draftsChanged() {
+  unsent = await invoke<Draft[]>("drafts", { account: null });
+  drawStatus();
+  if (place.label === "DRAFT") await refresh(true);
+}
+
+// Selecting several
+
+function toggleSelected() {
+  const row = current();
+  if (!row || row.draft) return;
+  if (!picked.delete(row.id)) picked.set(row.id, { thread: row.id, newest: row.newest });
+  drawPicked();
+}
+
+function selectFrom(index: number) {
+  for (const row of rows.slice(index)) if (!row.draft) picked.set(row.id, { thread: row.id, newest: row.newest });
+  drawPicked();
+}
+
+function back() {
+  if (picked.size) {
+    picked.clear();
+    return drawPicked();
+  }
+  if (!$("find").hidden) return closeFind();
+  if (document.activeElement === reader) return list.focus();
+  if (search.value) return closeSearch();
+  if (filter) return setFilter(null);
+  list.focus();
+}
+
+// Links, unsubscribe, print, find
+
+async function openSomething() {
+  type Choice = { url: string } | { file: number };
+  const files = [...$("files").querySelectorAll("button")];
+  const items: Item<Choice>[] = [
+    ...files.map((b, file) => ({ name: b.textContent ?? "", hint: "Save", value: { file } })),
+    ...conversation.links().map(({ name, url }) => ({ name, hint: new URL(url).host, value: { url } })),
+  ];
+  if (!items.length) return say("No links or attachments here.");
+  const choice = await pick("Open a link or attachment", items);
+  if (!choice) return;
+  if ("file" in choice) files[choice.file].click();
+  else await attempt(() => invoke("open_url", { url: choice.url }));
+}
+
+const unsubscribe = () =>
+  attempt(async () => {
+    const row = current();
+    if (!row || row.draft) return;
+    type Way = { kind: "request"; site: string } | { kind: "page"; url: string; site: string } | { kind: "email"; address: string; subject: string };
+    const way = await invoke<Way>("unsubscribe_options", { thread: row.id });
+    if (way.kind === "email") {
+      const draft = await invoke<Draft>("new_draft", { account: row.accountId });
+      draft.content = { ...draft.content, to: way.address, subject: way.subject, html: "Please unsubscribe me." };
+      return composer.open(draft);
+    }
+    const question = way.kind === "request" ? `Ask ${way.site} to take you off this list?` : `Open ${way.site} in your browser to unsubscribe?`;
+    if (!(await confirm(question, way.kind === "request" ? "Unsubscribe" : "Open"))) return;
+    await invoke("unsubscribe", { thread: row.id });
+    say(way.kind === "request" ? `${way.site} accepted the request.` : `Opened ${way.site}.`);
+  });
+
+const findBox = $<HTMLInputElement>("find");
+
+function openFind() {
+  if (!current()) return;
+  findBox.hidden = false;
+  findBox.focus();
+  findBox.select();
+}
+
+function closeFind() {
+  findBox.hidden = true;
+  findBox.value = "";
+  reader.focus();
+}
+
+function findNext(backwards = false) {
+  const found = conversation.find(findBox.value, backwards);
+  findBox.setAttribute("aria-invalid", String(!!findBox.value && !found));
+  findBox.focus();
+}
+
+findBox.addEventListener("input", () => findNext());
+
+let zoom = await invoke<number>("zoom");
+
+function setZoom(next: number) {
+  zoom = Math.max(0.5, Math.min(3, next));
+  void attempt(() => invoke("set_zoom", { zoom }));
+}
+
+const print = () =>
+  attempt(async () => {
+    const row = current();
+    if (row && !row.draft) await invoke("print", { thread: row.id });
+  });
+
+// Every command, for both the keyboard and the command menu
+
+const both: Command["where"] = ["list", "reader"];
+const goTo = (label: string) => () => go({ label });
+
+const commands: Command[] = [
+  { name: "Command menu", keys: ["cmd+k"], where: both, run: () => void openMenu(), hidden: true },
+  { name: "Search", keys: ["/"], where: both, run: () => (search.focus(), search.select()) },
+  { name: "Undo", keys: ["z"], where: both, run: undo },
+
+  { name: "Next conversation", keys: ["j"], where: both, run: () => select(selected + 1), hidden: true },
+  { name: "Previous conversation", keys: ["k"], where: both, run: () => select(selected - 1), hidden: true },
+  { name: "Next conversation", keys: ["arrowdown"], where: ["list"], run: () => select(selected + 1), hidden: true },
+  { name: "Previous conversation", keys: ["arrowup"], where: ["list"], run: () => select(selected - 1), hidden: true },
+  { name: "Next message", keys: ["n"], where: both, run: () => conversation.move(1) },
+  { name: "Previous message", keys: ["p"], where: both, run: () => conversation.move(-1) },
+  { name: "Open", keys: ["enter"], where: ["list"], run: openCurrent, hidden: true },
+  { name: "Back", keys: ["escape"], where: both, run: back, hidden: true },
+  { name: "Page down", keys: ["space"], where: ["list"], run: () => conversation.scroll(1), hidden: true },
+  { name: "Page up", keys: ["shift+space"], where: ["list"], run: () => conversation.scroll(-1), hidden: true },
+  { name: "Jump to top", keys: ["cmd+arrowup"], where: ["list"], run: () => select(0) },
+  { name: "Jump to bottom", keys: ["cmd+arrowdown"], where: ["list"], run: () => select(rows.length - 1) },
+  { name: "Show new messages", keys: ["shift+n"], where: both, run: () => (void invoke("check_now"), select(0)) },
+
+  { name: "Mark done", keys: ["e"], where: both, run: simple("archive", "Marked done") },
+  { name: "Mark not done", keys: ["shift+e"], where: both, run: simple("unarchive", "Moved to inbox") },
+  { name: "Star or remove star", keys: ["s"], where: both, run: simple("star", "Changed star") },
+  { name: "Mark read or unread", keys: ["u"], where: both, run: toggleRead },
+  { name: "Mute or unmute", keys: ["shift+m"], where: both, run: simple("mute", "Changed mute") },
+  { name: "Move to bin", keys: ["#"], where: both, run: simple("trash", "Moved to bin") },
+  { name: "Mark as spam", keys: ["!"], where: both, run: simple("spam", "Marked as spam") },
+  { name: "Unsubscribe", keys: ["cmd+u"], where: both, run: unsubscribe },
+  { name: "Print", keys: ["cmd+p"], where: both, run: print },
+  { name: "Select conversation", keys: ["x"], where: both, run: toggleSelected },
+  { name: "Select all from here", keys: ["cmd+a"], where: ["list"], run: () => selectFrom(selected) },
+  { name: "Select all loaded", keys: ["cmd+shift+a"], where: ["list"], run: () => selectFrom(0) },
+
+  { name: "Move to label", keys: ["v"], where: both, run: move },
+  { name: "Add or remove label", keys: ["l"], where: both, run: labelPicker },
+  { name: "Open label menu", keys: ["arrowleft"], where: ["list"], run: labelPicker, hidden: true },
+  { name: "Remove label", keys: ["y"], where: both, run: () => removeLabel() },
+  { name: "Remove label, then next", keys: ["["], where: both, run: () => removeLabel(1) },
+  { name: "Remove label, then previous", keys: ["]"], where: both, run: () => removeLabel(-1) },
+  { name: "Remove all labels", keys: ["shift+y"], where: both, run: removeAllLabels },
+
+  { name: "Compose", keys: ["c"], where: both, run: compose },
+  { name: "Reply all", keys: ["enter"], where: ["reader"], run: () => conversation.openLink() || answer("replyAll")() },
+  { name: "Reply", keys: ["r"], where: both, run: answer("reply") },
+  { name: "Forward", keys: ["f"], where: both, run: answer("forward") },
+  { name: "Open link or attachment", keys: ["cmd+o"], where: both, run: openSomething },
+  { name: "Next link", keys: ["tab"], where: ["reader"], run: () => conversation.nextLink(1), hidden: true },
+  { name: "Previous link", keys: ["shift+tab"], where: ["reader"], run: () => conversation.nextLink(-1), hidden: true },
+  { name: "Expand or collapse message", keys: ["o"], where: both, run: () => conversation.toggle() },
+  { name: "Expand all messages", keys: ["shift+o"], where: both, run: () => conversation.openAll() },
+  { name: "Show or hide message details", keys: ["shift+h"], where: both, run: () => conversation.toggleHeaders() },
+
+  { name: "Go to inbox", keys: ["g i"], where: both, run: goTo("INBOX") },
+  { name: "Go to starred", keys: ["g s"], where: both, run: goTo("STARRED") },
+  { name: "Go to drafts", keys: ["g d"], where: both, run: goTo("DRAFT") },
+  { name: "Go to sent", keys: ["g t"], where: both, run: goTo("SENT") },
+  { name: "Go to done", keys: ["g e"], where: both, run: goTo("DONE") },
+  { name: "Go to muted", keys: ["g m"], where: both, run: goTo("MUTED") },
+  { name: "Go to spam", keys: ["g !"], where: both, run: goTo("SPAM") },
+  { name: "Go to bin", keys: ["g #"], where: both, run: goTo("TRASH") },
+  { name: "Go to all mail", keys: ["g a"], where: both, run: goTo("ALL") },
+  { name: "Go to label", keys: ["g l"], where: both, run: goToLabel },
+  { name: "Show only unread", keys: ["shift+u"], where: both, run: () => setFilter("unread") },
+  { name: "Show only starred", keys: ["shift+s"], where: both, run: () => setFilter("starred") },
+  { name: "Show only important", keys: ["shift+i"], where: both, run: () => setFilter("important") },
+  { name: "All accounts", keys: ["ctrl+0"], where: both, run: () => go({ account: null }) },
+  ...Array.from({ length: 9 }, (_, i): Command => ({
+    name: `Account ${i + 1}`, keys: [`ctrl+${i + 1}`], where: both, hidden: true, run: () => accounts[i] && go({ account: accounts[i].id }),
+  })),
+
+  { name: "Bigger text", keys: ["cmd+="], where: ["list", "reader", "compose"], run: () => setZoom(zoom + 0.1) },
+  { name: "Smaller text", keys: ["cmd+-"], where: ["list", "reader", "compose"], run: () => setZoom(zoom - 0.1) },
+  { name: "Normal text size", keys: ["cmd+0"], where: ["list", "reader", "compose"], run: () => setZoom(1) },
+  { name: "Find in conversation", keys: ["cmd+f"], where: both, run: openFind },
+  { name: "Add account", keys: [], where: both, run: () => $("add").click() },
+
+  { name: "Close draft", keys: ["escape"], where: ["compose"], run: () => composer.close() },
+  { name: "Send", keys: ["cmd+enter"], where: ["compose"], run: () => composer.send(false, false) },
+  { name: "Send and mark done", keys: ["cmd+shift+enter"], where: ["compose"], run: () => composer.send(false, true) },
+  { name: "Send instantly", keys: ["cmd+shift+z"], where: ["compose"], run: () => composer.send(true, false) },
+  { name: "To", keys: ["cmd+shift+o"], where: ["compose"], run: () => composer.focus("to") },
+  { name: "Cc", keys: ["cmd+shift+c"], where: ["compose"], run: () => composer.focus("cc") },
+  { name: "Bcc", keys: ["cmd+shift+b"], where: ["compose"], run: () => composer.focus("bcc") },
+  { name: "From", keys: ["cmd+shift+f"], where: ["compose"], run: () => composer.focus("from") },
+  { name: "Subject", keys: ["cmd+shift+s"], where: ["compose"], run: () => composer.focus("subject") },
+  { name: "Attach", keys: ["cmd+shift+u"], where: ["compose"], run: () => composer.attach() },
+  { name: "Discard draft", keys: ["cmd+shift+,"], where: ["compose"], run: () => composer.discard() },
+  { name: "Move introducer to Bcc", keys: ["cmd+shift+i"], where: ["compose"], run: () => composer.intro() },
+  { name: "Bold", keys: ["cmd+b"], where: ["compose"], run: () => composer.format("bold") },
+  { name: "Italic", keys: ["cmd+i"], where: ["compose"], run: () => composer.format("italic") },
+  { name: "Underline", keys: ["cmd+u"], where: ["compose"], run: () => composer.format("underline") },
+  { name: "Strikethrough", keys: ["cmd+shift+x"], where: ["compose"], run: () => composer.format("strikeThrough") },
+  { name: "Link", keys: ["cmd+k"], where: ["compose"], run: () => composer.link() },
+  { name: "Colour", keys: ["cmd+o"], where: ["compose"], run: () => composer.colour() },
+  { name: "Numbered list", keys: ["cmd+shift+7"], where: ["compose"], run: () => composer.format("insertOrderedList") },
+  { name: "Bulleted list", keys: ["cmd+shift+8"], where: ["compose"], run: () => composer.format("insertUnorderedList") },
+  { name: "Quote", keys: ["cmd+shift+9"], where: ["compose"], run: () => composer.format("formatBlock", "blockquote") },
+  { name: "Increase indent", keys: ["cmd+]"], where: ["compose"], run: () => composer.format("indent") },
+  { name: "Decrease indent", keys: ["cmd+["], where: ["compose"], run: () => composer.format("outdent") },
+];
+
+const shortcuts = new Shortcuts(commands);
+
+async function openMenu() {
+  const items = commands.filter((c) => !c.hidden && c.where.includes("list")).map((c) => ({ name: c.name, hint: c.keys[0] ? keyLabel(c.keys[0]) : "", value: c }));
+  await (await pick("Type a command", items))?.run();
+}
+
+$("write").onclick = () => void compose();
+
+await onKey(reader, (chord) => {
+  if (document.querySelector("dialog[open]")) return false;
+  const focus = document.activeElement;
+  if ($("compose").contains(focus)) {
+    if (composer.inList && (chord === "tab" || chord === "shift+tab")) {
+      composer.format(chord === "tab" ? "indent" : "outdent");
+      return true;
+    }
+    return shortcuts.press("compose", chord);
+  }
+  if (focus === findBox) {
+    if (chord === "enter" || chord === "shift+enter") findNext(chord === "shift+enter");
+    else if (chord === "escape") closeFind();
+    else return false;
     return true;
   }
-  const focus = document.activeElement;
   if (focus === search) {
-    if (key === "ArrowDown") select(selected + 1);
-    else if (key === "ArrowUp") select(selected - 1);
-    else if (key === "Enter") list.focus();
+    if (chord === "arrowdown") select(selected + 1);
+    else if (chord === "arrowup") select(selected - 1);
+    else if (chord === "enter") list.focus();
+    else if (chord === "escape") closeSearch();
     else return false;
     return true;
   }
   if (focus === view) return false;
-  if (key === "j" || key === "ArrowDown") select(selected + 1);
-  else if (key === "k" || key === "ArrowUp") select(selected - 1);
-  else if (key === "/") {
-    search.focus();
-    search.select();
-  } else return false;
-  return true;
+  // Buttons keep Enter and Space.
+  if (focus instanceof HTMLButtonElement && (chord === "enter" || chord === "space")) return false;
+  return shortcuts.press(focus === reader ? "reader" : "list", chord);
 });
 
 await listen("mail-changed", () => {
@@ -364,8 +810,12 @@ await listen("mail-changed", () => {
   void loadAccounts();
 });
 await listen("status", () => void loadAccounts());
+await listen("drafts-changed", () => void draftsChanged());
+await listen<string>("notice", ({ payload }) => say(payload, 10_000));
 await loadAccounts();
 await refresh(false);
+await draftsChanged();
+if (zoom !== 1) setZoom(zoom);
 list.focus();
 
 if (import.meta.env.VITE_SELFTEST) {

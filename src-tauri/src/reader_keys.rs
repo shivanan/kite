@@ -9,7 +9,13 @@ use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags};
 use serde::Serialize;
 use std::cell::Cell;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter};
+
+/// Whether an email has focus. The page keeps this up to date.
+pub static READING: AtomicBool = AtomicBool::new(false);
+/// Whether the main window is in front, rather than the print window.
+pub static IN_FRONT: AtomicBool = AtomicBool::new(true);
 
 #[derive(Clone, Serialize)]
 struct Key {
@@ -31,18 +37,34 @@ pub fn forward(app: AppHandle) {
         if last.replace(id) == id {
             return event.as_ptr();
         }
+        // Typing in the print window is not meant for the main one.
+        if !IN_FRONT.load(Ordering::Relaxed) {
+            return event.as_ptr();
+        }
+        let mut ours = false;
         if let Some(key) = read(press) {
+            ours = READING.load(Ordering::Relaxed) && is_shortcut(&key);
             if let Err(e) = app.emit_to("main", "reader-key", key) {
                 eprintln!("could not forward a key press: {e}");
             }
         }
-        // Pass it on unchanged so scrolling and copying still work.
-        event.as_ptr()
+        // Shortcuts stop here, or macOS would beep or Tab would leave the email.
+        // Everything else passes on unchanged, so scrolling and copying still work.
+        if ours { std::ptr::null_mut() } else { event.as_ptr() }
     });
     let monitor =
         unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler) };
     // Lives as long as the app.
     std::mem::forget(monitor);
+}
+
+fn is_shortcut(key: &Key) -> bool {
+    match (key.meta, key.ctrl, key.alt) {
+        (true, false, false) => "koOpPfFuU=+-0/;".contains(&key.key) || key.key == "K",
+        (false, true, false) => key.key.chars().all(|c| c.is_ascii_digit()),
+        (false, false, false) => !matches!(key.key.as_str(), " " | "ArrowUp" | "ArrowDown"),
+        _ => false,
+    }
 }
 
 fn read(event: &NSEvent) -> Option<Key> {
@@ -78,6 +100,13 @@ fn name(chars: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::name;
+
+    #[test]
+    fn scrolling_and_copying_are_left_to_macos() {
+        let key = |key: &str, meta| super::Key { key: key.into(), meta, ctrl: false, alt: false, shift: false, repeat: false };
+        assert!(super::is_shortcut(&key("j", false)) && super::is_shortcut(&key("Tab", false)) && super::is_shortcut(&key("k", true)));
+        assert!(!super::is_shortcut(&key(" ", false)) && !super::is_shortcut(&key("c", true)) && !super::is_shortcut(&key("q", true)));
+    }
 
     #[test]
     fn names_match_the_browser() {

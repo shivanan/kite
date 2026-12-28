@@ -9,19 +9,51 @@
   <body>
     <header>
       <select id="view" aria-label="Mailbox"></select>
+      <button id="filter" title="Stop filtering" hidden></button>
       <input id="search" type="search" placeholder="Search ( / )" aria-label="Search" autocomplete="off" spellcheck="false" />
       <span id="status" role="status"></span>
+      <button id="write" title="Compose (C)">Compose</button>
       <button id="add">Add account</button>
     </header>
-    <ul id="list" role="listbox" aria-label="Conversations" tabindex="0"></ul>
+    <ul id="list" role="listbox" aria-label="Conversations" aria-multiselectable="true" tabindex="0"></ul>
     <main>
       <div id="top">
         <h1 id="subject"></h1>
         <button id="images" hidden></button>
         <div id="files"></div>
       </div>
-      <iframe id="reader" title="Email" sandbox="allow-top-navigation-by-user-activation"></iframe>
+      <input id="find" type="search" placeholder="Find in this conversation" aria-label="Find in this conversation" hidden />
+      <!-- No scripts run in here. "allow-same-origin" only lets Kite scroll it and open its messages. -->
+      <iframe id="reader" title="Email" sandbox="allow-same-origin allow-top-navigation-by-user-activation"></iframe>
+      <form id="compose" hidden autocomplete="off">
+        <p id="draft-note" role="alert" hidden></p>
+        <div class="field"><label for="from">From</label><select id="from"></select></div>
+        <div class="field"><label for="to">To</label><input id="to" spellcheck="false" /></div>
+        <div class="field"><label for="cc">Cc</label><input id="cc" spellcheck="false" /></div>
+        <div class="field"><label for="bcc">Bcc</label><input id="bcc" spellcheck="false" /></div>
+        <div class="field"><label for="draft-subject">Subject</label><input id="draft-subject" /></div>
+        <div id="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
+        <div id="draft-files"></div>
+        <details id="below"><summary>Signature and quoted email</summary><iframe id="below-page" title="Signature and quoted email" sandbox=""></iframe></details>
+        <div class="buttons">
+          <button type="submit" id="send">Send</button>
+          <button type="button" id="attach">Attach</button>
+          <button type="button" id="discard">Discard</button>
+          <span id="draft-message" role="status"></span>
+          <input id="attach-file" type="file" multiple hidden />
+        </div>
+        <ul id="suggestions" role="listbox" aria-label="People" hidden></ul>
+      </form>
     </main>
+    <dialog id="menu" aria-label="Commands">
+      <input id="menu-search" aria-label="Filter" autocomplete="off" spellcheck="false" />
+      <ul id="menu-list" role="listbox"></ul>
+    </dialog>
+    <dialog id="confirm">
+      <p id="confirm-text"></p>
+      <button id="confirm-yes"></button>
+      <button id="confirm-no">Cancel</button>
+    </dialog>
     <dialog id="setup">
       <h1>Add a Gmail account</h1>
       <div id="available"></div>

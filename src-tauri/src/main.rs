@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod act;
 mod app;
 mod reader_keys;
 #[cfg(debug_assertions)]
@@ -51,7 +52,7 @@ fn set_up() -> Setup {
         std::fs::create_dir_all(&folder)?;
         let store = app::open_store(&folder)?;
         demo::fill(&store, count)?;
-        return Ok((App::new(store, true), Some(folder)));
+        return Ok((App::new(store, folder.clone(), true), Some(folder)));
     }
     let folder = logins::data_dir()?;
     // Two copies syncing the same mailbox would waste its quota. The lock ends with the process.
@@ -60,7 +61,10 @@ fn set_up() -> Setup {
         return Err("Kite is already running.".into());
     }
     std::mem::forget(lock);
-    Ok((App::new(app::open_store(&folder)?, false), None))
+    let app = App::new(app::open_store(&folder)?, folder, false);
+    app.store.reopen_queued()?;
+    act::tidy_outgoing(&app);
+    Ok((app, None))
 }
 
 fn main() {
@@ -77,7 +81,11 @@ fn main() {
         ($($extra:path),*) => {
             tauri::generate_handler![
                 app::accounts, app::connect, app::sign_in, app::threads, app::search, app::search_gmail,
-                app::thread, app::complete_thread, app::allow_images, app::save_attachment, $($extra),*
+                app::thread, app::complete_thread, app::allow_images, app::save_attachment,
+                act::act, act::mark_read, act::undo, act::label_choices, act::create_label, act::senders, act::people,
+                act::drafts, act::draft, act::new_draft, act::answer_draft, act::save_draft, act::change_sender, act::attach,
+                act::send_draft, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,
+                act::print, act::set_zoom, act::zoom, act::set_reading, act::open_url, act::check_now, $($extra),*
             ]
         };
     }
@@ -101,6 +109,14 @@ fn main() {
             let handle = context.app_handle().clone();
             tauri::async_runtime::spawn(async move { responder.respond(app::image(handle, request.uri().path().into()).await) });
         })
+        .register_uri_scheme_protocol(act::PRINT_SCHEME, |context, request| {
+            let (status, page) = match act::printable(context.app_handle(), request.uri().path()) {
+                Ok(page) => (200, page),
+                Err(e) => (404, e),
+            };
+            let reply = tauri::http::Response::builder().status(status).header("Content-Type", "text/html; charset=utf-8");
+            reply.body(page.into_bytes()).unwrap_or_default()
+        })
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Kite")
@@ -111,11 +127,18 @@ fn main() {
             reader_keys::forward(app.handle().clone());
             if !app.state::<App>().sample {
                 app::start_all(app.handle().clone());
+            } else {
+                app::pretend(app.handle().clone());
             }
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::Focused(focused) = event {
+                if window.label() != "main" {
+                    return;
+                }
+                #[cfg(target_os = "macos")]
+                reader_keys::IN_FRONT.store(*focused, std::sync::atomic::Ordering::Relaxed);
                 window.state::<App>().set_in_use(*focused);
             }
         })

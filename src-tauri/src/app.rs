@@ -3,7 +3,9 @@
 use kite_core::email_html::{has_remote_images, is_embedded, is_image, thread_page};
 use kite_core::gmail::{Gmail, API};
 use kite_core::oauth::{self, OAuthClient};
-use kite_core::store::{Account, Store, Thread, ThreadRow};
+use crate::act::{now, Undo};
+use kite_core::outbox::{self, Outbox};
+use kite_core::store::{Account, Filter, Store, Thread, ThreadRow};
 use kite_core::sync::{Control, Event, Status, Syncer};
 use kite_core::{keychain, logins};
 use serde::Serialize;
@@ -13,8 +15,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::http::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::Notify;
 
-type Answer<T> = Result<T, String>;
+pub type Answer<T> = Result<T, String>;
 
 /// Embedded images kept in memory at most, in bytes.
 const IMAGE_CACHE: usize = 64_000_000;
@@ -23,6 +26,9 @@ pub struct App {
     pub store: Arc<Store>,
     /// Made-up mail, no network.
     pub sample: bool,
+    /// Where Kite keeps its files.
+    pub folder: PathBuf,
+    pub undo: Mutex<Vec<Undo>>,
     in_use: AtomicBool,
     running: Mutex<HashMap<i64, Running>>,
     status: Mutex<HashMap<i64, Status>>,
@@ -33,23 +39,35 @@ pub struct App {
 struct Running {
     syncer: Syncer,
     control: Arc<Control>,
-    task: tauri::async_runtime::JoinHandle<()>,
+    outbox_wake: Arc<Notify>,
+    tasks: [tauri::async_runtime::JoinHandle<()>; 2],
 }
 
-fn text(e: impl std::fmt::Display) -> String {
+pub fn text(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
 impl App {
-    pub fn new(store: Store, sample: bool) -> Self {
+    pub fn new(store: Store, folder: PathBuf, sample: bool) -> Self {
         Self {
             store: Arc::new(store),
             sample,
+            folder,
+            undo: Mutex::default(),
             in_use: AtomicBool::new(true),
             running: Mutex::default(),
             status: Mutex::default(),
             images: Mutex::default(),
         }
+    }
+
+    /// Something is waiting to go to Gmail.
+    pub fn wake_outboxes(&self) {
+        self.running.lock().unwrap().values().for_each(|r| r.outbox_wake.notify_one());
+    }
+
+    pub fn wake_syncs(&self) {
+        self.running.lock().unwrap().values().for_each(|r| r.control.wake.notify_one());
     }
 
     /// Checks for mail more often while the window is in front.
@@ -59,11 +77,12 @@ impl App {
             r.control.in_use.store(in_use, Ordering::Relaxed);
             if in_use {
                 r.control.wake.notify_one();
+                r.outbox_wake.notify_one();
             }
         }
     }
 
-    fn syncer(&self, account: i64) -> Option<Syncer> {
+    pub fn syncer(&self, account: i64) -> Option<Syncer> {
         self.running.lock().unwrap().get(&account).map(|r| r.syncer.clone())
     }
 
@@ -79,7 +98,7 @@ impl App {
             Ok(gmail) => gmail,
             Err(e) => return self.set_status(handle, account.id, Status::Stopped { reason: e.to_string() }),
         };
-        let syncer = Syncer::new(self.store.clone(), account.id, gmail);
+        let syncer = Syncer::new(self.store.clone(), account.id, gmail.clone());
         let control = Arc::new(Control::default());
         control.in_use.store(self.in_use.load(Ordering::Relaxed), Ordering::Relaxed);
         let (id, reporter) = (account.id, handle.clone());
@@ -89,8 +108,25 @@ impl App {
                 let _ = reporter.emit("mail-changed", ());
             }
         }));
-        if let Some(old) = self.running.lock().unwrap().insert(id, Running { syncer, control, task }) {
-            old.task.abort();
+        let outbox_wake = Arc::new(Notify::new());
+        let (reporter, sync_wake) = (handle.clone(), control.clone());
+        let outbox = Outbox::new(self.store.clone(), id, gmail).run(outbox_wake.clone(), now, move |event| {
+            let _ = match event {
+                outbox::Event::Delivered => {
+                    sync_wake.wake.notify_one();
+                    Ok(())
+                }
+                outbox::Event::Sent => reporter.emit("notice", "Sent.").and_then(|()| reporter.emit("drafts-changed", ())),
+                outbox::Event::Problem(problem) => {
+                    let _ = reporter.emit("mail-changed", ());
+                    reporter.emit("notice", problem).and_then(|()| reporter.emit("drafts-changed", ()))
+                }
+                outbox::Event::Waiting(reason) => reporter.emit("notice", format!("Your changes are saved here and will reach Gmail later. {reason}")),
+            };
+        });
+        let tasks = [task, tauri::async_runtime::spawn(outbox)];
+        if let Some(old) = self.running.lock().unwrap().insert(id, Running { syncer, control, outbox_wake, tasks }) {
+            old.tasks.iter().for_each(|t| t.abort());
         }
     }
 }
@@ -102,6 +138,17 @@ pub fn start_all(handle: AppHandle) {
         match app.store.accounts() {
             Ok(accounts) => accounts.iter().for_each(|a| app.start(&handle, a)),
             Err(e) => eprintln!("could not read the accounts: {e}"),
+        }
+    });
+}
+
+/// Makes sample mode behave as if a mail server were there.
+pub fn pretend(handle: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if handle.state::<App>().store.pretend_to_deliver(now()).is_ok_and(|sent| sent > 0) {
+            let _ = handle.emit("notice", "Sample mode: nothing was really sent.");
+            let _ = handle.emit("drafts-changed", ());
         }
     });
 }
@@ -169,8 +216,8 @@ pub async fn sign_in(handle: AppHandle, app: State<'_, App>, client_file: Option
 }
 
 #[tauri::command(async)]
-pub fn threads(app: State<App>, account: Option<i64>, label: String, limit: usize) -> Answer<Vec<ThreadRow>> {
-    app.store.threads(account, &label, limit).map_err(text)
+pub fn threads(app: State<App>, account: Option<i64>, label: String, filter: Option<Filter>, keep: Option<i64>, limit: usize) -> Answer<Vec<ThreadRow>> {
+    app.store.place(account, &label, filter, keep, limit).map_err(text)
 }
 
 /// `None` means only Gmail can answer this query.
@@ -207,6 +254,8 @@ pub struct ThreadView {
     /// Senders whose remote images are held back.
     blocked: Vec<String>,
     files: Vec<FileView>,
+    /// In the order the page shows them.
+    messages: Vec<i64>,
 }
 
 #[derive(Serialize)]
@@ -216,11 +265,11 @@ pub struct FileView {
     size: i64,
 }
 
-fn load(app: &App, id: i64) -> Answer<Thread> {
+pub fn load(app: &App, id: i64) -> Answer<Thread> {
     app.store.thread(id).map_err(text)?.ok_or_else(|| "This conversation is no longer in Gmail.".into())
 }
 
-fn blocked_senders(app: &App, thread: &Thread) -> Answer<Vec<String>> {
+pub fn blocked_senders(app: &App, thread: &Thread) -> Answer<Vec<String>> {
     let mut blocked = vec![];
     for m in &thread.messages {
         // The "From" address can be forged, so only mail Gmail says you sent counts as yours.
@@ -254,6 +303,7 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
         account: account.map(|a| a.email).unwrap_or_default(),
         blocked,
         files,
+        messages: thread.messages.iter().map(|m| m.id).collect(),
     })
 }
 

@@ -18,7 +18,7 @@ pub enum Error {
     NotFound,
     #[error("Gmail rejected the access token.")]
     Unauthorized,
-    #[error("Gmail returned {status}: {reason}")]
+    #[error("The server answered {status}: {reason}")]
     Api { status: u16, reason: String },
     #[error("Could not reach Google: {0}")]
     Network(String),

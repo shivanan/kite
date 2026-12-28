@@ -353,6 +353,14 @@ impl Store {
         })
     }
 
+    /// For sample mode: emails and changes disappear as if delivered.
+    pub fn pretend_to_deliver(&self, now: i64) -> Result<usize> {
+        self.write(|tx| {
+            tx.execute("DELETE FROM changes", [])?;
+            Ok(tx.execute("DELETE FROM drafts WHERE state='queued' AND send_at<=?", [now])?)
+        })
+    }
+
     pub fn next_send_at(&self, account: i64) -> Result<Option<i64>> {
         Ok(self.read().query_row("SELECT min(send_at) FROM drafts WHERE account_id=? AND state='queued'", [account], |r| r.get(0))?)
     }
@@ -368,7 +376,12 @@ impl Store {
         })
     }
 
-    /// Removes a sent or discarded draft, and the copies of its attachments.
+    /// Discards a draft but leaves the copies of its attachments, so it can come back.
+    pub fn forget_draft(&self, id: i64) -> Result<()> {
+        self.write(|tx| Ok(tx.execute("DELETE FROM drafts WHERE id=?", [id]).map(|_| ())?))
+    }
+
+    /// Removes a sent draft, and the copies of its attachments.
     pub fn remove_draft(&self, id: i64) -> Result<()> {
         let draft = self.draft(id)?;
         self.write(|tx| Ok(tx.execute("DELETE FROM drafts WHERE id=?", [id]).map(|_| ())?))?;
