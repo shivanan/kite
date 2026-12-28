@@ -11,7 +11,7 @@ Deferred from version 1 (see [the plan](docs/PLAN.md)):
 - Non-Gmail accounts
 
 Needed during version 1:
-- Get the rest of Superhuman's shortcuts (compose, reply, labels). The first part is in [the list](docs/SHORTCUTS.md).
+- Get the rest of Superhuman's shortcuts (send, attach, formatting, "go to"). The rest is in [the list](docs/SHORTCUTS.md).
 - Opening an email doesn't mark it read. Add with the action queue in step 3.
 - Closing the window quits Kite. Snooze and send later (step 4) need it to keep running.
 - The first sync of a large inbox is slow: about 80 messages a minute. If it annoys, fetch headers first at a third of the cost.
