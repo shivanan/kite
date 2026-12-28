@@ -1,7 +1,7 @@
 # Shortcuts
 
 Kite follows Superhuman's keys. Copied from its Cmd+K list on 2026-12-28.
-The copy ends partway through "Compose", at "Superhuman AI". Send, attach, formatting and "go to" keys are still to be added.
+The copy ends at "Decrease Indent", and may miss a row between "Superhuman AI" and "Attach". It has no "go to" keys, so Kite uses Gmail's: G then I, S, T, D or A.
 
 | Action | Keys | Kite |
 |---|---|---|
@@ -62,6 +62,29 @@ The copy ends partway through "Compose", at "Superhuman AI". Send, attach, forma
 | From | Cmd+Shift+F | step 3 |
 | Edit subject | Cmd+Shift+S | step 3 |
 | Superhuman AI | Cmd+J | not in version 1 |
+| Attach | Cmd+Shift+U | step 3 |
+| Discard draft | Cmd+Shift+, | step 3 |
+| Instant intro (sender to Bcc) | Cmd+Shift+I | step 3 |
+| Remind me | Cmd+Shift+H | step 4 |
+| Send later | Cmd+Shift+L | step 4 |
+| Use snippet inline | ; | step 4 |
+| Insert emoji | : | step 3 |
+| Send | Cmd+Enter | step 3 |
+| Send instantly, without the undo wait | Cmd+Shift+Z | step 3 |
+| Send and mark done | Cmd+Shift+Enter | step 3 |
+| **Pop-out compose** | | |
+| Compose / reply all / reply / forward in a pop-out | Shift+C / Enter / R / F | undecided: not in the plan |
+| Pop a draft out or in | Cmd+Shift+P | undecided: not in the plan |
+| Pop out draft and search | Cmd+/ | undecided: not in the plan |
+| Toggle focus | Cmd+D | undecided: not in the plan |
+| **Format** | | |
+| Bold / italics / underline | Cmd+B / I / U | step 3 |
+| Hyperlink | Cmd+K | step 3 |
+| Colour | Cmd+O | step 3 |
+| Strikethrough | Cmd+Shift+X | step 3 |
+| Numbers / bullets / quote | Cmd+Shift+7 / 8 / 9 | step 3 |
+| Indent / outdent list | Tab / Shift+Tab | step 3 |
+| Increase / decrease indent | Cmd+] / Cmd+[ | step 3 |
 
 ## Keys with two meanings
 Superhuman opens a conversation over the list; Kite shows both side by side. So the meaning depends on which has focus:
@@ -71,3 +94,12 @@ Superhuman opens a conversation over the list; Kite shows both side by side. So 
 | Enter | open, which moves focus to the conversation | reply all |
 | Tab | next split inbox | next link |
 | Esc | clear selection or search | back to the list |
+
+While writing an email, these keys change meaning:
+
+| Key | Elsewhere | While writing |
+|---|---|---|
+| Cmd+K | command menu | hyperlink |
+| Cmd+U | unsubscribe | underline |
+| Cmd+O | open links and attachments | colour |
+| Tab | next split inbox or link | indent list |
