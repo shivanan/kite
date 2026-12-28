@@ -1,13 +1,14 @@
 //! Commands the interface can call, and the syncs behind them.
 
-use kite_core::email_html::{has_remote_images, is_embedded, is_image, thread_page};
+use kite_core::attachments::{self, Listed};
+use kite_core::email_html::{has_remote_images, is_image, thread_page, View};
 use kite_core::gmail::{Gmail, API};
 use kite_core::oauth::{self, OAuthClient};
 use crate::act::{now, Undo};
 use kite_core::outbox::{self, Outbox};
-use kite_core::store::{Account, Filter, Store, Thread, ThreadRow};
+use kite_core::store::{Account, Filter, Store, StoredFile, Thread, ThreadRow};
 use kite_core::sync::{Control, Event, Status, Syncer};
-use kite_core::{keychain, logins};
+use kite_core::{dates, keychain, logins, people};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -40,6 +41,9 @@ pub struct App {
     pub note: Mutex<Option<String>>,
     /// Embedded images by file ID. In memory only, because attachments are never kept.
     images: Mutex<HashMap<i64, Vec<u8>>>,
+    /// Where Kite's own links in an email page lead. Different on every start, so no email can guess it.
+    pub actions: String,
+    pub symbols: HashMap<&'static str, String>,
 }
 
 struct Running {
@@ -67,6 +71,11 @@ impl App {
             noted: Mutex::default(),
             note: Mutex::default(),
             images: Mutex::default(),
+            actions: format!("https://kite.invalid/{}/", kite_core::send::new_send_id()),
+            #[cfg(target_os = "macos")]
+            symbols: objc2::MainThreadMarker::new().map(crate::symbols::all).unwrap_or_default(),
+            #[cfg(not(target_os = "macos"))]
+            symbols: HashMap::new(),
         }
     }
 
@@ -307,18 +316,34 @@ pub struct ThreadView {
     html: String,
     subject: String,
     account: String,
-    /// Senders whose remote images are held back.
-    blocked: Vec<String>,
-    files: Vec<FileView>,
     /// In the order the page shows them.
-    messages: Vec<i64>,
+    messages: Vec<MessageView>,
+    /// Oldest first.
+    files: Vec<FileView>,
+}
+
+/// One stop in the message strip.
+#[derive(Serialize)]
+pub struct MessageView {
+    id: i64,
+    sender: String,
+    initials: String,
+    tone: &'static str,
+    day: String,
+    full: String,
+    unread: bool,
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FileView {
-    id: i64,
-    name: String,
-    size: i64,
+    #[serde(flatten)]
+    file: Listed,
+    sender: String,
+    tone: &'static str,
+    day: String,
+    weekday: String,
+    full: String,
 }
 
 pub fn load(app: &App, id: i64) -> Answer<Thread> {
@@ -343,24 +368,51 @@ pub fn blocked_senders(app: &App, thread: &Thread) -> Answer<Vec<String>> {
 #[tauri::command(async)]
 pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
     let thread = load(&app, id)?;
-    let account = app.store.accounts().map_err(text)?.into_iter().find(|a| a.id == thread.account_id);
-    let blocked = blocked_senders(&app, &thread)?;
-    let mut files = vec![];
-    for m in &thread.messages {
-        for (file, id) in m.mail.files.iter().zip(&m.file_ids) {
-            if !is_embedded(&m.mail, file) {
-                files.push(FileView { id: *id, name: file.name.clone(), size: file.size });
-            }
+    let accounts = app.store.accounts().map_err(text)?;
+    let account = accounts.iter().find(|a| a.id == thread.account_id).map(|a| a.email.clone()).unwrap_or_default();
+    let mut me: Vec<String> = accounts.into_iter().map(|a| a.email).collect();
+    me.extend(app.store.aliases(thread.account_id).map_err(text)?.into_iter().map(|a| a.email.to_lowercase()));
+    let blocked = blocked_senders(&app, &thread)?.len();
+    let subject = thread.messages.first().map(|m| m.mail.subject.clone()).unwrap_or_default();
+    let (files, now) = (attachments::list(&thread.messages), now());
+    let view = View {
+        subject: &subject, account: &account, me: &me, files: &files, show_images: blocked == 0, blocked, now,
+        actions: &app.actions, clip: app.symbols.get("clip").map_or("", String::as_str),
+    };
+    let html = thread_page(&thread.messages, &view);
+    let messages = thread.messages.iter().map(|m| MessageView {
+        id: m.id,
+        sender: m.mail.from_name.clone(),
+        initials: people::initials(&m.mail.from_name),
+        tone: people::sender_tone(&m.mail, &me),
+        day: dates::day(m.mail.date, now),
+        full: dates::full(m.mail.date),
+        unread: m.unread,
+    }).collect();
+    let files = files.into_iter().map(|file| {
+        let mail = &thread.messages[file.message].mail;
+        FileView {
+            sender: mail.from_name.clone(),
+            tone: people::sender_tone(mail, &me),
+            day: dates::day(mail.date, now),
+            weekday: dates::weekday(mail.date, now),
+            full: dates::full(mail.date),
+            file,
         }
-    }
-    Ok(ThreadView {
-        html: thread_page(&thread.messages, blocked.is_empty()),
-        subject: thread.messages.first().map(|m| m.mail.subject.clone()).unwrap_or_default(),
-        account: account.map(|a| a.email).unwrap_or_default(),
-        blocked,
-        files,
-        messages: thread.messages.iter().map(|m| m.id).collect(),
-    })
+    }).collect();
+    Ok(ThreadView { html, subject, account, messages, files })
+}
+
+/// How many conversations are in the list on screen.
+#[tauri::command(async)]
+pub fn place_size(app: State<App>, account: Option<i64>, label: String) -> Answer<i64> {
+    app.store.place_size(account, &label).map_err(text)
+}
+
+/// The system's icons, by Kite's names for them.
+#[tauri::command]
+pub fn symbols(app: State<App>) -> HashMap<&'static str, String> {
+    app.symbols.clone()
 }
 
 /// Fetches a conversation's messages that aren't here yet. Returns whether there were any.
@@ -368,7 +420,13 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
 pub async fn complete_thread(app: State<'_, App>, id: i64) -> Answer<bool> {
     let thread = load(&app, id)?;
     let Some(syncer) = app.syncer(thread.account_id) else { return Ok(false) };
-    syncer.complete_thread(&thread.gmail_id).await.map_err(text)
+    let fetched = syncer.complete_thread(&thread.gmail_id).await.map_err(text)?;
+    // Only refines the attachment list, so failing changes nothing you'd miss.
+    let learned = syncer.complete_files(id).await.unwrap_or_else(|e| {
+        eprintln!("could not compare attachments: {e}");
+        false
+    });
+    Ok(fetched || learned)
 }
 
 /// Answers `kite-image://localhost/<file ID>`. The page asks for each image as it needs it.
@@ -393,7 +451,7 @@ async fn load_image(app: &App, id: &str) -> Answer<(String, Vec<u8>)> {
         #[cfg(debug_assertions)]
         crate::selftest::record_image();
         let logo = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='40'><rect width='120' height='40' rx='8' fill='#1f5fd0'/></svg>";
-        return Ok((stored.file.mime, logo.into()));
+        return Ok(("image/svg+xml".into(), logo.into()));
     }
     if let Some(bytes) = app.images.lock().unwrap().get(&id) {
         return Ok((stored.file.mime, bytes.clone()));
@@ -420,19 +478,70 @@ pub fn allow_images(app: State<App>, id: i64) -> Answer<()> {
 /// Downloads an attachment to the Downloads folder and shows it in Finder. Never opens it.
 #[tauri::command]
 pub async fn save_attachment(handle: AppHandle, app: State<'_, App>, id: i64) -> Answer<()> {
-    let file = app.store.file(id).map_err(text)?.ok_or("This attachment is no longer in Gmail.")?;
-    let syncer = app.syncer(file.account_id).ok_or("Connect this account to download attachments.")?;
-    let bytes = syncer.attachment(&file.message_gmail_id, &file.file.attachment_id).await.map_err(text)?;
-    let path = save_new(&handle.path().download_dir().map_err(text)?, &file.file.name, &bytes).map_err(text)?;
+    let (file, bytes) = download(&app, id).await?;
+    let mut folder = handle.path().download_dir().map_err(text)?;
+    #[cfg(debug_assertions)]
+    if crate::selftest::enabled() {
+        folder = app.folder.clone();
+    }
+    let path = save_new(&folder, &file.file.name, &bytes).map_err(text)?;
     // Makes macOS check the file before it can run, as it does for browser downloads.
-    let flag = format!("0081;{:x};Kite;", logins::now());
-    let marked = std::process::Command::new("/usr/bin/xattr").args(["-w", "com.apple.quarantine", &flag]).arg(&path).status();
-    if !marked.is_ok_and(|s| s.success()) {
-        let _ = std::fs::remove_file(&path);
-        return Err("Could not mark the file as downloaded, so it was not kept.".into());
+    mark_downloaded(&path)?;
+    #[cfg(debug_assertions)]
+    if crate::selftest::enabled() {
+        return Ok(());
     }
     std::process::Command::new("/usr/bin/open").arg("-R").arg(&path).spawn().map_err(text)?;
     Ok(())
+}
+
+async fn download(app: &App, id: i64) -> Answer<(StoredFile, Vec<u8>)> {
+    let file = app.store.file(id).map_err(text)?.ok_or("This attachment is no longer in Gmail.")?;
+    if app.sample {
+        let text = format!("This is a sample file: {}", file.file.name);
+        return Ok((file, text.into_bytes()));
+    }
+    let syncer = app.syncer(file.account_id).ok_or("Connect this account to download attachments.")?;
+    let bytes = syncer.attachment(&file.message_gmail_id, &file.file.attachment_id).await.map_err(text)?;
+    Ok((file, bytes))
+}
+
+fn mark_downloaded(path: &Path) -> Answer<()> {
+    let flag = format!("0081;{:x};Kite;", logins::now());
+    let marked = std::process::Command::new("/usr/bin/xattr").args(["-w", "com.apple.quarantine", &flag]).arg(path).status();
+    if !marked.is_ok_and(|s| s.success()) {
+        let _ = std::fs::remove_file(path);
+        return Err("Could not mark the file as downloaded, so it was not kept.".into());
+    }
+    Ok(())
+}
+
+fn preview_folder() -> PathBuf {
+    std::env::temp_dir().join(format!("kite-preview-{}", std::process::id()))
+}
+
+/// Shows an attachment in Quick Look. The copy goes when the next one is shown or Kite quits.
+#[tauri::command]
+pub async fn quick_look(handle: AppHandle, app: State<'_, App>, id: i64) -> Answer<()> {
+    let (mut file, bytes) = download(&app, id).await?;
+    if app.sample {
+        file.file.name += ".txt";
+    }
+    tidy_preview();
+    std::fs::create_dir_all(preview_folder()).map_err(text)?;
+    let path = save_new(&preview_folder(), &file.file.name, &bytes).map_err(text)?;
+    mark_downloaded(&path)?;
+    #[cfg(target_os = "macos")]
+    handle.run_on_main_thread(move || {
+        if let Some(main) = objc2::MainThreadMarker::new() {
+            crate::quick_look::show(main, &path);
+        }
+    }).map_err(text)?;
+    Ok(())
+}
+
+pub fn tidy_preview() {
+    let _ = std::fs::remove_dir_all(preview_folder());
 }
 
 /// Never replaces a file that is already there.

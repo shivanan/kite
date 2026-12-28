@@ -1,0 +1,40 @@
+<!-- @dsCard group="Thread" height=520 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><style></style></head>
+<body>
+<div id="root"></div>
+<script>
+var K = window.Kite, h = React.createElement;
+var THREAD = {
+  subject: 'Q1 offsite: venue, budget and agenda',
+  labels: [{ name: 'Team', tone: 'mint' }, { name: 'Offsite', tone: 'peach' }],
+  messages: [
+    { id: 'm1', sender: 'Priya Raman', tone: 'lilac', to: 'me, June, Tomás', time: 'Mar 2, 9:12 AM', day: 'Mon, Mar 2', snippet: 'Kicking off offsite planning. Two venue options and a first agenda attached.',
+      body: 'Kicking off offsite planning. Two venue options and a first agenda attached.', attachments: [
+      { id: 'a1', name: 'venue-options.pdf', type: 'pdf', size: '2.4 MB' }, { id: 'a2', name: 'agenda-draft.docx', type: 'doc', size: '48 KB' }] },
+    { id: 'm2', sender: 'Tomás Ortega', tone: 'sky', to: 'Priya, me, June', time: 'Mar 2, 11:40 AM', day: 'Mon, Mar 2', snippet: 'Lakehouse gets my vote. Here are the photos they sent over.',
+      body: 'Lakehouse gets my vote. Here are the photos they sent over.', attachments: [
+      { id: 'a3', name: 'lakehouse-deck.jpg', type: 'image', size: '1.1 MB' }, { id: 'a4', name: 'lakehouse-dock.jpg', type: 'image', size: '980 KB' }] },
+    { id: 'm3', sender: 'June Park', tone: 'mint', to: 'everyone', time: 'Mar 3, 4:05 PM', day: 'Tue, Mar 3', snippet: 'First pass at the budget. Travel is the big line.',
+      body: 'First pass at the budget. Travel is the big line.', attachments: [{ id: 'a5', name: 'offsite-budget.xlsx', type: 'sheet', size: '36 KB' }] },
+    { id: 'm4', sender: 'Sam Lee', tone: 'peach', to: 'everyone', time: 'Mar 4, 8:30 AM', day: 'Wed, Mar 4', snippet: 'Trimmed travel by moving to the Friday train. Looks good otherwise.',
+      body: 'Trimmed travel by moving to the Friday train. Looks good otherwise.' },
+    { id: 'm5', sender: 'June Park', tone: 'mint', to: 'everyone', time: 'Mar 4, 2:22 PM', day: 'Wed, Mar 4', snippet: 'Updated with the catering quote, see tab 2.',
+      body: 'Updated with the catering quote, see tab 2.', attachments: [
+      { id: 'a6', name: 'offsite-budget.xlsx', type: 'sheet', size: '41 KB', version: 2 }, { id: 'a7', name: 'catering-quote.pdf', type: 'pdf', size: '310 KB' }] },
+    { id: 'm6', sender: 'Priya Raman', tone: 'lilac', to: 'me, June, Tomás', time: 'Mar 5, 10:03 AM', day: 'Thu, Mar 5', snippet: 'Signed contract attached.',
+      body: 'Signed contract attached. We are booked for April 16–18.\n\nI will send calendar holds this afternoon. Shout if the dates clash with anything.', attachments: [
+      { id: 'a8', name: 'lakehouse-contract-signed.pdf', type: 'pdf', size: '1.8 MB' }] }
+  ]
+};
+function railItems() {
+  var out = [];
+  THREAD.messages.forEach(function (m) { (m.attachments || []).forEach(function (a) {
+    out.push(Object.assign({ sender: m.sender, senderTone: m.tone, date: String(m.time).split(',')[0], time: m.time, day: m.day, messageId: m.id }, a)); }); });
+  return out;
+}
+ReactDOM.createRoot(document.getElementById('root')).render(h('div', { style: { height: 504, display: 'flex' } }, h(K.AttachmentRail, { attachments: railItems(), activeId: 'a6' })));
+</script>
+</body>
+</html>

@@ -180,3 +180,32 @@ fn mail_from_the_previous_version_survives_the_upgrade() {
         assert_eq!(store.search(None, "hello", 5).unwrap().unwrap().len(), 1);
     }
 }
+
+#[tokio::test]
+async fn old_mail_learns_what_the_attachment_list_needs() {
+    let w = World::new(|m| {
+        for n in 1..=3 {
+            m.add(n, "t1", &["INBOX"], "mail");
+        }
+        let photo: &str = Box::leak("x".repeat(30_000).into_boxed_str());
+        m.files.insert(1, vec![["Budget.xlsx", "application/xlsx", "attachment", "v1"], ["photo.png", "image/png", "inline; filename=photo.png", photo]]);
+        m.files.insert(2, vec![["Budget.xlsx", "application/xlsx", "attachment", "v1"]]);
+        m.files.insert(3, vec![["Budget.xlsx", "application/xlsx", "attachment", "v2"], ["site.png", "image/png", "attachment", photo]]);
+    })
+    .await;
+    w.sync().await.unwrap();
+    // As in a database from before Kite kept this.
+    rusqlite::Connection::open(w._dir.path().join("kite.sqlite3")).unwrap().execute("UPDATE files SET inline=NULL", []).unwrap();
+    let id = w.store.threads(None, "INBOX", 1).unwrap()[0].id;
+    let list = || {
+        let files = kite_core::attachments::list(&w.store.thread(id).unwrap().unwrap().messages);
+        files.into_iter().filter(|f| !f.hidden).map(|f| (f.name, f.version)).collect::<Vec<_>>()
+    };
+    let named = |name: &str, version| (name.to_string(), version);
+    assert_eq!(list(), [named("Budget.xlsx", 1), named("photo.png", 1), named("Budget.xlsx", 1), named("Budget.xlsx", 1), named("site.png", 1)]);
+    assert!(w.syncer.complete_files(id).await.unwrap());
+    assert_eq!(list(), [named("Budget.xlsx", 1), named("Budget.xlsx", 1), named("Budget.xlsx", 2), named("site.png", 1)]);
+    assert_eq!(w.gmail().fetched, 3, "only files with the same name and size are compared");
+    assert!(!w.syncer.complete_files(id).await.unwrap(), "asked once");
+    assert_eq!(w.gmail().fetched, 3);
+}

@@ -7,7 +7,7 @@
 1. **How much mail to keep locally?** I recommend all message text, newest first. Google's quota allows about 100 full messages a minute, so 50,000 take 8+ hours in the background. Until then, search also asks Gmail.
 2. **Who will use it?** I recommend only you, with your own Google app registrations. Sharing it widely means Google verification.
 3. **Encrypt the database separately?** I recommend relying on FileVault. Separate encryption adds complexity and little protection while you're logged in.
-4. **Which shortcuts win when Superhuman and Gmail differ?** I recommend Superhuman's. Its help page blocked me, so please paste the list from Cmd+K in the app.
+4. **Which shortcuts win when Superhuman and Gmail differ?** Gmail's, since the redesign (`docs/design/HANDOFF.md`). Superhuman's fill the rest.
 
 ## Scope
 - **Core:** multiple accounts, reading, compose and reply, labels, search, Cmd+K, undo, 10-second undo send, offline use.

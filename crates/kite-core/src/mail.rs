@@ -57,6 +57,10 @@ pub struct File {
     pub size: i64,
     /// Set when the email shows this file inside its text.
     pub content_id: Option<String>,
+    /// Whether the sender asked for it to be shown inside the text. `None` if Kite hasn't kept that.
+    pub inline: Option<bool>,
+    /// Of its content. Known only where it was needed to tell two files apart.
+    pub hash: Option<String>,
 }
 
 impl From<Message> for Mail {
@@ -107,13 +111,16 @@ fn collect(part: &Payload, html: &mut Vec<String>, text: &mut Vec<String>, files
         if mime == "text/html" { html.push(content) } else { text.push(content) }
     } else if let Some(id) = &part.body.attachment_id {
         let name = if part.filename.is_empty() { "attachment".into() } else { part.filename.clone() };
-        files.push(File { attachment_id: id.clone(), name, mime, size: part.body.size, content_id });
+        files.push(File { attachment_id: id.clone(), name, mime, size: part.body.size, content_id, inline: Some(disposition(part, "inline")), hash: None });
     }
 }
 
 fn is_file(part: &Payload) -> bool {
-    let attached = part.header("Content-Disposition").is_some_and(|d| d.trim().to_ascii_lowercase().starts_with("attachment"));
-    !part.filename.is_empty() || attached
+    !part.filename.is_empty() || disposition(part, "attachment")
+}
+
+fn disposition(part: &Payload, kind: &str) -> bool {
+    part.header("Content-Disposition").is_some_and(|d| d.trim().to_ascii_lowercase().starts_with(kind))
 }
 
 /// Gmail keeps very long texts separate. Returns the parts whose text is still to be fetched.
@@ -180,7 +187,7 @@ pub fn html_to_lines(html: &str) -> String {
     text.trim().to_string()
 }
 
-fn html_to_text(html: &str) -> String {
+pub(crate) fn html_to_text(html: &str) -> String {
     let clean = ammonia::Builder::empty()
         .clean_content_tags(["script", "style", "title"].into())
         // Keeps words in neighbouring table cells apart.
@@ -189,7 +196,7 @@ fn html_to_text(html: &str) -> String {
     unescape(&clean).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn unescape(text: &str) -> String {
+pub(crate) fn unescape(text: &str) -> String {
     [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")]
         .iter()
         .fold(text.to_string(), |s, (from, to)| s.replace(from, to))

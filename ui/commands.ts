@@ -1,5 +1,5 @@
-/** Where a shortcut works. The command menu lists those for "list" and "reader". */
-export type Where = "list" | "reader" | "compose";
+/** Where a shortcut works. Keys the attachment rail doesn't use work there as they do in the reader. The command menu lists those for "list" and "reader". */
+export type Where = "list" | "reader" | "rail" | "compose";
 
 export interface Command {
   name: string;
@@ -12,7 +12,7 @@ export interface Command {
 }
 
 const SYMBOLS: Record<string, string> = {
-  cmd: "⌘", ctrl: "⌃", shift: "⇧", enter: "↵", escape: "esc", arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→",
+  cmd: "⌘", alt: "⌥", ctrl: "⌃", shift: "⇧", enter: "↵", escape: "esc", arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→",
 };
 
 export const label = (keys: string) =>
@@ -43,6 +43,7 @@ export class Shortcuts {
     const keys = this.first ? `${this.first} ${chord}` : chord;
     this.first = "";
     clearTimeout(this.timer);
+    if (where === "rail" && !this.table.has(`rail ${keys}`)) where = "reader";
     const command = this.table.get(`${where} ${keys}`);
     if (command) {
       void command.run();

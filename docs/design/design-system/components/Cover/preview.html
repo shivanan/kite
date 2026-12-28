@@ -1,0 +1,62 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kite</title>
+<style>
+  html, body { margin:0; height:100%; }
+  body { background:var(--surface); color:var(--ink); font-family:var(--font-sans); overflow:hidden; }
+  .cover { position:relative; height:288px; overflow:hidden; }
+  .art { position:absolute; top:0; left:480px; width:480px; height:288px; overflow:hidden; }
+  .art svg { display:block; width:480px; height:288px; }
+  .brand { fill:var(--accent); }
+  .lilac { fill:var(--label-lilac-bg); }
+  .butter { fill:var(--label-butter-bg); }
+  .deep { fill:var(--ink); }
+  .blk { rx:var(--radius-md); }
+  .row { fill:var(--surface-raised); rx:var(--radius-xs); }
+  .dot { fill:var(--accent); }
+  .tile { fill:var(--surface-raised); rx:var(--radius-xs); }
+  .words { position:absolute; left:var(--space-6); bottom:var(--space-6); max-width:440px; }
+  .name { margin:0; font-size:120px; line-height:.9; font-weight:600; letter-spacing:-.03em; color:var(--ink); }
+  .tag { margin:var(--space-2) 0 0 6px; font-size:14px; line-height:20px; color:var(--ink-muted); }
+</style>
+</head>
+<body>
+<div class="cover">
+<div class="art" aria-hidden="true">
+<svg viewBox="0 0 480 288" width="480" height="288">
+<!--
+  blocks      accent 144×280 bled off the top (Kite teal, the identity) · label-lilac-bg 176×200 (the sidebar/rail frame) · label-butter-bg 144×144 bled off the right · ink 144×120 bled off the top-right — ≈38% of 960×288
+  arrangement one tall accent slab with satellites, bottoms on one line space-6 above the edge, space-4 gutters
+  pattern     "geometric, modular, dense UI": the message list itself — seven row bars at a space-6 pitch cut in surface-raised across the lilac, accent unread dots on three; four attachment tiles (32×36, the rail's file tile) on the butter block
+  scales      gutters space-4; row pitch space-6; bar height space-2; corners radius-md (blocks), radius-xs (rows, tiles), dot r = space-1
+-->
+<rect class="brand blk" x="0" y="-16" width="144" height="280" rx="10"/>
+<rect class="lilac blk" x="160" y="64" width="176" height="200" rx="10"/>
+<rect class="deep blk" x="352" y="-16" width="144" height="120" rx="10"/>
+<rect class="butter blk" x="352" y="120" width="144" height="144" rx="10"/>
+<circle class="dot" cx="180" cy="92" r="4"/>
+<circle class="dot" cx="180" cy="116" r="4"/>
+<circle class="dot" cx="180" cy="188" r="4"/>
+<rect class="row" x="192" y="88" width="112" height="8" rx="4"/>
+<rect class="row" x="192" y="112" width="88" height="8" rx="4"/>
+<rect class="row" x="192" y="136" width="124" height="8" rx="4"/>
+<rect class="row" x="192" y="160" width="72" height="8" rx="4"/>
+<rect class="row" x="192" y="184" width="104" height="8" rx="4"/>
+<rect class="row" x="192" y="208" width="96" height="8" rx="4"/>
+<rect class="row" x="192" y="232" width="80" height="8" rx="4"/>
+<rect class="tile" x="368" y="144" width="32" height="36" rx="4"/>
+<rect class="tile" x="416" y="144" width="32" height="36" rx="4"/>
+<rect class="tile" x="368" y="200" width="32" height="36" rx="4"/>
+<rect class="tile" x="416" y="200" width="32" height="36" rx="4"/>
+</svg>
+</div>
+<div class="words">
+<h1 class="name">Kite</h1>
+<p class="tag">Mail that keeps up with you.</p>
+</div>
+</div>
+</body>
+</html>

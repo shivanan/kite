@@ -10,6 +10,11 @@ Deferred from version 1 (see [the plan](docs/PLAN.md)):
 - Custom shortcuts
 - Non-Gmail accounts
 
+Redesign (see [the spec](docs/design/HANDOFF.md)):
+- The inbox screen: sidebar, sync panel, two-line rows under date headings, shortcut strip and `?` sheet.
+- Photos of senders need another Google permission, so signing in again. Until then, initials.
+- Drive links are named after their text in the email, since Kite can't ask Drive.
+
 Needed during version 1:
 - Emails you are writing are only on this computer. Gmail's own drafts are listed but can't be edited in Kite.
 - Quitting from the Dock or by logging out skips the warning about scheduled emails. They go out when Kite next runs.

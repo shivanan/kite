@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const painted = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
 
-export async function run(reader: HTMLIFrameElement, selected: () => number) {
+export async function run(reader: HTMLIFrameElement, selected: () => number, refresh: () => Promise<void>) {
   const port = await invoke<number | null>("selftest_start");
   if (port === null) return;
   const results: [string, boolean][] = [];
@@ -16,7 +16,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
     });
   addEventListener("error", (e) => stop(e.message));
   addEventListener("unhandledrejection", (e) => stop(String(e.reason)));
-  setTimeout(() => stop("timed out"), 80_000);
+  setTimeout(() => stop("timed out"), 100_000);
   let pageKeys = 0;
   let escaped = false;
   addEventListener("keydown", () => pageKeys++);
@@ -57,17 +57,27 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   };
   await wait(800);
 
-  // The first conversation shows the same logo in all three messages.
-  results.push(["a repeated embedded image is loaded once", (await invoke("selftest_image_loads")) === 1]);
-
+  const page = () => document.body.dataset.screen ?? "list";
   await wait(700);
-  results.push(["starting Kite doesn't mark anything as read", !!document.querySelector('#list li[aria-selected="true"].unread')]);
+  results.push(["starting Kite shows the whole list and marks nothing as read", page() === "list" && !!document.querySelector('#list li[aria-selected="true"].unread')]);
+  await inFront();
+  await invoke("selftest_key", { key: "\r", code: 36, mods: "" });
+  await wait(800);
+  // The first conversation shows the same logo in all three messages.
+  results.push(["a repeated embedded image is loaded once", page() === "conversation" && (await invoke("selftest_image_loads")) === 1]);
+  await invoke("selftest_key", { key: "\u001b", code: 53, mods: "" });
+  await wait(200);
+  results.push(["Escape goes back to the list", page() === "list" && document.activeElement?.id === "list"]);
 
   const inList = await press("j", 38);
-  results.push(["J moves one email with the list focused", inList.moved === 1 && !focused()]);
+  results.push(["J moves one email in the list, without opening it", inList.moved === 1 && page() === "list"]);
 
+  const clicked = document.querySelector('#list li[aria-selected="true"]')!.nextElementSibling!.getBoundingClientRect();
+  await inFront();
+  await invoke("selftest_click", { x: clicked.left + 200, y: clicked.top + 20 });
+  await wait(400);
+  results.push(["clicking an email opens it", page() === "conversation" && focused() && selected() === 2]);
   await click((height) => height / 2);
-  results.push(["clicking an email gives it focus", focused()]);
 
   const pageKeysBefore = pageKeys;
   const times: number[] = [];
@@ -113,7 +123,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   const pauseAt = (await invoke<string | null>("selftest_pause"))?.split(",") ?? [];
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const list = $("list");
-  const say = () => $("status").textContent ?? "";
+  const say = () => ($("toast").hidden ? "" : $("toast").textContent ?? "");
+  const undoable = () => !$("toast").hidden && !!$("toast").querySelector("button");
   const row = () => list.querySelector<HTMLElement>('li[aria-selected="true"]')?.dataset.id;
   let paused: Promise<unknown> = Promise.resolve();
   const type = async (key: string, code: number, mods = "") => {
@@ -130,10 +141,161 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   };
   /** Everything visible is inside the window, one below the other. */
   const laidOut = (...ids: string[]) => {
-    const boxes = [document.querySelector("header")!, ...ids.map($)].map((e) => e.getBoundingClientRect());
+    const boxes = ids.map($).map((e) => e.getBoundingClientRect());
     const inOrder = boxes.every((b, i) => b.height > 0 && b.top >= (i ? boxes[i - 1].bottom - 1 : 0));
     const ok = inOrder && boxes.at(-1)!.bottom <= innerHeight + 1 && list.getBoundingClientRect().bottom <= innerHeight + 1;
     return [ok, boxes.map((b) => `${b.top.toFixed(0)}-${b.bottom.toFixed(0)}`).join(", ") + ` of ${innerHeight}`] as const;
+  };
+  const picture = async (name: string) => {
+    for (const dark of [false, true]) {
+      await invoke("selftest_theme", { dark });
+      await wait(400);
+      await invoke("selftest_preview", { name: `${name}-${dark ? "dark" : "light"}` });
+    }
+    await invoke("selftest_theme", { dark: false });
+  };
+  /** The design's own conversation, and one with 60 emails. */
+  const conversationView = async () => {
+    const [showcase, long] = await invoke<number[]>("selftest_showcase");
+    await refresh();
+    const openIt = async (id: number) => {
+      shows(String(id))!.click();
+      await wait(700);
+    };
+    const doc = () => reader.contentDocument!;
+    const cards = () => [...doc().querySelectorAll<HTMLDetailsElement>("details.k-card")];
+    const top = (i: number) => Math.round(cards()[i].getBoundingClientRect().top);
+    const stops = () => [...$("stops").children] as HTMLElement[];
+    const now = () => stops().findIndex((s) => s.ariaCurrent === "true" || s.getAttribute("aria-current") === "true");
+    const scroll = async (to: number) => {
+      reader.contentWindow!.scrollTo({ top: to, behavior: "instant" });
+      await wait(300);
+    };
+    const at = async (element: Element, inPage = false) => {
+      const box = element.getBoundingClientRect();
+      const frame = inPage ? reader.getBoundingClientRect() : { left: 0, top: 0 };
+      await inFront();
+      await invoke("selftest_click", { x: frame.left + box.left + Math.min(20, box.width / 2), y: frame.top + box.top + box.height / 2 });
+      await wait(900);
+    };
+
+    list.scrollTop = 0;
+    await picture("list");
+    // Somewhere down the list, so there is a place to come back to.
+    for (let i = 0; i < 25; i++) list.scrollTop = list.scrollHeight / 4;
+    const far = [...list.querySelectorAll<HTMLElement>("li[data-id]")].find((li) => li.getBoundingClientRect().top > 300)!;
+    const place = list.scrollTop;
+    far.click();
+    await wait(400);
+    await type("u", 32);
+    check("U returns to the same place in the list", place > 0 && Math.abs(list.scrollTop - place) < 2 && row() === far.dataset.id, `${list.scrollTop} instead of ${place}`);
+
+    list.scrollTop = 0;
+    await openIt(showcase);
+    check("a conversation has a stop for each email", stops().length === 7 && $("strip-count").textContent === "7 emails", $("strip-count").textContent ?? "");
+    const clips = stops().map((s) => s.querySelector(".stop-files")!.textContent).join();
+    const quiet = getComputedStyle($("do-archive"));
+    check("toolbar icons have no border", quiet.borderTopColor === "rgba(0, 0, 0, 0)" && quiet.width === "24px", `${quiet.borderTopColor} ${quiet.width}`);
+    check("stops count their attachments", clips === ",1,1,1,3,2,", clips);
+    check("it opens at the first unread email", now() === 6 && top(6) === 16, `stop ${now()}, top ${top(6)}`);
+    check("only that one has an unread dot", stops().every((s, i) => !!s.querySelector(".stop-unread") === (i === 6)));
+    const files = () => [...document.querySelectorAll<HTMLElement>("#rail .k-att")];
+    const names = files().map((f) => f.querySelector(".k-att-name")!.textContent);
+    check("the rail lists every file, newest first", names.length === 8 && names.includes("Invoice HL-2041.pdfv2") && names.at(-1) === "Sensor plan", names.join());
+    check("copies of a file get no version", names.filter((n) => n === "Purchase order 7730.pdf").length === 2);
+    check("signature images appear nowhere", !names.concat([doc().body.textContent]).some((n) => n?.includes("image001")) && $("rail-hidden-count").textContent === "7 signature images hidden", $("rail-hidden-count").textContent ?? "");
+    check("quoted emails are folded", doc().querySelectorAll(".kite-quote:not([open])").length === 6, `${doc().querySelectorAll(".kite-quote").length}`);
+    const total = Number(/of ([\d,]+)$/.exec($("position").textContent ?? "")?.[1].replace(",", ""));
+    check("the toolbar says where you are", $("position").textContent!.startsWith(`${selected() + 1} of `) && total > 200, $("position").textContent ?? "");
+    await picture("conversation-end");
+    await scroll(0);
+    check("at the top, the first email is current", now() === 0, `stop ${now()}`);
+    await picture("conversation");
+    await scroll(reader.contentWindow!.scrollY + top(3) - 60);
+    check("scrolling moves the current stop", now() === 3, `stop ${now()}`);
+    await scroll(100_000);
+    check("at the bottom, the last email is current", now() === 6, `stop ${now()}`);
+
+    await type("p", 35);
+    check("P points out the email before", !!cards()[5].classList.contains("kite-flash") && now() === 5);
+    await wait(900);
+    check("and brings it to the top", top(5) === 16 && !cards()[5].classList.contains("kite-flash"), `top ${top(5)}`);
+    await type("n", 45);
+    await wait(800);
+    check("N goes to the next", now() === 6 && top(6) === 16, `stop ${now()}, top ${top(6)}`);
+    await scroll(0);
+    await at(cards()[0].querySelector("summary")!, true);
+    check("clicking a header collapses the email", !cards()[0].open);
+    await at(stops()[1]);
+    check("clicking a stop jumps to its email", now() === 1 && top(1) === 16, `stop ${now()}, top ${top(1)}`);
+    await at(stops()[0]);
+    check("and expands it", cards()[0].open && now() === 0);
+
+    await type("A", 0, "shift");
+    const active = () => files().findIndex((f) => f.ariaSelected === "true");
+    check("Shift+A goes to the attachments", document.activeElement === $("rail-list") && active() === 0);
+    await type("j", 38);
+    await type("j", 38);
+    await type("j", 38);
+    await type("k", 40);
+    check("J and K move there", active() === 2 && page() === "conversation", `${active()}`);
+    await picture("rail");
+    await type(" ", 49);
+    await wait(800);
+    check("Space opens Quick Look", await invoke<boolean>("selftest_look"));
+    await wait(300);
+    $("rail-list").focus();
+    await type("s", 1, "cmd");
+    await wait(300);
+    check("Cmd+S saves", say().startsWith("Saved "), say());
+    await type("\r", 36);
+    await wait(900);
+    check("Enter jumps to its email and moves the strip", now() === 4 && top(4) === 16 && document.activeElement === reader, `stop ${now()}, top ${top(4)}`);
+    await type("A", 0, "shift");
+    await type("\u001b", 53);
+    check("Escape goes back to the emails", document.activeElement === reader && page() === "conversation");
+    await type("0", 29, "cmdalt");
+    check("Option+Cmd+0 hides the rail", $("rail").getClientRects().length === 0);
+    await type("0", 29, "cmdalt");
+    check("and shows it again", $("rail").getClientRects().length === 1);
+    $("rail-show").click();
+    check("Show lists the signature images apart", files().length === 15 && !!$("rail-list").textContent?.includes("Signature images"), `${files().length}`);
+    const docs = () => $("rail-filters").children[2] as HTMLElement;
+    $("rail-show").click();
+    docs().click();
+    check("filters narrow the rail", files().length === 6 && docs().ariaSelected === "true", `${files().length}`);
+    await scroll(reader.contentWindow!.scrollY + doc().querySelector(".k-card-files")!.getBoundingClientRect().top - 300);
+    await at(doc().querySelectorAll(".k-file-pill")[1], true);
+    await wait(600);
+    check("clicking a file under an email opens Quick Look", await invoke<boolean>("selftest_look"));
+    await wait(300);
+    reader.focus();
+    await scroll(0);
+    const blocked = doc().querySelector(".kite-blocked");
+    check("hidden pictures are mentioned", !!blocked?.textContent?.includes("Pictures from 3 senders are hidden"), blocked?.textContent ?? "");
+    if (blocked) await at(blocked.querySelector("a")!, true);
+    check("one click shows them from now on", !doc().querySelector(".kite-blocked"));
+    await invoke("act", { targets: [{ thread: showcase, newest }], action: { kind: "archive" }, what: "test" });
+    await wait(500);
+    check("an email archived elsewhere stays open while you read it", stops().length === 7 && page() === "conversation");
+    await type("u", 32);
+
+    const start = performance.now();
+    shows(String(long))!.click();
+    while (cards().length !== 60 && performance.now() - start < 3000) await wait(1);
+    await painted();
+    const time = performance.now() - start;
+    check("60 emails open in under 300 ms", time < 300 && stops().length === 60, `${time.toFixed(0)} ms`);
+    notes.push(`60 emails opened in ${time.toFixed(0)} ms`);
+    await wait(700);
+    for (let i = 0; i < 20; i++) await invoke("selftest_key", { key: "p", code: 35, mods: "" });
+    await wait(1500);
+    const stop = stops()[now()].getBoundingClientRect();
+    const strip = $("strip-scroll").getBoundingClientRect();
+    check("the strip keeps the current stop in view", now() === 39 && top(39) === 16 && stop.top >= strip.top && stop.bottom <= strip.bottom, `stop ${now()}, top ${top(39)}`);
+    check("changed files are numbered through the conversation", !!$("rail-list").textContent?.includes("v15"));
+    await picture("long");
+    await type("u", 32);
   };
   const first = row();
   await type("e", 14);
@@ -151,9 +313,12 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
 
   await type("\r", 36);
   check("Enter opens the conversation", document.activeElement === reader);
-  const open = () => reader.contentDocument!.querySelectorAll("details[open]").length;
-  await type("O", 31, "shift");
-  check("Shift+O opens every message", open() === 3, `${open()} open`);
+  const open = () => reader.contentDocument!.querySelectorAll("details.k-card[open]").length;
+  check("every email starts open", open() === 3, `${open()} open`);
+  await type(":", 41, "shift");
+  check(": collapses every email", open() === 0, `${open()} open`);
+  await type(";", 41);
+  check("; expands every email", open() === 3, `${open()} open`);
   await type("\t", 48);
   check("Tab moves between links inside the email", !!reader.contentDocument!.querySelector(".kite-link") && document.activeElement === reader);
   await type("f", 3, "cmd");
@@ -166,7 +331,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   await type("r", 15);
   const editor = $("editor");
   check("R answers the sender", !$("compose").hidden && document.activeElement === editor && $<HTMLInputElement>("to").value.includes("@team.example"));
-  check("the reply sits below the conversation", ...laidOut("top", "reader", "compose"));
+  check("the reply sits below the conversation", ...laidOut("toolbar", "reader", "compose"));
+  await picture("reply");
   await type("j", 38);
   await type("b", 11, "cmd");
   await type("k", 40);
@@ -176,7 +342,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   await type("\u001b", 53);
   await type("\r", 36, "cmd");
   await wait(200);
-  check("Cmd+Enter sends, with time to undo", $("compose").hidden && say().includes("Z to undo"));
+  check("Cmd+Enter sends, with time to undo", $("compose").hidden && say().startsWith("Sending in ") && undoable());
   await type("z", 6);
   await wait(200);
   check("Z stops the send and reopens the email", !$("compose").hidden && editor.textContent === "jk");
@@ -184,7 +350,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   check("Cmd+Shift+, discards", $("compose").hidden && say().includes("discarded"));
 
   await type("c", 8);
-  check("C starts an empty email that fills the pane", document.activeElement === $("to") && editor.textContent === "" && laidOut("compose")[0], laidOut("compose")[1]);
+  check("C starts an empty email that fills the pane", document.activeElement === $("to") && editor.textContent === "" && laidOut("toolbar", "compose")[0] && reader.getClientRects().length === 0, laidOut("toolbar", "compose")[1]);
+  await picture("compose");
   await type("\u001b", 53);
   check("Escape drops an email you never touched", $("compose").hidden && !say().includes("Saved"));
   for (const [key, code, title] of [["l", 37, "Add or remove"], ["v", 9, "Move to"]] as const) {
@@ -197,6 +364,9 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   check("# moves to the bin", !list.querySelector(`li[data-id="${binned}"]`) && say().includes("bin"));
   await type("z", 6);
 
+  await type("u", 32);
+  check("U goes back to the list", page() === "list" && document.activeElement === list);
+
   // The inbox in parts, and things that happen later.
   const tab = () => $("splits").querySelector('[aria-selected="true"]')?.textContent ?? "";
   const choose = async (text: string) => {
@@ -208,10 +378,9 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   const shows = (id: string | undefined) => list.querySelector<HTMLElement>(`li[data-id="${id}"]`);
   check("the inbox opens on its first part", tab().startsWith("Important") && $("splits").children.length === 2, tab());
   const important = row();
-  reader.focus();
-  await wait(100);
+  await type("\r", 36);
   // Straight after leaving an email, where Tab means something else.
-  list.focus();
+  await invoke("selftest_key", { key: "u", code: 32, mods: "" });
   await type("\t", 48);
   check("Tab shows the next part", tab().startsWith("Other") && !!row() && !shows(important), tab());
   await type("\u0019", 48, "shift");
@@ -219,8 +388,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   check("the parts sit above the list", $("splits").getBoundingClientRect().bottom <= list.getBoundingClientRect().top + 1);
 
   const snoozed = row();
-  await type("h", 4);
-  check("H asks when", $<HTMLDialogElement>("menu").open && $("menu-list").children.length > 3);
+  await type("b", 11);
+  check("B asks when", $<HTMLDialogElement>("menu").open && $("menu-list").children.length > 3);
   await choose("tomorrow 9am");
   check("a snoozed conversation leaves the inbox", !shows(snoozed) && say().startsWith("Back tomorrow"));
   await type("g", 5);
@@ -280,12 +449,24 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   const target = list.querySelector<HTMLElement>("li.unread")!;
   target.click();
   await wait(1500);
+  await type("u", 32);
   check("reading an email marks it read", !list.querySelector(`li[data-id="${target.dataset.id}"]`)!.classList.contains("unread"));
+  list.querySelector<HTMLElement>(`li[data-id="${target.dataset.id}"]`)!.click();
   await type("U", 32, "shift");
   await wait(200);
+  const isUnread = () => list.querySelector(`li[data-id="${target.dataset.id}"]`)!.classList.contains("unread");
+  check("Shift+U marks it unread and goes back", isUnread() && page() === "list");
+  await type("I", 34, "shift");
+  check("Shift+I marks it read", !isUnread());
+  await type("k", 40, "cmd");
+  await choose("only unread");
+  await wait(200);
   const unread = list.querySelectorAll("li[data-id]").length;
-  check("Shift+U shows only unread", unread > 0 && unread === list.querySelectorAll("li.unread").length, `${unread} rows`);
-  await type("U", 32, "shift");
+  check("the command menu shows only unread", unread > 0 && unread === list.querySelectorAll("li.unread").length, `${unread} rows`);
+  $("filter").click();
+  await wait(200);
+
+  await conversationView();
 
   await type("k", 40, "cmd");
   await choose("status and act");
@@ -306,6 +487,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   await type("\u001b", 53);
   check("Escape closes the status window", !health.open);
 
+  await type("\r", 36);
+  await wait(500);
   // Add hostile content after the sanitiser: the sandbox and policy must hold without it.
   const remote = `http://127.0.0.1:${port}`;
   const render = (html: string, images: boolean) => invoke<string>("selftest_render", { html, images });

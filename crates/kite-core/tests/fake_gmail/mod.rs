@@ -32,6 +32,10 @@ pub struct Mailbox {
     pub surprise: Option<fn(&mut Mailbox)>,
     pub page: usize,
     pub headers: BTreeMap<u32, Vec<(String, String)>>,
+    /// Name, type, disposition and content of each message's files.
+    pub files: BTreeMap<u32, Vec<[&'static str; 4]>>,
+    /// Attachments fetched.
+    pub fetched: usize,
     /// Draft number to the message holding it.
     pub drafts: BTreeMap<u32, u32>,
     pub labels: BTreeMap<String, String>,
@@ -147,9 +151,14 @@ impl Mailbox {
         if let Some(extra) = self.headers.get(&n) {
             headers = extra.iter().map(|(k, v)| json!({"name": k, "value": v})).collect();
         }
+        let mut parts = vec![json!({"mimeType": "text/plain", "body": {"data": base64(text)}})];
+        parts.extend(self.files.get(&n).into_iter().flatten().enumerate().map(|(i, [name, mime, disposition, content])| {
+            json!({"mimeType": mime, "filename": name, "headers": [{"name": "Content-Disposition", "value": disposition}],
+                "body": {"attachmentId": i.to_string(), "size": content.len()}})
+        }));
         json!({"id": format!("m{n}"), "threadId": thread, "labelIds": labels, "snippet": text,
             "internalDate": (1_700_000_000_000_u64 + n as u64 * 1000).to_string(),
-            "payload": {"mimeType": "text/plain", "body": {"data": base64(text)}, "headers": headers}})
+            "payload": {"mimeType": "multipart/mixed", "headers": headers, "parts": parts}})
     }
 
     fn answer(&mut self, path: &str, query: &HashMap<String, String>) -> (u16, Value) {
@@ -197,6 +206,11 @@ impl Mailbox {
                     self.downloads.push(n);
                 }
                 (200, self.describe(n))
+            }
+            ["messages", id, "attachments", file] => {
+                self.fetched += 1;
+                let content = self.files[&id[1..].parse().unwrap()][file.parse::<usize>().unwrap()][3];
+                (200, json!({"data": base64(content), "size": content.len()}))
             }
             ["drafts", id] => match self.drafts.get(&id[1..].parse().unwrap()) {
                 Some(m) => (200, json!({"id": id, "message": reference(*m, &self.messages[m].0)})),

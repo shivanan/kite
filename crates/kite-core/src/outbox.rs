@@ -1,7 +1,7 @@
 //! Carries your actions and emails to Gmail, one account at a time.
 
 use crate::compose::{self, LocalDraft, Source, State};
-use crate::email_html::when;
+use crate::dates::when;
 use crate::gmail::Gmail;
 use crate::mail::Headers;
 use crate::send::{self, Recovery};

@@ -3,20 +3,32 @@
 //! Three independent layers: this sanitiser, the page's content security policy,
 //! and the frame's sandbox (no scripts, no access to Kite).
 
+use crate::attachments::Listed;
 use crate::mail::{File, Mail};
 use crate::store::StoredMail;
+use crate::{dates, people, quotes};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-const STYLE: &str = "body{font:14px/1.5 -apple-system,sans-serif;margin:0;overflow-wrap:anywhere;color:#111;background:#fff}\
-    details{border-bottom:1px solid #ddd}summary{padding:12px 20px;cursor:default;list-style:none;display:flex;gap:12px}\
-    summary::-webkit-details-marker{display:none}summary b{white-space:nowrap}\
-    summary i{flex:1;font-style:normal;color:#777;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
-    summary time{color:#777;white-space:nowrap}details[open] summary i.s,details:not([open]) summary i.t{display:none}\
-    .kite-head{display:none;padding:0 20px 8px;color:#777}.kite-heads .kite-head{display:block}\
-    .kite-link{outline:3px solid #1f5fd0;outline-offset:2px}summary:focus{outline:none}.kite-now>summary{box-shadow:inset 3px 0 #1f5fd0}\
-    .kite-mail{padding:4px 20px 24px;contain:paint;overflow-x:auto}.kite-mail img{max-width:100%}\
-    .kite-text{white-space:pre-wrap}";
+const STYLE: &str = concat!(include_str!("../../../ui/tokens.css"), include_str!("reader.css"));
+
+/// What a conversation's page shows besides its emails.
+#[derive(Default)]
+pub struct View<'a> {
+    pub subject: &'a str,
+    pub account: &'a str,
+    /// Your own addresses.
+    pub me: &'a [String],
+    pub files: &'a [Listed],
+    pub show_images: bool,
+    /// How many senders' pictures are held back.
+    pub blocked: usize,
+    /// Links to this address are Kite's own buttons. It holds a secret, so no email can make one.
+    pub actions: &'a str,
+    /// A paperclip, as a `data:` address.
+    pub clip: &'a str,
+    pub now: i64,
+}
 
 /// The app answers these addresses, so a conversation can show before its images arrive.
 pub const IMAGE_SCHEME: &str = "kite-image";
@@ -29,9 +41,9 @@ pub fn is_embedded(mail: &Mail, file: &File) -> bool {
     is_image(file) && file.content_id.as_ref().is_some_and(shown)
 }
 
-/// Whether the app may hand this file to an email page.
+/// Whether Kite may show this file as a picture.
 pub fn is_image(file: &File) -> bool {
-    file.mime.starts_with("image/") && file.size <= MAX_IMAGE && file.content_id.is_some()
+    file.mime.starts_with("image/") && file.size <= MAX_IMAGE
 }
 
 fn cid(id: &str) -> String {
@@ -55,24 +67,54 @@ fn embedded(messages: &[StoredMail]) -> Vec<Vec<(String, String)>> {
         .collect()
 }
 
-/// A page showing a conversation, oldest first. Read messages before the last one start folded.
-pub fn thread_page(messages: &[StoredMail], show_images: bool) -> String {
-    build_page(messages, show_images, false)
+/// A page showing a conversation, oldest first, with every email open.
+pub fn thread_page(messages: &[StoredMail], view: &View) -> String {
+    let mut cards = in_parallel(messages, |i, images| card(i, &messages[i], view, images));
+    // The last email gets a screen to itself, so that it can scroll to the top too.
+    if let Some(last) = cards.last_mut().filter(|_| messages.len() > 1) {
+        *last = format!("<div class=\"kite-last\">{last}</div>");
+    }
+    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let files = view.files.iter().filter(|f| !f.hidden).count();
+    let mut counts = vec![plural(messages.len(), "email", "emails")];
+    if files > 0 {
+        counts.push(plural(files, "attachment", "attachments"));
+    }
+    counts.push(plural(people::count(messages), "person", "people"));
+    let blocked = match view.blocked {
+        0 => String::new(),
+        n => format!("<div class=\"kite-blocked\"><span>Pictures from {} are hidden.</span><a target=\"_top\" href=\"{}images\">Always show from {}</a></div>",
+            plural(n, "sender", "senders"), view.actions, if n == 1 { "this sender" } else { "these senders" }),
+    };
+    let head = format!(
+        "<header><h1>{}</h1><div class=\"kite-about\"><span class=\"k-chip k-tone-{}\">{}</span><span>{}</span></div>{blocked}</header>",
+        text(if view.subject.is_empty() { "(no subject)" } else { view.subject }), people::tone(view.account), text(view.account), counts.join(" · "));
+    page(&format!("{head}<main>{}</main><i id=\"kite-end\"></i>", cards.concat()), view.show_images, view.clip, "")
 }
 
-/// The same, with every message open, for printing.
+/// The same emails for paper: always light, with nothing folded.
 pub fn print_page(messages: &[StoredMail], show_images: bool) -> String {
-    build_page(messages, show_images, true)
+    let parts = in_parallel(messages, |i, images| {
+        let m = &messages[i].mail;
+        format!("<section><p class=\"kite-print\"><b>{}</b> &lt;{}&gt;<br>To: {}<br>{}<br><b>{}</b></p>{}</section>",
+            text(&m.from_name), text(&m.from_addr), text(&m.to), dates::full(m.date), text(&m.subject), body(i, m, images, false))
+    });
+    page(&parts.concat(), show_images, "", " data-theme=\"light\"")
 }
 
-/// The signature and quoted email below a draft.
+/// The signature and quoted email below a draft, or a draft that isn't open.
 pub fn preview_page(html: &str) -> String {
-    page(&format!("<div class=\"kite-mail\" id=\"kite-0\">{}</div>", sanitise(html, 0, &[])), false)
+    let mail = Mail { html: Some(html.into()), ..Mail::default() };
+    page(&format!("<div class=\"kite-preview\">{}</div>", body(0, &mail, &[], false)), false, "", "")
 }
 
-fn build_page(messages: &[StoredMail], show_images: bool, all_open: bool) -> String {
+fn text(s: &str) -> String {
+    ammonia::clean_text(s)
+}
+
+/// Runs `part` for every message and returns the results in order.
+fn in_parallel(messages: &[StoredMail], part: impl Fn(usize, &[(String, String)]) -> String + Sync) -> Vec<String> {
     let images = embedded(messages);
-    let part = |i: usize| message_html(i, &messages[i], all_open || i + 1 == messages.len(), &images[i]);
     // Cleaning is slow and long conversations quote themselves over and over, so share it out.
     // Workers take the newest first, because those are the longest.
     let next = AtomicUsize::new(0);
@@ -81,7 +123,7 @@ fn build_page(messages: &[StoredMail], show_images: bool, all_open: bool) -> Str
         let work = || {
             let mut done = vec![];
             while let Some(i) = messages.len().checked_sub(1 + next.fetch_add(1, Ordering::Relaxed)) {
-                done.push((i, part(i)));
+                done.push((i, part(i, &images[i])));
             }
             done
         };
@@ -93,29 +135,79 @@ fn build_page(messages: &[StoredMail], show_images: bool, all_open: bool) -> Str
         all
     });
     parts.sort_by_key(|(i, _)| *i);
-    page(&parts.into_iter().map(|(_, html)| html).collect::<String>(), show_images)
+    parts.into_iter().map(|(_, html)| html).collect()
 }
 
-fn message_html(i: usize, m: &StoredMail, last: bool, images: &[(String, String)]) -> String {
-    let text = |s: &str| ammonia::clean_text(s);
-    let open = if m.unread || last { " open" } else { "" };
-    let content = match &m.mail.html {
-        Some(html) => sanitise(html, i, images),
-        None => format!("<div class=\"kite-text\">{}</div>", text(&m.mail.text).replace("&#32;", " ").replace("&#10;", "\n")),
-    };
+fn card(i: usize, m: &StoredMail, view: &View, images: &[(String, String)]) -> String {
+    let mail = &m.mail;
+    let files: Vec<(usize, &Listed)> = view.files.iter().enumerate().filter(|(_, f)| f.message == i && !f.hidden).collect();
+    let pills: String = files.iter().map(|(n, f)| format!(
+        "<a class=\"k-file-pill\" target=\"_top\" href=\"{}file/{n}\" title=\"{}\"><i class=\"k-file-dot k-dot-{}\"></i><span>{}</span><small>{}</small></a>",
+        view.actions, if f.url.is_some() { "Open in the browser" } else { "Quick Look" }, tone_of_kind(f.kind), text(&f.name),
+        f.size.map(size).unwrap_or_default())).collect();
+    let pills = if pills.is_empty() { pills } else { format!("<div class=\"k-card-files\">{pills}</div>") };
+    let count = if files.is_empty() { String::new() } else { format!("<span class=\"k-card-att\"><i class=\"kite-clip\"></i>{}</span>", files.len()) };
     format!(
-        "<details{open}><summary><b title=\"{}\">{}</b><i class=\"s\">{}</i><i class=\"t\">to {}</i><time>{}</time></summary>\
-         <div class=\"kite-head\">From: {} &lt;{}&gt;<br>To: {}</div><div class=\"kite-mail\" id=\"kite-{i}\">{content}</div></details>",
-        text(&m.mail.from_addr), text(&m.mail.from_name), text(&m.mail.snippet), text(&m.mail.to), when(m.mail.date),
-        text(&m.mail.from_name), text(&m.mail.from_addr), text(&m.mail.to))
+        "<details class=\"k-card\" open><summary class=\"k-card-head\"><span class=\"k-avatar k-tone-{}\" aria-hidden=\"true\">{}</span>\
+         <span class=\"k-card-who\"><b title=\"{}\">{}</b><span class=\"k-card-to\">to {}</span></span>\
+         <span class=\"k-card-snip\">{}</span>{count}<time title=\"{}\">{}</time></summary>\
+         <div class=\"kite-head\">From: {} &lt;{}&gt;<br>To: {}</div><div class=\"k-card-body\">{}</div>{pills}</details>",
+        people::sender_tone(mail, view.me), text(&people::initials(&mail.from_name)), text(&mail.from_addr), text(&mail.from_name),
+        text(&people::recipients(&mail.to, view.me)), text(&mail.snippet), dates::full(mail.date), dates::day_and_time(mail.date, view.now),
+        text(&mail.from_name), text(&mail.from_addr), text(&mail.to), body(i, mail, images, true))
 }
 
-fn page(body: &str, show_images: bool) -> String {
+fn body(i: usize, mail: &Mail, images: &[(String, String)], fold: bool) -> String {
+    let forwarded = quotes::is_forward(&mail.subject);
+    match &mail.html {
+        Some(html) => {
+            let html = sanitise(html, i, images);
+            // Text that picks its own colours was made for white paper.
+            let paper = |html: &str| if has_colours(html) { " data-theme=\"light\"" } else { "" };
+            match quotes::split(&html).filter(|_| fold && !forwarded) {
+                Some((before, quote, after)) => {
+                    let own = if has_colours(before) { before } else { after };
+                    let quote = quotes::folded(&format!("<div class=\"kite-paper\"{}>{quote}</div>", paper(quote)));
+                    format!("<div class=\"kite-mail kite-paper\" id=\"kite-{i}\"{}>{before}{quote}{after}</div>", paper(own))
+                }
+                None => format!("<div class=\"kite-mail kite-paper\" id=\"kite-{i}\"{}>{html}</div>", paper(&html)),
+            }
+        }
+        None => {
+            let escaped = |s: &str| text(s).replace("&#32;", " ").replace("&#10;", "\n");
+            let (own, quoted) = if fold && !forwarded { quotes::split_text(&mail.text) } else { (mail.text.as_str(), "") };
+            let quoted = if quoted.is_empty() { String::new() } else { quotes::folded(&escaped(quoted)) };
+            format!("<div class=\"kite-mail kite-text\" id=\"kite-{i}\">{}{quoted}</div>", escaped(own))
+        }
+    }
+}
+
+fn has_colours(html: &str) -> bool {
+    let html = html.to_ascii_lowercase();
+    ["color:", "color=", "background:", "background-color", "color :"].iter().any(|s| html.contains(s))
+}
+
+fn tone_of_kind(kind: &str) -> &'static str {
+    match kind {
+        "pdf" => "rose",
+        "image" => "sky",
+        "doc" => "lilac",
+        "sheet" => "mint",
+        "slides" => "peach",
+        _ => "butter",
+    }
+}
+
+fn size(bytes: i64) -> String {
+    if bytes < 1_000_000 { format!("{} KB", (bytes + 999) / 1000) } else { format!("{:.1} MB", bytes as f64 / 1e6) }
+}
+
+fn page(body: &str, show_images: bool, clip: &str, theme: &str) -> String {
     let images = if show_images { "https: http:" } else { "" };
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\">\
+        "<!doctype html><html{theme}><head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src {IMAGE_SCHEME}: data: {images}; style-src 'unsafe-inline'\">\
-         <style>{STYLE}</style></head><body>{body}</body></html>")
+         <style>:root{{--clip:url({clip})}}{STYLE}</style></head><body>{body}</body></html>")
 }
 
 /// Whether showing this email fully would contact another computer.
@@ -149,6 +241,8 @@ fn sanitise(untrusted: &str, number: usize, images: &[(String, String)]) -> Stri
         .add_tags(["style", "font"])
         .add_tag_attributes("font", ["color", "face", "size"])
         .add_tag_attributes("table", ["cellpadding", "cellspacing", "border"])
+        // Marks the quoted email in Apple Mail and others.
+        .add_tag_attributes("blockquote", ["type"])
         // Lets the app see link clicks and open them in the browser.
         .set_tag_attribute_value("a", "target", "_top")
         .clean(untrusted)
@@ -158,18 +252,6 @@ fn sanitise(untrusted: &str, number: usize, images: &[(String, String)]) -> Stri
         html = html.replace(&format!("src=\"{cid}\""), &format!("src=\"{address}\""));
     }
     html
-}
-
-/// `2026-12-28 14:05` in local time.
-pub(crate) fn when(ms: i64) -> String {
-    let seconds: libc::time_t = ms / 1000;
-    // SAFETY: both pointers are valid for the call, and an all-zero `tm` is a valid value.
-    let t = unsafe {
-        let mut t: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&seconds, &mut t);
-        t
-    };
-    format!("{:04}-{:02}-{:02} {:02}:{:02}", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min)
 }
 
 #[cfg(test)]
@@ -212,7 +294,7 @@ mod tests {
     #[test]
     fn pages_escape_names_and_block_images_by_default() {
         let mail = Mail { from_name: "<script>x</script>".into(), text: "a <b>\n  c".into(), ..Mail::default() };
-        let page = |show| thread_page(&[StoredMail { id: 1, unread: false, mail: mail.clone(), file_ids: vec![] }], show);
+        let page = |show| thread_page(&[StoredMail { id: 1, unread: false, mail: mail.clone(), file_ids: vec![] }], &View { show_images: show, ..View::default() });
         assert!(!page(false).contains("<script"));
         assert!(page(false).contains("a &lt;b&gt;\n  c"), "{}", page(false));
         assert!(page(false).contains("img-src kite-image: data: ;") && page(true).contains("img-src kite-image: data: https: http:;"));
@@ -230,9 +312,28 @@ mod tests {
                 ..Mail::default()
             },
         };
-        let html = thread_page(&[message(1, "logo.png"), message(2, "logo.png"), message(3, "other.png")], false);
+        let html = thread_page(&[message(1, "logo.png"), message(2, "logo.png"), message(3, "other.png")], &View::default());
         assert_eq!(html.matches("kite-image://localhost/10\"").count(), 2);
         assert_eq!(html.matches("kite-image://localhost/30\"").count(), 1);
+    }
+
+    #[test]
+    fn cards_show_real_files_and_fold_quotes() {
+        let mail = Mail {
+            from_name: "Ann <b>Lee</b>".into(),
+            html: Some("<p>new</p><div class=\"gmail_quote\"><p style=\"color:red\">old</p></div><a href=\"https://kite.invalid/guess/images\">x</a>".into()),
+            ..Mail::default()
+        };
+        let messages = [StoredMail { id: 1, unread: false, mail, file_ids: vec![] }];
+        let file = |name: &str, hidden| Listed { id: Some(1), url: None, name: name.into(), kind: "pdf", size: Some(1500), version: 1, message: 0, hidden };
+        let files = [file("logo.png", true), file("a&b.pdf", false)];
+        let view = View { subject: "Hi <i>", files: &files, actions: "https://kite.invalid/secret/", blocked: 1, ..View::default() };
+        let page = thread_page(&messages, &view);
+        assert!(page.contains("secret/file/1\"") && page.contains("a&amp;b.pdf</span><small>2 KB") && !page.contains("logo.png"));
+        assert!(page.contains("1 email · 1 attachment") && page.contains("Pictures from 1 sender are hidden") && !page.contains("<b>Lee"));
+        assert!(page.contains("<div class=\"kite-mail kite-paper\" id=\"kite-0\"><p>new</p><details"), "only the quote needs white paper");
+        assert!(page.contains("<div class=\"kite-paper\" data-theme=\"light\"><div class=\"gmail_quote\">"));
+        assert!(!print_page(&messages, false).contains("<details"));
     }
 
     #[test]
@@ -245,7 +346,7 @@ mod tests {
         let messages: Vec<_> = (0..40)
             .map(|i| StoredMail { id: i, unread: false, file_ids: vec![], mail: Mail { html: Some(format!("<p>n{i}.</p>")), ..Mail::default() } })
             .collect();
-        let html = thread_page(&messages, false);
+        let html = thread_page(&messages, &View::default());
         let places: Vec<_> = (0..40).map(|i| html.find(&format!("n{i}.")).unwrap()).collect();
         assert!(places.is_sorted());
     }

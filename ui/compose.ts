@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { confirm, pick, pickTime } from "./menu";
 import { fill, firstBlank, loadSnippets, selectBlank, snippetItems } from "./snippets";
+import { say } from "./toast";
 import { describeWhen } from "./when";
 
 export interface Target {
@@ -66,7 +67,7 @@ export class Composer {
   private saving: Promise<unknown> = Promise.resolve();
   private hasSnippets = false;
 
-  constructor(private readonly closed: (message?: string) => void) {
+  constructor(private readonly closed: (message?: string, options?: Parameters<typeof say>[1]) => void) {
     document.execCommand("defaultParagraphSeparator", false, "div");
     form.addEventListener("input", (e) => {
       if (e.target !== fileInput) this.changed();
@@ -123,7 +124,8 @@ export class Composer {
     this.drawReminder();
     this.hasSnippets = (await loadSnippets()).length > 0;
     form.hidden = false;
-    form.parentElement!.classList.toggle("writing-new", c.answers === null);
+    // An answer sits below its conversation. Anything else gets the window to itself.
+    document.body.classList.toggle("writing-new", c.answers === null || document.body.dataset.screen !== "conversation");
     this.original = this.fingerprint();
     if (!c.to) fields.to.focus();
     else {
@@ -181,13 +183,13 @@ export class Composer {
     this.hide(message);
   }
 
-  private hide(message?: string) {
+  private hide(message?: string, options?: Parameters<typeof say>[1]) {
     clearTimeout(this.saveTimer);
     this.draft = null;
     form.hidden = true;
-    form.parentElement!.classList.remove("writing-new");
+    document.body.classList.remove("writing-new");
     suggestions.hidden = true;
-    this.closed(message);
+    this.closed(message, options);
   }
 
   async sendLater() {
@@ -254,7 +256,7 @@ export class Composer {
   async send(instantly: boolean, markDone: boolean, at: number | null = null) {
     const draft = this.draft;
     if (!draft) return;
-    const say = $("draft-message");
+    const problem = $("draft-message");
     try {
       await this.save();
       if (!draft.content.subject.trim() && !(await confirm("Send this without a subject?", "Send"))) return;
@@ -263,11 +265,12 @@ export class Composer {
       if (draft.state === "unconfirmed" && !(await confirm("This may already have been sent. Send it again?", "Send again"))) return;
       await invoke("send_draft", { id: draft.id, instantly, at, done: markDone ? this.target : null });
     } catch (e) {
-      say.textContent = String(e);
+      problem.textContent = String(e);
       return;
     }
-    if (at) return this.hide(`Will be sent ${describeWhen(at)}. Press Z to undo.`);
-    this.hide(instantly ? "Sending…" : "Sending in 10 seconds. Press Z to undo.");
+    if (at) return this.hide(`Will be sent ${describeWhen(at)}`, { undo: true });
+    if (instantly) this.hide("Sending…");
+    else this.hide("Sending", { undo: true, countdown: 10 });
   }
 
   async discard() {
@@ -276,7 +279,7 @@ export class Composer {
     try {
       await this.save();
       await invoke("discard_draft", { id, undoable: true });
-      this.hide("Draft discarded. Press Z to undo.");
+      this.hide("Draft discarded", { undo: true });
     } catch (e) {
       $("draft-message").textContent = String(e);
     }

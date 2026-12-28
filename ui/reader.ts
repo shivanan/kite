@@ -1,46 +1,117 @@
 import { invoke } from "@tauri-apps/api/core";
 
+/** How far below the top an email stops when you jump to it. */
+const INSET = 16;
+/** An email counts as the current one once its top is above this. */
+const LINE = 80;
+
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
 /** Moves around inside the open conversation. Its page runs no scripts, so Kite does this from outside. */
 export class Reader {
   /** Database IDs, in the order shown. */
   messages: number[] = [];
   private at = 0;
   private link = -1;
+  private seenAt = 0;
+  private waitUntil = 0;
+  /** Puts a new page in the right place, again once its pictures have loaded unless you've moved. */
+  private place: (() => void) | null = null;
+  private placedAt = -1;
 
-  constructor(readonly frame: HTMLIFrameElement) {
+  /** `moved` hears which email you're reading. */
+  constructor(readonly frame: HTMLIFrameElement, private readonly moved: (index: number) => void) {
     frame.addEventListener("load", () => {
-      this.at = this.parts().length - 1;
-      this.link = -1;
-      if (this.parts().length > 1) this.mark(false);
-      // Start at the first message you haven't read, not at the top of a long history.
-      this.parts().find((p) => p.open)?.scrollIntoView({ block: "start" });
+      if (this.placedAt < 0 || this.placedAt === this.top) this.place?.();
+      this.place = null;
     });
+    // The page can't report scrolling: nothing in it may run scripts, not even Kite's.
+    setInterval(() => this.watch(), 100);
+  }
+
+  /** Shows a page. The same conversation keeps your place; a new one starts at email `start`. */
+  open(html: string, messages: number[], start: number, same: boolean) {
+    const before = this.page;
+    const parts = this.parts();
+    const reading = this.messages[this.at];
+    const offset = parts[this.at]?.getBoundingClientRect().top ?? INSET;
+    const closed = new Set(this.messages.filter((_, i) => parts[i] && !parts[i].open));
+    this.messages = messages;
+    this.link = -1;
+    this.placedAt = -1;
+    const kept = same ? messages.indexOf(reading) : -1;
+    this.setCurrent(kept >= 0 ? kept : start);
+    this.place = () => {
+      const now = this.parts();
+      if (kept >= 0) now.forEach((p, i) => closed.has(messages[i]) && (p.open = false));
+      // The first email starts with the subject in view.
+      const part = kept >= 0 || start > 0 ? now[this.at] : undefined;
+      if (part) this.scrollTo(part, kept >= 0 ? offset : INSET, false);
+      this.placedAt = this.top;
+      this.seenAt = this.top;
+    };
+    this.frame.srcdoc = html;
+    // Don't wait for pictures.
+    const ready = () => {
+      if (!this.place || this.placedAt >= 0) return;
+      if (this.page !== before && this.page?.getElementById("kite-end")) this.place();
+      else requestAnimationFrame(ready);
+    };
+    requestAnimationFrame(ready);
   }
 
   private get page() {
     return this.frame.contentDocument;
   }
 
-  private parts() {
-    return [...(this.page?.querySelectorAll<HTMLDetailsElement>("body > details") ?? [])];
+  private get top() {
+    return this.frame.contentWindow?.scrollY ?? 0;
   }
 
-  /** The message that reply and forward apply to. */
+  private parts() {
+    return [...(this.page?.querySelectorAll<HTMLDetailsElement>("body > main > details, body > main > .kite-last > details") ?? [])];
+  }
+
+  /** The email that reply and forward apply to. */
   get message(): number | undefined {
     return this.messages[this.at] ?? this.messages.at(-1);
   }
 
-  private mark(scroll: boolean) {
-    this.parts().forEach((p, i) => p.classList.toggle("kite-now", i === this.at));
-    if (scroll) this.parts()[this.at]?.scrollIntoView({ block: "start" });
+  private setCurrent(index: number) {
+    this.at = index;
+    this.moved(index);
+  }
+
+  private scrollTo(part: HTMLElement, inset: number, smoothly: boolean) {
+    this.frame.contentWindow?.scrollTo({ top: this.top + part.getBoundingClientRect().top - inset, behavior: smoothly && !calm.matches ? "smooth" : "instant" });
+  }
+
+  private watch() {
+    const { top } = this;
+    if (top === this.seenAt || this.placedAt < 0) return;
+    this.seenAt = top;
+    if (performance.now() < this.waitUntil) return;
+    const root = this.page!.documentElement;
+    const parts = this.parts();
+    let now = parts.findLastIndex((p) => p.getBoundingClientRect().top <= LINE);
+    if (top + root.clientHeight >= root.scrollHeight - 4) now = parts.length - 1;
+    if (Math.max(0, now) !== this.at) this.setCurrent(Math.max(0, now));
+  }
+
+  /** Brings an email to the top, open, and points it out. */
+  go(index: number) {
+    const part = this.parts()[index];
+    if (!part) return;
+    part.open = true;
+    this.waitUntil = performance.now() + 600;
+    this.setCurrent(index);
+    this.scrollTo(part, INSET, true);
+    part.classList.add("kite-flash");
+    setTimeout(() => part.classList.remove("kite-flash"), 900);
   }
 
   move(step: number) {
-    const last = this.parts().length - 1;
-    this.at = Math.max(0, Math.min(last, this.at + step));
-    const part = this.parts()[this.at];
-    if (part) part.open = true;
-    this.mark(true);
+    this.go(Math.max(0, Math.min(this.parts().length - 1, this.at + step)));
   }
 
   toggle() {
@@ -48,19 +119,14 @@ export class Reader {
     if (part) part.open = !part.open;
   }
 
-  openAll() {
+  setAll(open: boolean) {
     const parts = this.parts();
-    const open = parts.some((p) => !p.open);
-    parts.forEach((p, i) => (p.open = open || i === this.at));
-    this.mark(true);
+    parts.forEach((p) => (p.open = open));
+    if (open && parts[this.at]) this.scrollTo(parts[this.at], INSET, false);
   }
 
   toggleHeaders() {
     this.page?.documentElement.classList.toggle("kite-heads");
-  }
-
-  scroll(pages: number) {
-    this.frame.contentWindow?.scrollBy({ top: pages * this.frame.clientHeight * 0.85 });
   }
 
   links() {
@@ -87,6 +153,10 @@ export class Reader {
   find(text: string, backwards = false) {
     // Not in the standard, but WebKit has it.
     const page = this.frame.contentWindow as unknown as { find(t: string, matchCase: boolean, back: boolean, wrap: boolean): boolean };
-    return !!text && page.find(text, false, backwards, true);
+    if (!text || page.find(text, false, backwards, true)) return !!text;
+    // It may be in a folded email or quote.
+    const folded = [...(this.page?.querySelectorAll<HTMLDetailsElement>("details:not([open])") ?? [])].filter((d) => d.textContent?.toLowerCase().includes(text.toLowerCase()));
+    folded.forEach((d) => (d.open = true));
+    return folded.length > 0 && page.find(text, false, backwards, true);
   }
 }

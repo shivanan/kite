@@ -63,6 +63,7 @@ pub fn forward(app: AppHandle) {
 
 fn is_shortcut(key: &Key) -> bool {
     match (key.meta, key.ctrl, key.alt) {
+        (true, false, true) => key.key == "0",
         (true, false, false) => "koOpPfFuU=+-0/;".contains(&key.key) || key.key == "K",
         (false, true, false) => key.key.chars().all(|c| c.is_ascii_digit()),
         (false, false, false) => !matches!(key.key.as_str(), " " | "ArrowUp" | "ArrowDown"),

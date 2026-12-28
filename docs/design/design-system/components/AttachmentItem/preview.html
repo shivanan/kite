@@ -1,0 +1,17 @@
+<!-- @dsCard group="Thread" height=200 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><style></style></head>
+<body>
+<div id="root"></div>
+<script>
+var K = window.Kite, h = React.createElement;
+var it = [
+  { id: 'a8', name: 'lakehouse-contract-signed.pdf', type: 'pdf', size: '1.8 MB', sender: 'Priya Raman', senderTone: 'lilac', date: 'Mar 5', time: 'Mar 5, 10:03 AM' },
+  { id: 'a6', name: 'offsite-budget.xlsx', type: 'sheet', size: '41 KB', version: 2, sender: 'June Park', senderTone: 'mint', date: 'Mar 4', time: 'Mar 4, 2:22 PM', active: true },
+  { id: 'a3', name: 'lakehouse-deck.jpg', type: 'image', size: '1.1 MB', sender: 'Tomás Ortega', senderTone: 'sky', date: 'Mar 2', time: 'Mar 2, 11:40 AM' },
+  { id: 'a2', name: 'agenda-draft.docx', type: 'doc', size: '48 KB', sender: 'Priya Raman', senderTone: 'lilac', date: 'Mar 2', time: 'Mar 2, 9:12 AM' }];
+ReactDOM.createRoot(document.getElementById('root')).render(h('div', { style: { width: 272, padding: 8, background: 'var(--sidebar)' } }, it.map(function (a) { return h(K.AttachmentItem, Object.assign({ key: a.id }, a)); })));
+</script>
+</body>
+</html>

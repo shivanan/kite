@@ -1,7 +1,7 @@
 //! Measures the local database with 100,000 made-up messages, against the plan's limits.
 //!   cargo run --release -p kite-core --example speed_check
 
-use kite_core::email_html::thread_page;
+use kite_core::email_html::{thread_page, View};
 use kite_core::mail::Mail;
 use kite_core::store::{Store, StoredMail, ALL_MAIL};
 use kite_core::{demo, Result};
@@ -36,7 +36,7 @@ fn main() -> Result<()> {
     let mut next = rows.iter().cycle();
     measure("open a conversation", 10.0, &mut || {
         let thread = store.thread(next.next().unwrap().id)?.unwrap();
-        thread_page(&thread.messages, false);
+        thread_page(&thread.messages, &View::default());
         Ok(())
     })?;
     // Like a real one: 35 replies, each quoting everything before it, 3.5 MB in all.
@@ -49,7 +49,7 @@ fn main() -> Result<()> {
         .collect();
     println!("INFO  long conversation: {} KB", long.iter().map(|m| m.mail.html.as_ref().unwrap().len()).sum::<usize>() / 1000);
     measure("build a very long conversation", 100.0, &mut || {
-        thread_page(&long, false);
+        thread_page(&long, &View::default());
         Ok(())
     })?;
     // Common words, a prefix, one exact match, a filter and no match at all.

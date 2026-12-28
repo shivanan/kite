@@ -1,6 +1,7 @@
 # Shortcuts
 
-Kite follows Superhuman's keys. Copied from its Cmd+K list on 2026-12-28.
+Kite follows Superhuman's keys, except where they clash with Gmail's: there Gmail's win, as the redesign
+in `docs/design/HANDOFF.md` asks. Copied from Superhuman's Cmd+K list on 2026-12-28.
 One row between "Superhuman AI" and "Attach" may be missing.
 
 | Action | Keys | Kite |
@@ -18,15 +19,18 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Next / previous split inbox | Tab / Shift+Tab | works |
 | Open label menu | Left | works |
 | Page down / up | Space / Shift+Space | works |
+| Back to the list | U | works (Gmail) |
+| Attachments | Shift+A | works (Kite) |
+| Show or hide the attachments | Option+Cmd+0 | works (Kite) |
 | Jump to top / bottom | Cmd+Up / Cmd+Down | works |
 | Switch accounts | Ctrl+1 to 9 | works |
 | Superhuman Focus | Right, Left, Down, Up | Up and Down move like K and J; the rest is undecided |
 | **Conversations** | | |
 | Mark done (archive) | E | works |
 | Mark not done | Shift+E | works |
-| Remind me (snooze) | H | works |
+| Snooze | B or H | works |
 | Star | S | works |
-| Mark read or unread | U | works |
+| Mark read / unread | Shift+I / Shift+U | works (Gmail) |
 | Summarize | I | not in version 1 |
 | Mute | Shift+M | works |
 | Bin | # | works |
@@ -47,14 +51,14 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Remove all labels | Shift+Y | works |
 | **Messages** | | |
 | Compose | C | works |
-| Reply all | Enter | works |
+| Reply all | A or Enter | works |
 | Reply | R | works |
 | Forward | F | works |
 | Open links and attachments | Cmd+O | works |
 | Cycle through links | Tab | works |
-| Expand message | O | works |
+| Open, or expand an email | O | works |
 | Expand or collapse header | Shift+H | works |
-| Expand all messages | Shift+O | works |
+| Expand / collapse all emails | ; or Shift+O / : | works (Gmail) |
 | Show new messages | Shift+N | works |
 | Use snippet | Cmd+; | works |
 | **Compose** | | |
@@ -93,7 +97,8 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Reminders | G then H | works |
 | Snippets | G then ; | works |
 | **Filters** | | |
-| Unread / starred / important | Shift+U / S / I | works |
+| Starred | Shift+S | works |
+| Unread / important | none: Gmail uses their keys | in the command menu |
 | No reply | Shift+R | works. In a conversation, Superhuman uses it for a pop-out reply |
 | **Windows** | | |
 | Bigger / smaller / normal text | Cmd+= / Cmd+- / Cmd+0 | works |
@@ -104,13 +109,16 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | All calendar keys | 0, 2, -, =, Cmd+Shift+A, B, Shift+B | not in version 1 |
 
 ## Keys with two meanings
-Superhuman opens a conversation over the list; Kite shows both side by side. So the meaning depends on which has focus:
+A conversation opens over the list, so the meaning depends on what is on screen:
 
-| Key | In the list | In the conversation |
-|---|---|---|
-| Enter | open, which moves focus to the conversation | reply all |
-| Tab | next split inbox | next link |
-| Esc | clear selection or search | back to the list |
+| Key | In the list | In the conversation | In the attachments |
+|---|---|---|---|
+| J / K | move | next / previous conversation | move |
+| Enter | open | open the link chosen with Tab, or reply all | jump to its email |
+| Space | page down | page down | Quick Look |
+| Tab | next split inbox | next link | next link |
+| Esc | clear selection or search | back to the list | back to the emails |
+| Cmd+S | | | save to Downloads |
 
 While writing an email, these keys change meaning:
 

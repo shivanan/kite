@@ -1,0 +1,81 @@
+# Kite UI redesign: build handoff
+
+This folder is the source of truth for Kite's new UI. Build the macOS app to match it. If this spec and a picture disagree, this spec wins. If this spec and `design-system/` disagree, this spec wins (it is newer).
+
+## What's in here
+
+| Path | What it is | How to use it |
+| --- | --- | --- |
+| `HANDOFF.md` | This spec: screens, behaviour, rules | Read first |
+| `design-system/README.md` | Brand book: voice, colour, type, density, motion, speed rules, full keyboard map, Gmail rules | Read second; follow every rule |
+| `design-system/tokens.json` | Every colour (light + dark), type style, spacing, radius, shadow and size | Generate the app's colours/fonts/metrics **from this file**; never hand-copy hex values |
+| `design-system/tokens.css` | The same tokens as CSS variables | Reference only (web previews) |
+| `design-system/components/<Name>/README.md` | Per-component guidelines: props, states, do/don't | Build one native view per component |
+| `design-system/components/bundle.css`, `bundle.js`, `index.d.ts` | Reference implementation (React/CSS) of every component | Read for exact paddings, sizes, states and behaviour. **Do not ship it**; port it |
+| `screens/Inbox.dc.html`, `screens/Conversation.dc.html` | The two screens as built mock-ups | Read for exact layout and composition. Sample data in them is placeholder |
+
+Live versions (need a claude.ai login with access): design system https://claude.ai/artifact/M5pYtbSsyQwLK8X4w4WBN7 · screens https://claude.ai/artifact/Vjtf2pPb5UzmEDrEPtPaCx
+
+## The app has two screens
+
+There is no three-pane layout and no persistent conversation list beside the reader.
+
+### 1. Inbox (full-page list)
+
+Window grid: `sidebar-width` (216) | list (fills the rest). Rows: `toolbar` (44–52pt unified title bar) | list | 32pt shortcut strip.
+
+- **Sidebar** (`sidebar` colour): traffic lights; primary **Compose** button (C); mailboxes All inboxes (G I), Starred (G S), Snoozed, Sent (G T), Drafts (G D); an **Accounts** section with one row per Gmail account, each with its own tone dot and unread count; at the bottom, a **sync panel** showing per-account "N left" with a 3pt accent progress bar, plus **Add account**. Download progress lives only here, never in the toolbar.
+- **Toolbar**: mailbox title + unread count on the left, a 420pt search field on the right (focus with `/`, Gmail query syntax passes through).
+- **List**: full width, built from `MessageRow` (52pt, two lines). Rows are grouped under sticky date headings: Today, then each earlier month this year, then "Earlier this year", then one heading per previous year. Unread = accent dot + bold sender/subject. The J/K cursor row uses `row-cursor`; X-selected rows use `row-checked`.
+- **Shortcut strip**: J K move · ↵ open · E archive · X select · ⌘K commands.
+- **Opening**: click, ↵ or O opens the conversation view, replacing the list. It's not a split view.
+
+### 2. Conversation view
+
+Window grid: message strip 76pt | reader (fills) | attachment rail `rail-width` (272). Rows: toolbar | content. The rail spans the full height.
+
+- **Toolbar** (spans strip + reader): traffic lights; **← All inboxes** (U) back to the list, restoring scroll position and cursor; Archive E, Delete #, Label L, Snooze B (ghost icon buttons); then "1 of 13" (position in the list; J/K move to the next/previous conversation from here); Reply all (A) and Forward (F).
+- **Message strip** (NEW component, not yet in the design system; spec below).
+- **Reader**: subject (`title-xl`), account chip + "7 emails · 7 attachments · 6 people", optional "Pictures from N senders are hidden · Always show from these senders" bar, then **every email expanded** as a `MessageCard` in a column capped at 760pt. Clicking a card header collapses or expands it. Bottom padding lets the last email scroll to the top.
+- **Attachment rail**: `AttachmentRail` exactly as its README describes. It lists all real attachments in the conversation with type tile, name, sender (dot in sender's tone + name) and date, grouped by day, newest first, filterable. Below it is a 48pt footer: "N signature images hidden · Show".
+
+### Message strip spec (new)
+
+One stop per email in the conversation, oldest at the top.
+
+- Column 76pt wide, `sidebar` background, hairline right border. Header "7 emails" (`meta`, `ink-faint`). Footer keycaps `N` `P`.
+- Each stop is a 64pt-wide button: `Avatar` 28pt (photo if Gmail has one, else initials in the sender's tone), then the date (`meta`: "Today", "Dec 22", "Nov 3, 2025"), then a 14pt row with paperclip + count **only if the email has attachments** (keep the row's height when empty so stops align).
+- A 1pt `line-strong` vertical line joins the avatars (first to last), behind them; each avatar has a 3pt `sidebar`-colour ring so the line breaks around it.
+- Unread email: 8pt `unread` dot at the avatar's top-right with a 2pt ring.
+- The current email gets a `row-cursor` background (radius-sm) and `aria-current`. Tooltip and accessibility label: "Sender, full date and time, N attachments".
+- **Scroll-spy**: as the reader scrolls, the current stop is the last email whose top is above (reader top + 80pt); at the bottom of the scroll it's the last email.
+- **Jump**: clicking a stop (or N / P) scrolls that email to the top of the reader (16pt inset), expands it if collapsed, and flashes a 2pt accent ring for 900ms. Pause scroll-spy for ~600ms during the programmed scroll.
+- With more emails than fit, the strip scrolls on its own and keeps the current stop in view.
+
+## Attachment rules (most important behaviour)
+
+1. **Hide signature/inline images from the rail and from the message's attachment pills**: any MIME part that's referenced by `cid:` from the HTML body, or has `Content-Disposition: inline`, or is an image under ~20 KB with no filename (or a generic one such as `noname`, `image`, `mobile`, `email`). Count them for the "N signature images hidden · Show" footer; Show reveals them in a separate group.
+2. **Identical files** (same content hash) sent more than once are listed under each message that sent them. A file with the **same name but different content** later in the thread gets a `v2`, `v3`… badge.
+3. **Drive links** in the body count as attachments, typed by the linked file.
+4. Rail keyboard: ⇧A focus rail · J/K move · Space Quick Look · ↵ jump to the email (expands + flashes + moves the strip) · ⌘S save · esc back to reader.
+
+## Non-negotiables (from the design system README)
+
+- Gmail shortcuts work unchanged; every button shows its shortcut in its tooltip.
+- Archive, label, star, snooze and send update the UI instantly and sync in the background. Undo toast (Z) instead of confirmation dialogs.
+- No spinners under 300ms. No animation on list navigation. Respect Reduce Motion.
+- Light and dark themes come from `tokens.json` themes `light` / `dark`. Every text pairing there is contrast-checked; use the token named in each `usage` note.
+- System font (SF Pro) at the sizes in `tokens.json` → `type`; SF Mono only for keycaps. SF Symbols for icons (mapping in `components/Icon/README.md`).
+
+## Superseded
+
+- `components/ThreadView` describes the old reader-plus-rail layout with older messages collapsed. The **Conversation view above replaces it**: all emails expanded, with the message strip on the left.
+- The sample people, messages, dates and attachment assignments in `screens/*.dc.html` are placeholders.
+
+## Done means
+
+- [ ] Inbox and Conversation match the screens at 1440×900 in light and dark.
+- [ ] Opening a conversation and pressing U returns to the same list position.
+- [ ] Strip scroll-spy, click-to-jump, and N/P all work, and the rail's ↵ updates the strip.
+- [ ] Signature images never appear in the rail or pills; the hidden count is right.
+- [ ] Every action has its Gmail shortcut; no confirmation dialogs for reversible actions.

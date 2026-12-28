@@ -7,6 +7,7 @@
 //! ```
 //! Only reads from Gmail. Safe to stop at any point: progress lives in the database.
 
+use crate::attachments;
 use crate::gmail::{Gmail, MessageRef};
 use crate::mail::{missing_texts, Headers, Mail};
 use crate::store::{Change, Queue, Snapshot, Store, ThreadRow, RANK_REST};
@@ -14,6 +15,7 @@ use crate::{Error, Result};
 use base64::{engine::general_purpose::URL_SAFE, Engine};
 use futures_util::{stream, StreamExt};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -275,6 +277,28 @@ impl Syncer {
         }
         self.fetch(&self.gmail, missing).await?;
         Ok(true)
+    }
+
+    /// Finds out what telling attachments from signature images, and new versions from copies, still needs.
+    /// Returns whether it learned anything.
+    pub async fn complete_files(&self, id: i64) -> Result<bool> {
+        let Some(thread) = self.store.thread(id)? else { return Ok(false) };
+        let mut learned = false;
+        for m in thread.messages.iter().filter(|m| attachments::unsure(&m.mail)) {
+            let fresh: Mail = self.gmail.message(&m.mail.gmail_id).await?.into();
+            let same = fresh.files.len() == m.mail.files.len() && fresh.files.iter().zip(&m.mail.files).all(|(a, b)| a.name == b.name && a.size == b.size);
+            for (i, file) in m.file_ids.iter().enumerate() {
+                self.store.set_file_inline(*file, same && fresh.files[i].inline == Some(true))?;
+            }
+            learned = true;
+        }
+        for id in attachments::to_compare(&thread.messages) {
+            let Some(file) = self.store.file(id)? else { continue };
+            let bytes = self.attachment(&file.message_gmail_id, &file.file.attachment_id).await?;
+            self.store.set_file_hash(id, &URL_SAFE.encode(Sha256::digest(&bytes)))?;
+            learned = true;
+        }
+        Ok(learned)
     }
 
     /// The headers for answering a message, asking Gmail if they aren't stored yet.

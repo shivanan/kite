@@ -1,0 +1,13 @@
+<!-- @dsCard group="Identity" height=56 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><style></style></head>
+<body>
+<div id="root"></div>
+<script>
+var K = window.Kite, h = React.createElement;
+ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'k-row' },
+  ['mint:Team','sky:Travel','lilac:Design','butter:Receipts','peach:Offsite','rose:Urgent'].map(function (s) { var p = s.split(':'); return h(K.LabelChip, { key: p[1], tone: p[0] }, p[1]); })));
+</script>
+</body>
+</html>

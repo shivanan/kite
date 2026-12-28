@@ -68,7 +68,7 @@ pub fn selftest_key(window: WebviewWindow, key: String, code: u16, mods: String)
     for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
         let text = key.clone();
         let mut flags = NSEventModifierFlags::empty();
-        for (name, flag) in [("cmd", NSEventModifierFlags::Command), ("shift", NSEventModifierFlags::Shift)] {
+        for (name, flag) in [("cmd", NSEventModifierFlags::Command), ("shift", NSEventModifierFlags::Shift), ("alt", NSEventModifierFlags::Option)] {
             flags.set(flag, mods.contains(name));
         }
         post(&window, move |ns, now| {
@@ -111,6 +111,49 @@ pub async fn selftest_close(app: AppHandle, window: WebviewWindow) -> bool {
     hidden && window.is_visible().unwrap()
 }
 
+/// Adds the conversation from the design and a very long one, and says their IDs.
+#[tauri::command]
+pub fn selftest_showcase(app: tauri::State<crate::app::App>) -> Vec<i64> {
+    let store = &app.store;
+    kite_core::demo::showcase(store, crate::act::now()).unwrap();
+    store.thread_rows(1, &["showcase".into(), "long".into()]).unwrap().iter().map(|t| t.id).collect()
+}
+
+#[tauri::command]
+pub fn selftest_theme(window: WebviewWindow, dark: bool) {
+    assert!(enabled());
+    window.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light })).unwrap();
+}
+
+/// Whether Quick Look is open. Closes it again.
+#[tauri::command]
+pub async fn selftest_look(app: AppHandle) -> bool {
+    let (send, answer) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let main = MainThreadMarker::new().unwrap();
+        let open = crate::quick_look::is_open(main);
+        if open {
+            crate::quick_look::close(main);
+        }
+        send.send(open).unwrap();
+    }).unwrap();
+    answer.recv().unwrap()
+}
+
+/// Saves a picture of Kite's window to the file named by KITE_PICTURES and `name`.
+#[tauri::command]
+pub async fn selftest_preview(window: WebviewWindow, name: String) {
+    let Some(folder) = std::env::var_os("KITE_PICTURES") else { return };
+    let (send, number) = std::sync::mpsc::channel();
+    let target = window.clone();
+    window.run_on_main_thread(move || {
+        let ns = unsafe { &*(target.ns_window().unwrap() as *const NSWindow) };
+        send.send(ns.windowNumber()).unwrap();
+    }).unwrap();
+    let path = std::path::Path::new(&folder).join(format!("{name}.png"));
+    let _ = std::process::Command::new("/usr/sbin/screencapture").args(["-x", "-o", &format!("-l{}", number.recv().unwrap())]).arg(path).status();
+}
+
 #[tauri::command]
 pub fn selftest_focus(window: WebviewWindow) {
     assert!(enabled());
@@ -120,9 +163,9 @@ pub fn selftest_focus(window: WebviewWindow) {
 /// The page for one email, exactly as a conversation would show it.
 #[tauri::command]
 pub fn selftest_render(html: String, images: bool) -> String {
-    use kite_core::{email_html, mail::Mail, store::StoredMail};
+    use kite_core::{email_html::{self, View}, mail::Mail, store::StoredMail};
     let mail = Mail { html: Some(html), ..Mail::default() };
-    email_html::thread_page(&[StoredMail { id: 1, unread: false, mail, file_ids: vec![] }], images)
+    email_html::thread_page(&[StoredMail { id: 1, unread: false, mail, file_ids: vec![] }], &View { show_images: images, ..View::default() })
 }
 
 #[tauri::command]

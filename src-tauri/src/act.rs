@@ -424,8 +424,8 @@ pub fn set_reading(reading: bool) {
 
 /// Opens a link you chose with the keyboard, under the same rules as a click.
 #[tauri::command(async)]
-pub fn open_url(url: String) -> Answer<()> {
-    crate::allow_navigation(&Url::parse(&url).map_err(text)?);
+pub fn open_url(handle: AppHandle, url: String) -> Answer<()> {
+    crate::allow_navigation(&handle, &Url::parse(&url).map_err(text)?);
     Ok(())
 }
 

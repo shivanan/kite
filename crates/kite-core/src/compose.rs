@@ -7,7 +7,8 @@
 //!     +--------------------------------------------------------------+--> unconfirmed: it may have been, so ask
 //! ```
 
-use crate::email_html::{clean_outgoing, is_embedded, when};
+use crate::email_html::{clean_outgoing, is_embedded};
+use crate::dates::when;
 use crate::mail::{addresses, html_to_lines, Headers};
 use crate::send::{PendingSend, SEND_ID_HEADER};
 use crate::store::{format_address, Sender, Store, StoredMail};

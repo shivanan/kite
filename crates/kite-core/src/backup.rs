@@ -8,7 +8,7 @@
 //! ```
 //! Emails come back from a backup as plain drafts. Nothing in it sends by itself.
 
-use crate::email_html::when;
+use crate::dates::when;
 use crate::store::Store;
 use crate::{Error, Result};
 use rusqlite::{params, Connection, OptionalExtension};

@@ -55,12 +55,12 @@ fn mail(i: usize, me: &str) -> Mail {
         labels.push("Label_1".into());
     }
     let mut files = if topic == "Invoice" && i.is_multiple_of(3) {
-        vec![File { attachment_id: format!("a{i}"), name: format!("invoice-{thread}.pdf"), mime: "application/pdf".into(), size: 48_213, content_id: None }]
+        vec![File { attachment_id: format!("a{i}"), name: format!("invoice-{thread}.pdf"), mime: "application/pdf".into(), size: 48_213, ..File::default() }]
     } else {
         vec![]
     };
     let logo = if topic == TOPICS[0] {
-        files.push(File { attachment_id: format!("logo{i}"), name: "logo.svg".into(), mime: "image/svg+xml".into(), size: 100, content_id: Some("logo".into()) });
+        files.push(File { attachment_id: format!("logo{i}"), name: "logo.svg".into(), mime: "image/svg+xml".into(), size: 100, content_id: Some("logo".into()), ..File::default() });
         "<p><img src=\"cid:logo\" alt=\"logo\"></p>"
     } else {
         ""
@@ -89,4 +89,86 @@ fn mail(i: usize, me: &str) -> Mail {
         files,
         automatic: false,
     }
+}
+
+/// Adds two conversations to the first account: one with everything the conversation view can show, and a very long one.
+pub fn showcase(store: &Store, now: i64) -> Result<()> {
+    const HOUR: i64 = 3_600_000;
+    let me = "Alex Morgan <you@home.example>";
+    let picture = |id: String, content_id: &str| File { attachment_id: id, name: "image001.png".into(), mime: "image/png".into(), size: 4_100, content_id: Some(content_id.into()), ..File::default() };
+    let file = |name: &str, mime: &str, size: i64| File { attachment_id: name.into(), name: name.into(), mime: mime.into(), size, inline: Some(false), ..File::default() };
+    let (pdf, scan) = ("application/pdf", "3f1d2a68-7b5c-4e19-9a02-5c8e7d41b6f0");
+    let po = || file("Purchase order 7730.pdf", pdf, 1_400_000);
+    let scope = "<p>Hey Alex,</p><p>It is a small job: 12 displays and 40 sensors on two floors.</p><p>What we agreed:</p>\
+        <ul><li>Entrance display: opening hours, events and how busy each reading room is right now.</li>\
+        <li>Meeting rooms: lights and heating follow the room bookings, and switch off when nobody turns up.</li>\
+        <li>Reporting a problem: visitors scan a code, and the front desk gets a task with the exact place.</li>\
+        <li>Sensors: a warning when a room is too warm, too stuffy or left open after closing time.</li></ul>\
+        <p>Drawings are in <a href=\"https://docs.google.com/spreadsheets/d/plan/edit\">Sensor plan</a>.</p><p>Best regards,<br>Maya Lindqvist · Project lead</p>";
+    // Sender, hours ago, text, files.
+    let emails: Vec<(&str, i64, &str, Vec<File>)> = vec![
+        ("Alex Morgan", 24 * 400, "<p>Hi,</p><p>Could you share the context around this?</p><p>Alex</p>", vec![]),
+        ("Maya Lindqvist", 24 * 399, scope, vec![]),
+        ("Tom Becker", 24 * 55, "<p>Sharing the PO for the Harbour Library displays.</p>", vec![po()]),
+        ("Priya", 24 * 55 - 6, "<p style=\"color:#1f497d\">Resending the PO, the first copy bounced for some of us.</p>", vec![po()]),
+        ("Lucas", 24 * 6, "<p>Attached the invoice and the transaction slip.</p>", vec![file("Invoice HL-2041.pdf", pdf, 458_000), file("Payment slip - HL-2041-A.pdf", pdf, 70_000), file("2000018844.jpg", "image/jpeg", 65_000)]),
+        ("Tom Becker", 24 * 4, "<p>Two scans from the site visit, and the corrected invoice.</p>", vec![file(scan, "application/octet-stream", 102_000), file("Invoice HL-2041.pdf", pdf, 461_000)]),
+        ("Lucas", 1, "<p>Hi Alex,</p><p>Yes, that is correct. They need it for their records.</p>", vec![]),
+    ];
+    let count = emails.len();
+    let mut mails = vec![];
+    let mut history = String::new();
+    for (i, (name, hours, words, mut files)) in emails.into_iter().enumerate() {
+        let mine = i == 0;
+        files.push(picture(format!("sig{i}"), "sig"));
+        let first = name.split(' ').next().unwrap_or(name);
+        let remote = if i > 2 { "<img src=\"https://images.example/banner.png\" alt=\"\">" } else { "" };
+        let html = format!("{words}{remote}<p><img src=\"cid:sig\" width=\"120\"></p>{}", quoted(&history));
+        history = format!("<p><b>From:</b> {name}</p>{words}{}", quoted(&history));
+        mails.push(Mail {
+            gmail_id: format!("showcase{i}"),
+            thread_id: "showcase".into(),
+            date: now - hours * HOUR,
+            labels: if mine { vec!["SENT".into()] } else if i + 1 == count { ["INBOX", "UNREAD", "IMPORTANT"].map(String::from).to_vec() } else { vec!["INBOX".into(), "IMPORTANT".into()] },
+            from_name: name.into(),
+            from_addr: if mine { "you@home.example".into() } else { format!("{}@team.example", first.to_lowercase()) },
+            to: if mine { "Maya Lindqvist <maya@team.example>".into() } else { format!("{me}, Maya Lindqvist <maya@team.example>, Priya <priya@team.example>, Tom Becker <tom@team.example>") },
+            subject: "Re: HL-2041 Harbour Library".into(),
+            snippet: crate::mail::html_to_text(words),
+            text: crate::mail::html_to_text(words),
+            html: Some(html),
+            files,
+            ..Mail::default()
+        });
+    }
+    let mut history = String::new();
+    for i in 0..60_i64 {
+        let words = format!("<p>Update {i}: {}</p>", WORDS.join(" ").repeat(1 + i as usize % 4));
+        mails.push(Mail {
+            gmail_id: format!("long{i}"),
+            thread_id: "long".into(),
+            date: now - (62 - i) * 5 * HOUR,
+            labels: vec!["INBOX".into(), "IMPORTANT".into()],
+            from_name: NAMES[i as usize * 7 % NAMES.len()].into(),
+            from_addr: format!("person{}@team.example", i * 7 % 12),
+            to: me.into(),
+            subject: "Re: A very long conversation".into(),
+            snippet: format!("Update {i}"),
+            text: format!("Update {i}"),
+            html: Some(format!("{words}{}", quoted(&history))),
+            files: if i % 4 == 0 { vec![file("Plan.docx", "", 20_000 + i * 100)] } else { vec![] },
+            ..Mail::default()
+        });
+        history = format!("<p><b>From:</b> someone</p>{words}{}", quoted(&history));
+    }
+    let account = store.accounts()?[0].id;
+    store.save(account, &mails)
+}
+
+/// The way Outlook does it.
+fn quoted(history: &str) -> String {
+    if history.is_empty() {
+        return String::new();
+    }
+    format!("<div><div style=\"border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in\"></div></div>{history}")
 }

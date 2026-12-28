@@ -4,18 +4,25 @@ mod act;
 mod app;
 mod health;
 mod later;
+mod quick_look;
 mod reader_keys;
 #[cfg(debug_assertions)]
 mod selftest;
+mod symbols;
 
 use app::App;
 use kite_core::email_html::IMAGE_SCHEME;
 use kite_core::{backup, demo, logins};
 use std::path::PathBuf;
-use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 /// The window only ever shows Kite itself. Links go to the browser.
-fn allow_navigation(url: &Url) -> bool {
+fn allow_navigation(handle: &AppHandle, url: &Url) -> bool {
+    // One of Kite's own buttons inside an email page.
+    if let Some(action) = url.as_str().strip_prefix(&handle.state::<App>().actions) {
+        let _ = handle.emit("page-action", action);
+        return false;
+    }
     match url.scheme() {
         "tauri" | "about" => true,
         "http" if cfg!(debug_assertions) && url.port() == Some(1420) => true,
@@ -54,6 +61,10 @@ fn set_up() -> Setup {
         std::fs::create_dir_all(&folder)?;
         let store = app::open_store(&folder)?;
         demo::fill(&store, count)?;
+        // The window test adds this later, because its first checks count emails.
+        if std::env::var_os("KITE_SELFTEST").is_none() {
+            demo::showcase(&store, act::now())?;
+        }
         return Ok((App::new(store, folder.clone(), true), Some(folder)));
     }
     let folder = logins::data_dir()?;
@@ -85,7 +96,7 @@ fn main() {
         ($($extra:path),*) => {
             tauri::generate_handler![
                 app::accounts, app::connect, app::sign_in, app::threads, app::search, app::search_gmail,
-                app::thread, app::complete_thread, app::allow_images, app::save_attachment,
+                app::thread, app::place_size, app::symbols, app::quick_look, app::complete_thread, app::allow_images, app::save_attachment,
                 act::act, act::mark_read, act::undo, act::label_choices, act::create_label, act::senders, act::people,
                 act::drafts, act::draft, act::new_draft, act::answer_draft, act::save_draft, act::change_sender, act::attach,
                 act::send_draft, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,
@@ -100,6 +111,10 @@ fn main() {
     let builder = builder.invoke_handler(commands![
         selftest::selftest_start,
         selftest::selftest_focus,
+        selftest::selftest_showcase,
+        selftest::selftest_look,
+        selftest::selftest_theme,
+        selftest::selftest_preview,
         selftest::selftest_pause,
         selftest::selftest_close,
         selftest::selftest_key,
@@ -129,11 +144,19 @@ fn main() {
             reply.body(page.into_bytes()).unwrap_or_default()
         })
         .setup(|app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+            let handle = app.handle().clone();
+            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Kite")
-                .inner_size(1100.0, 720.0)
-                .on_navigation(allow_navigation)
-                .build()?;
+                .inner_size(1440.0, 900.0)
+                .min_inner_size(820.0, 480.0)
+                .on_navigation(move |url| allow_navigation(&handle, url));
+            // Kite's toolbar is the title bar.
+            #[cfg(target_os = "macos")]
+            let window = window
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(16.0, 22.0));
+            window.build()?;
             #[cfg(target_os = "macos")]
             {
                 reader_keys::forward(app.handle().clone());
@@ -166,6 +189,7 @@ fn main() {
         .expect("Kite could not start")
         .run(move |handle, event| match event {
             RunEvent::Exit => {
+                app::tidy_preview();
                 if let Some(folder) = &sample_folder {
                     let _ = std::fs::remove_dir_all(folder);
                 }

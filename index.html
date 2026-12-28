@@ -3,54 +3,91 @@
   <head>
     <meta charset="utf-8" />
     <title>Kite</title>
+    <link rel="stylesheet" href="/ui/tokens.css" />
     <link rel="stylesheet" href="/ui/style.css" />
     <script type="module" src="/ui/main.ts"></script>
   </head>
   <body>
-    <header>
-      <select id="view" aria-label="Mailbox"></select>
-      <button id="filter" title="Stop filtering" hidden></button>
-      <input id="search" type="search" placeholder="Search ( / )" aria-label="Search" autocomplete="off" spellcheck="false" />
-      <span id="status" role="status"></span>
-      <button id="write" title="Compose (C)">Compose</button>
-      <button id="add">Add account</button>
-      <button id="open-health" title="Sync, backups, activity and accounts">Status</button>
-    </header>
-    <section id="left">
+    <section id="inbox">
+      <header data-tauri-drag-region>
+        <select id="view" aria-label="Mailbox"></select>
+        <button id="filter" title="Stop filtering" hidden></button>
+        <input id="search" type="search" placeholder="Search ( / )" aria-label="Search" autocomplete="off" spellcheck="false" />
+        <span id="status" role="status" data-tauri-drag-region></span>
+        <button id="write" title="Compose · C">Compose</button>
+        <button id="add">Add account</button>
+        <button id="open-health" title="Sync, backups, activity and accounts">Status</button>
+      </header>
       <div id="splits" role="tablist" aria-label="Parts of the inbox" hidden></div>
       <ul id="list" role="listbox" aria-label="Conversations" aria-multiselectable="true" tabindex="0"></ul>
     </section>
-    <main>
-      <div id="top">
-        <h1 id="subject"></h1>
-        <button id="images" hidden></button>
-        <div id="files"></div>
-      </div>
-      <input id="find" type="search" placeholder="Find in this conversation" aria-label="Find in this conversation" hidden />
-      <!-- No scripts run in here. "allow-same-origin" only lets Kite scroll it and open its messages. -->
-      <iframe id="reader" title="Email" sandbox="allow-same-origin allow-top-navigation-by-user-activation"></iframe>
-      <form id="compose" hidden autocomplete="off">
-        <p id="draft-note" role="alert" hidden></p>
-        <div class="field"><label for="from">From</label><select id="from"></select></div>
-        <div class="field"><label for="to">To</label><input id="to" spellcheck="false" /></div>
-        <div class="field"><label for="cc">Cc</label><input id="cc" spellcheck="false" /></div>
-        <div class="field"><label for="bcc">Bcc</label><input id="bcc" spellcheck="false" /></div>
-        <div class="field"><label for="draft-subject">Subject</label><input id="draft-subject" /></div>
-        <div id="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
-        <div id="draft-files"></div>
-        <details id="below"><summary>Signature and quoted email</summary><iframe id="below-page" title="Signature and quoted email" sandbox=""></iframe></details>
-        <div class="buttons">
-          <button type="submit" id="send">Send</button>
-          <button type="button" id="later" title="Cmd+Shift+L">Send later</button>
-          <button type="button" id="remind" title="Bring this back if nobody replies (Cmd+Shift+H)">Remind me</button>
-          <button type="button" id="attach">Attach</button>
-          <button type="button" id="discard">Discard</button>
-          <span id="draft-message" role="status"></span>
-          <input id="attach-file" type="file" multiple hidden />
+    <section id="conversation">
+      <div id="toolbar" role="toolbar" aria-label="Conversation" data-tauri-drag-region>
+        <button id="back" class="k-btn k-btn-ghost k-btn-sm"><i class="icon icon-back"></i><span id="back-name"></span><kbd class="k-kbd">U</kbd></button>
+        <div class="reading">
+          <i class="divider"></i>
+          <button id="do-archive" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Archive · E" aria-label="Archive"><i class="icon icon-archive"></i></button>
+          <button id="do-delete" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Delete · #" aria-label="Delete"><i class="icon icon-trash"></i></button>
+          <button id="do-label" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Label · L" aria-label="Label"><i class="icon icon-tag"></i></button>
+          <button id="do-snooze" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Snooze · B" aria-label="Snooze"><i class="icon icon-clock"></i></button>
         </div>
-        <ul id="suggestions" role="listbox" aria-label="People" hidden></ul>
-      </form>
-    </main>
+        <span class="k-grow" data-tauri-drag-region></span>
+        <div class="reading">
+          <span id="position"></span>
+          <button id="do-reply" class="k-btn k-btn-sm" title="Reply all · A"><i class="icon icon-reply"></i>Reply all<kbd class="k-kbd">A</kbd></button>
+          <button id="do-forward" class="k-btn k-btn-sm" title="Forward · F"><i class="icon icon-forward"></i>Forward<kbd class="k-kbd">F</kbd></button>
+        </div>
+      </div>
+      <nav id="strip" aria-label="Emails in this conversation">
+        <div id="strip-count"></div>
+        <div id="strip-scroll"><div id="stops"></div></div>
+        <div id="strip-keys"><span class="k-kbd-group"><kbd class="k-kbd" title="Next email">N</kbd><kbd class="k-kbd" title="Previous email">P</kbd></span></div>
+      </nav>
+      <main>
+        <input id="find" type="search" placeholder="Find in this conversation" aria-label="Find in this conversation" hidden />
+        <!-- No scripts run in here. "allow-same-origin" only lets Kite scroll it and open its messages. -->
+        <iframe id="reader" title="Email" sandbox="allow-same-origin allow-top-navigation-by-user-activation"></iframe>
+        <form id="compose" hidden autocomplete="off">
+          <p id="draft-note" role="alert" hidden></p>
+          <div class="field"><label for="from">From</label><select id="from"></select></div>
+          <div class="field"><label for="to">To</label><input id="to" spellcheck="false" /></div>
+          <div class="field"><label for="cc">Cc</label><input id="cc" spellcheck="false" /></div>
+          <div class="field"><label for="bcc">Bcc</label><input id="bcc" spellcheck="false" /></div>
+          <div class="field"><label for="draft-subject">Subject</label><input id="draft-subject" /></div>
+          <div id="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
+          <div id="draft-files"></div>
+          <details id="below"><summary>Signature and quoted email</summary><iframe id="below-page" title="Signature and quoted email" sandbox=""></iframe></details>
+          <div class="buttons">
+            <button type="submit" id="send">Send</button>
+            <button type="button" id="later" title="Cmd+Shift+L">Send later</button>
+            <button type="button" id="remind" title="Bring this back if nobody replies (Cmd+Shift+H)">Remind me</button>
+            <button type="button" id="attach">Attach</button>
+            <button type="button" id="discard">Discard</button>
+            <span id="draft-message" role="status"></span>
+            <input id="attach-file" type="file" multiple hidden />
+          </div>
+          <ul id="suggestions" role="listbox" aria-label="People" hidden></ul>
+        </form>
+      </main>
+      <aside id="rail" aria-label="Attachments in this conversation" hidden>
+        <div class="k-rail-head" data-tauri-drag-region>
+          <i class="icon icon-clip"></i>
+          <span class="k-rail-title">Attachments</span>
+          <span id="rail-count" class="k-rail-count"></span>
+          <button type="button" id="rail-sort" class="k-rail-sort" title="Change the order"><i class="icon icon-sort"></i><span id="rail-order"></span></button>
+        </div>
+        <div id="rail-filters" class="k-seg" role="tablist" aria-label="Kinds of attachment"></div>
+        <div id="rail-list" class="k-rail-list" role="listbox" aria-label="Attachments" tabindex="0"></div>
+        <div class="k-rail-foot">
+          <span><span class="k-kbd-group"><kbd class="k-kbd">⇧</kbd><kbd class="k-kbd">A</kbd></span> focus</span>
+          <span><span class="k-kbd-group"><kbd class="k-kbd">J</kbd><kbd class="k-kbd">K</kbd></span> move</span>
+          <span><kbd class="k-kbd">Space</kbd> preview</span>
+          <span><kbd class="k-kbd">↵</kbd> jump</span>
+        </div>
+        <div id="rail-hidden"><span id="rail-hidden-count"></span><button type="button" id="rail-show"></button></div>
+      </aside>
+    </section>
+    <div id="toast" class="k-toast" role="status" hidden></div>
     <dialog id="menu" aria-label="Commands">
       <input id="menu-search" aria-label="Filter" autocomplete="off" spellcheck="false" />
       <ul id="menu-list" role="listbox"></ul>

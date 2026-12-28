@@ -1,8 +1,10 @@
 //! Kite's engine. Nothing here depends on the user interface.
 
 pub mod actions;
+pub mod attachments;
 pub mod backup;
 pub mod compose;
+pub mod dates;
 pub mod demo;
 pub mod email_html;
 pub mod error;
@@ -12,7 +14,9 @@ pub mod log;
 pub mod logins;
 pub mod mail;
 pub mod oauth;
+pub mod quotes;
 pub mod outbox;
+pub mod people;
 pub mod quota;
 pub mod send;
 pub mod snippets;

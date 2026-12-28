@@ -83,7 +83,15 @@ CREATE TABLE log(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, account_id INTEGER
   count INTEGER NOT NULL DEFAULT 1, first_change INTEGER, last_change INTEGER, problem TEXT);
 PRAGMA user_version = 4;
 ";
-const UPGRADES: [&str; 4] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4];
+
+const SCHEMA_5: &str = "
+-- Whether the sender placed it inside the text. NULL on mail from before Kite kept this; asked for when it matters.
+ALTER TABLE files ADD COLUMN inline INTEGER;
+-- Only filled in for files that share their name and size with another in the conversation.
+ALTER TABLE files ADD COLUMN hash TEXT;
+PRAGMA user_version = 5;
+";
+const UPGRADES: [&str; 5] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5];
 
 /// Sync stops when less than this is free, in bytes, so the Mac itself doesn't run out.
 const KEEP_FREE: u64 = 1_000_000_000;
@@ -685,7 +693,7 @@ impl Store {
         for m in &mut messages {
             m.mail.labels = labels_of(&db, m.id)?.into_iter().collect();
             m.unread = m.mail.labels.iter().any(|l| l == "UNREAD");
-            let mut query = db.prepare_cached("SELECT id, attachment_id, name, mime, size, content_id FROM files WHERE message_id=? ORDER BY id")?;
+            let mut query = db.prepare_cached("SELECT id, attachment_id, name, mime, size, content_id, inline, hash FROM files WHERE message_id=? ORDER BY id")?;
             for file in query.query_map([m.id], |r| Ok((r.get(0)?, file_at(r, 1)?)))? {
                 let (id, file) = file?;
                 m.file_ids.push(id);
@@ -716,11 +724,28 @@ impl Store {
         Ok(rows)
     }
 
+    pub fn set_file_inline(&self, id: i64, inline: bool) -> Result<()> {
+        self.write(|tx| Ok(tx.execute("UPDATE files SET inline=? WHERE id=?", params![inline, id]).map(drop)?))
+    }
+
+    pub fn set_file_hash(&self, id: i64, hash: &str) -> Result<()> {
+        self.write(|tx| Ok(tx.execute("UPDATE files SET hash=? WHERE id=?", params![hash, id]).map(drop)?))
+    }
+
+    /// How many conversations a place lists, without its filter.
+    pub fn place_size(&self, account: Option<i64>, label: &str) -> Result<i64> {
+        if matches!(label, "REMINDERS" | "DONE" | "MUTED" | "DRAFT") {
+            return Ok(self.place(account, label, None, None, 100_000)?.len() as i64);
+        }
+        Ok(self.read().prepare_cached("SELECT count(*) FROM thread_labels WHERE label=?1 AND (?2 IS NULL OR account_id=?2)")?
+            .query_row(params![label, account], |r| r.get(0))?)
+    }
+
     pub fn file(&self, id: i64) -> Result<Option<StoredFile>> {
         Ok(self
             .read()
             .query_row(
-                "SELECT m.account_id, m.gmail_id, f.attachment_id, f.name, f.mime, f.size, f.content_id
+                "SELECT m.account_id, m.gmail_id, f.attachment_id, f.name, f.mime, f.size, f.content_id, f.inline, f.hash
                  FROM files f JOIN messages m ON m.id=f.message_id WHERE f.id=?",
                 [id],
                 |r| Ok(StoredFile { account_id: r.get(0)?, message_gmail_id: r.get(1)?, file: file_at(r, 2)? }),
@@ -802,7 +827,10 @@ pub(crate) fn thread_row(r: &rusqlite::Row) -> rusqlite::Result<ThreadRow> {
 }
 
 fn file_at(r: &rusqlite::Row, at: usize) -> rusqlite::Result<File> {
-    Ok(File { attachment_id: r.get(at)?, name: r.get(at + 1)?, mime: r.get(at + 2)?, size: r.get(at + 3)?, content_id: r.get(at + 4)? })
+    Ok(File {
+        attachment_id: r.get(at)?, name: r.get(at + 1)?, mime: r.get(at + 2)?, size: r.get(at + 3)?, content_id: r.get(at + 4)?,
+        inline: r.get(at + 5)?, hash: r.get(at + 6)?,
+    })
 }
 
 fn hidden(labels: &[String]) -> bool {
@@ -921,8 +949,8 @@ fn insert(tx: &Transaction, account: i64, mail: &Mail) -> Result<i64> {
         id, mail.subject, format!("{} {}", mail.from_name, mail.from_addr), mail.to, mail.text
     ])?;
     for f in &mail.files {
-        tx.prepare_cached("INSERT INTO files(message_id, attachment_id, name, mime, size, content_id) VALUES(?,?,?,?,?,?)")?
-            .execute(params![id, f.attachment_id, f.name, f.mime, f.size, f.content_id])?;
+        tx.prepare_cached("INSERT INTO files(message_id, attachment_id, name, mime, size, content_id, inline) VALUES(?,?,?,?,?,?,?)")?
+            .execute(params![id, f.attachment_id, f.name, f.mime, f.size, f.content_id, f.inline])?;
     }
     set_message_labels(tx, id, mail.labels.iter())?;
     remember_people(tx, mail)?;
@@ -1152,7 +1180,7 @@ mod tests {
             assert_eq!(store.drafts(None).unwrap().len(), (version >= 2) as usize);
             assert!(store.activity(5).unwrap().is_empty());
             let (saved, made) = crate::backup::list(dir.path()).remove(0);
-            assert!(saved.ends_with("before-version-4.sqlite3"));
+            assert!(saved.ends_with("before-version-5.sqlite3"));
             let fresh = tempfile::tempdir().unwrap();
             let restored = Store::open(&crate::backup::database(fresh.path())).unwrap();
             restored.restore(&saved, made).unwrap();

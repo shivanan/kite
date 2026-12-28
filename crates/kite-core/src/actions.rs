@@ -27,6 +27,7 @@ pub enum Action {
     /// On or off.
     Star,
     Read,
+    Unread,
     /// Read or unread.
     ToggleRead,
     Trash,
@@ -94,6 +95,7 @@ impl Store {
                         Action::Star if all_starred => (vec![], list(&["STARRED"])),
                         Action::Star if i == last && !has(parts, "STARRED") => (list(&["STARRED"]), vec![]),
                         Action::Read => (vec![], list(&["UNREAD"])),
+                        Action::Unread if i == last => (list(&["UNREAD"]), vec![]),
                         Action::ToggleRead if any_unread => (vec![], list(&["UNREAD"])),
                         Action::ToggleRead if i == last => (list(&["UNREAD"]), vec![]),
                         Action::Trash => (list(&["TRASH"]), list(&["INBOX", "SPAM"])),

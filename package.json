@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "tokens": "bun scripts/tokens.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"

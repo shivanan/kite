@@ -1,0 +1,19 @@
+<!-- @dsCard group="Lists" height=290 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><style></style></head>
+<body>
+<div id="root"></div>
+<script>
+var K = window.Kite, h = React.createElement;
+var rows = [
+  { sender: 'Priya Raman', tone: 'lilac', count: 6, subject: 'Q1 offsite: venue, budget and agenda', snippet: 'Signed contract attached. We are booked for April 16–18.', time: '10:03 AM', unread: true, attachments: 8, labels: [{ name: 'Offsite', tone: 'peach' }], cursor: true },
+  { sender: 'Linear', tone: 'sky', subject: 'Weekly digest', snippet: '14 issues closed, 3 opened in Mail Client', time: '9:41 AM', unread: true },
+  { sender: 'June Park', tone: 'mint', count: 3, subject: 'Re: hiring loop for design', snippet: 'Works for me, Thursday 2pm', time: 'Yesterday', starred: true, labels: [{ name: 'Team', tone: 'mint' }], checked: true },
+  { sender: 'Stripe', tone: 'butter', subject: 'Your receipt from Figma', snippet: 'Amount paid $45.00', time: 'Mar 3', attachments: 1, labels: [{ name: 'Receipts', tone: 'butter' }] },
+  { sender: 'Tomás Ortega', tone: 'sky', subject: 'Photos from the lake', snippet: 'A few more from Saturday', time: 'Mar 2', attachments: 12 }
+];
+ReactDOM.createRoot(document.getElementById('root')).render(h('div', { className: 'k-list', style: { width: 420 } }, rows.map(function (r, i) { return h(K.MessageRow, Object.assign({ key: i }, r)); })));
+</script>
+</body>
+</html>

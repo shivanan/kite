@@ -3,11 +3,15 @@ import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
 import { label as keyLabel, Shortcuts, type Command } from "./commands";
-import { Composer, size, type Draft, type Target } from "./compose";
+import { Composer, type Draft, type Target } from "./compose";
 import { confirm, pick, pickTime, type Item } from "./menu";
+import { loadIcons } from "./parts";
+import { Rail, type Attachment } from "./rail";
 import { Reader } from "./reader";
 import { manageSnippets } from "./snippets";
 import { showStatus } from "./status";
+import { Strip, type Message } from "./strip";
+import { onUndo, say } from "./toast";
 import { describeWhen } from "./when";
 
 interface Row {
@@ -32,18 +36,21 @@ interface Thread {
   html: string;
   subject: string;
   account: string;
-  blocked: string[];
-  files: { id: number; name: string; size: number }[];
-  messages: number[];
+  files: Attachment[];
+  messages: Message[];
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const list = $<HTMLUListElement>("list");
 const reader = $<HTMLIFrameElement>("reader");
-const conversation = new Reader(reader);
+const strip = new Strip((index) => jumpTo(index));
+const rail = new Rail((index) => jumpTo(index));
+const conversation = new Reader(reader, (index) => strip.mark(index));
 const search = $<HTMLInputElement>("search");
 const view = $<HTMLSelectElement>("view");
 const status = $("status");
+/** The list fills the window, and so does a conversation. */
+let screen: "list" | "conversation" = "list";
 const PAGE = 200;
 
 let accounts: Account[] = [];
@@ -121,8 +128,10 @@ function shortDate(ms: number) {
   return date.toLocaleDateString([], { day: "numeric", month: "short", year });
 }
 
-function setRows(next: Row[], keepPlace: boolean) {
+/** With `hold`, the conversation you're reading stays even if something else took it off the list. */
+function setRows(next: Row[], keepPlace: boolean, hold = false) {
   const current = rows[selected];
+  if (hold && screen === "conversation" && current && !next.some((r) => r.id === current.id)) next.splice(selected, 0, current);
   const before = current && elements.get(current.id)?.element.offsetTop;
   elements.get(current?.id)?.element.setAttribute("aria-selected", "false");
   rows = next;
@@ -170,6 +179,9 @@ function select(index: number) {
   selected = Math.max(0, Math.min(rows.length - 1, index));
   mark()!.scrollIntoView({ block: "nearest" });
   if (selected > rows.length - 50) void loadMore();
+  if (screen === "list") return;
+  // A reply belongs to the conversation you're leaving.
+  if (composer.isOpen) void composer.close();
   void show();
   visit();
 }
@@ -181,10 +193,10 @@ async function loadMore() {
   await refresh(true);
 }
 
-async function refresh(keepPlace: boolean) {
+async function refresh(keepPlace: boolean, hold = false) {
   const mine = ++question;
   const query = search.value.trim();
-  if (query) return find(query, mine, keepPlace);
+  if (query) return find(query, mine, keepPlace, hold);
   searchNote = "";
   // While filtering, what you're reading stays listed even once it no longer matches.
   const keep = keepPlace ? rows[selected]?.id ?? null : null;
@@ -197,7 +209,7 @@ async function refresh(keepPlace: boolean) {
   if (mine !== question) return;
   splits = parts;
   drawSplits();
-  setRows([...unsent.map(draftRow), ...next], keepPlace);
+  setRows([...unsent.map(draftRow), ...next], keepPlace, hold);
 }
 
 function drawSplits() {
@@ -242,13 +254,13 @@ function results() {
   return [...(local ?? []), ...fromGmail.filter((r) => !known.has(r.id))];
 }
 
-async function find(query: string, mine: number, keepPlace: boolean) {
+async function find(query: string, mine: number, keepPlace: boolean, hold: boolean) {
   // Started before anything can interrupt, so new mail arriving now can't cancel it.
   if (!keepPlace) askGmail(query);
   const found = await invoke<Row[] | null>("search", { account: place.account, query });
   if (mine !== question) return;
   local = found;
-  setRows(results(), keepPlace);
+  setRows(results(), keepPlace, hold);
 }
 
 function askGmail(query: string) {
@@ -268,7 +280,7 @@ function askGmail(query: string) {
     if (!current()) return;
     fromGmail = found;
     searchNote = note;
-    setRows(results(), true);
+    setRows(results(), true, true);
   }, 400);
 }
 
@@ -294,22 +306,20 @@ let readTimer = 0;
 /** You marked this one unread, so looking at it must not undo that. */
 let leaveUnread = 0;
 
+/** Shows the selected conversation, if a conversation is on screen. */
 async function show() {
-  const id = rows[selected]?.id;
   clearTimeout(completeTimer);
-  if (id === undefined) {
-    showing = { id: 0, html: "" };
-    reader.srcdoc = "";
-    $("top").hidden = true;
-    return;
-  }
+  if (screen === "list") return;
+  const row = rows[selected];
+  if (!row) return leave();
+  const { id } = row;
   const isNew = showing.id !== id;
   if (isNew) {
     leaveUnread = 0;
     clearTimeout(readTimer);
   }
-  const draft = rows[selected].draft;
-  if (draft) return showDraft(id, draft);
+  void drawPosition();
+  if (row.draft) return showDraft(id, row.draft);
   let thread: Thread;
   try {
     thread = await invoke<Thread>("thread", { id });
@@ -319,48 +329,96 @@ async function show() {
     return;
   }
   // Fast J/K presses can overtake each other; only the latest may win.
-  if (id !== rows[selected]?.id) return;
-  $("top").hidden = false;
-  $("subject").textContent = thread.subject || "(no subject)";
-  $("subject").title = thread.account;
-  conversation.messages = thread.messages;
-  const images = $<HTMLButtonElement>("images");
-  images.hidden = !thread.blocked.length;
-  images.textContent = `Always show images from ${thread.blocked.length > 1 ? `these ${thread.blocked.length} senders` : thread.blocked[0]}`;
-  images.title = thread.blocked.join(", ");
-  images.onclick = async () => {
-    await invoke("allow_images", { id });
-    list.focus();
-    await show();
-  };
-  $("files").replaceChildren(...thread.files.map((f) => fileButton(f)));
-  // Reloading the same page would lose your place in it.
-  if (showing.id !== id || showing.html !== thread.html) {
+  if (id !== rows[selected]?.id || screen !== "conversation") return;
+  delete document.body.dataset.draft;
+  strip.show(thread.messages, thread.messages.map((_, i) => thread.files.filter((f) => f.message === i && !f.hidden).length));
+  rail.show(id, thread.files);
+  // Reloading the same page would be a waste.
+  if (isNew || showing.html !== thread.html) {
     showing = { id, html: thread.html };
-    reader.srcdoc = thread.html;
+    // Start at the first email you haven't read, or else the newest.
+    const unread = thread.messages.findIndex((m) => m.unread);
+    conversation.open(thread.html, thread.messages.map((m) => m.id), unread < 0 ? thread.messages.length - 1 : unread, !isNew);
   }
   if (!isNew) return;
   // Wait until J/K settles before using the network.
   completeTimer = window.setTimeout(async () => {
     try {
-      if (await invoke<boolean>("complete_thread", { id })) await refresh(true);
+      if (await invoke<boolean>("complete_thread", { id })) await refresh(true, true);
     } catch (e) {
-      if (id === rows[selected]?.id) say(`Part of this conversation could not be loaded: ${e}`);
+      if (id === rows[selected]?.id) say(`Part of this conversation couldn't be loaded: ${e}`);
     }
   }, 250);
 }
 
 async function showDraft(id: number, draft: Draft) {
-  $("top").hidden = false;
-  $("subject").textContent = draft.content.subject || "(no subject)";
-  $("images").hidden = true;
-  $("files").replaceChildren(part("span", "", draft.note || (draft.state === "scheduled" ? `Will be sent ${describeWhen(draft.sendAt!)}. Press Enter to change it.` : "Press Enter to continue writing.")));
-  conversation.messages = [];
+  document.body.dataset.draft = "";
+  rail.show(id, []);
   const html = await invoke<string>("preview", { html: draft.content.html + draft.content.below });
   if (id !== rows[selected]?.id || (showing.id === id && showing.html === html)) return;
   showing = { id, html };
-  reader.srcdoc = html;
+  strip.show([], []);
+  conversation.open(html, [], 0, false);
+  say(draft.note || (draft.state === "scheduled" ? `Will be sent ${describeWhen(draft.sendAt!)}. Press Enter to change it.` : "Press Enter to continue writing."));
 }
+
+const placeName = () => (search.value.trim() ? "Search results" : view.selectedOptions[0]?.textContent?.replace("Inbox, all accounts", "All inboxes").replace(", all accounts", "") ?? "Inbox");
+
+function drawBack() {
+  $("back-name").textContent = placeName();
+  $("back").title = `Back to ${placeName()} · U`;
+}
+
+/** Such as "1 of 13". */
+async function drawPosition() {
+  drawBack();
+  const at = selected + 1;
+  const known = rows.filter((r) => !r.draft).length < limit || !!search.value.trim();
+  const write = (total: string) => ($("position").textContent = `${at.toLocaleString()} of ${total}`);
+  if (known) return write(rows.length.toLocaleString());
+  if (filter) return write(`${rows.length.toLocaleString()}+`);
+  const label = place.label === "INBOX" && split ? split : place.label;
+  const total = await invoke<number>("place_size", { account: place.account, label });
+  if (at === selected + 1) write(total.toLocaleString());
+}
+
+function enter() {
+  screen = "conversation";
+  document.body.dataset.screen = screen;
+  reader.focus();
+  return show();
+}
+
+/** Back to the list, just where you left it. */
+function leave() {
+  if (screen === "list") return;
+  if (composer.isOpen) void composer.close();
+  screen = "list";
+  document.body.dataset.screen = screen;
+  delete document.body.dataset.draft;
+  clearTimeout(readTimer);
+  clearTimeout(completeTimer);
+  showing = { id: 0, html: "" };
+  closeFind();
+  mark()?.scrollIntoView({ block: "nearest" });
+  list.focus();
+}
+
+/** Brings an email to the top, from the strip or the attachments. */
+function jumpTo(index: number) {
+  conversation.go(index);
+  reader.focus();
+}
+
+// Kite's own buttons inside the email page
+void listen<string>("page-action", ({ payload }) => {
+  const id = rows[selected]?.id;
+  if (payload === "images") void attempt(async () => (await invoke("allow_images", { id }), await show()));
+  const file = rail.files[Number(/^file\/(\d+)$/.exec(payload)?.[1])];
+  if (!file) return;
+  rail.activate(file);
+  void rail.preview(file);
+});
 
 /** You went to this conversation, so it counts as read after a moment. Just being shown, as when Kite starts, doesn't. */
 function visit() {
@@ -371,43 +429,13 @@ function visit() {
 
 async function markRead(id: number) {
   const row = rows[selected];
-  if (row?.id !== id || !document.hasFocus()) return;
-  if (await invoke<boolean>("mark_read", { target: { thread: id, newest: row.newest } })) await refresh(true);
-}
-
-function fileButton(file: Thread["files"][number]) {
-  const button = document.createElement("button");
-  button.textContent = `${file.name} (${size(file.size)})`;
-  button.title = "Save to Downloads";
-  button.onclick = async () => {
-    button.disabled = true;
-    say(`Downloading ${file.name}…`);
-    try {
-      await invoke("save_attachment", { id: file.id });
-      say(`Saved ${file.name} to Downloads`);
-    } catch (e) {
-      say(`Could not save ${file.name}: ${e}`);
-    }
-    button.disabled = false;
-  };
-  return button;
+  if (row?.id !== id || screen === "list" || !document.hasFocus()) return;
+  if (await invoke<boolean>("mark_read", { target: { thread: id, newest: row.newest } })) await refresh(true, true);
 }
 
 // Accounts and status
 
 let unsent: Draft[] = [];
-let message = "";
-let messageTimer = 0;
-
-function say(text: string, time = 6000) {
-  message = text;
-  drawStatus();
-  clearTimeout(messageTimer);
-  messageTimer = window.setTimeout(() => {
-    message = "";
-    drawStatus();
-  }, time);
-}
 
 function drawStatus() {
   const describe = ({ status: s, email }: Account) => {
@@ -426,11 +454,11 @@ function drawStatus() {
   const attention = unsent.filter((d) => d.state === "failed" || d.state === "unconfirmed").length;
   const waiting = attention ? `${attention} email${attention > 1 ? "s" : ""} not sent: press G then D   ·   ` : "";
   const count = picked.size ? `${picked.size} selected   ·   ` : "";
-  status.textContent = message || count + waiting + sorted.map(describe).filter(Boolean).join("   ·   ") || count + waiting || (accounts.length ? "Up to date" : "");
+  status.textContent = count + waiting + sorted.map(describe).filter(Boolean).join("   ·   ") || count + waiting || (accounts.length ? "Up to date" : "");
   status.title = status.textContent;
 }
 
-const PLACES = [["INBOX", "Inbox"], ["STARRED", "Starred"], ["REMINDERS", "Reminders"], ["DRAFT", "Drafts"], ["SENT", "Sent"], ["DONE", "Done"], ["MUTED", "Muted"],
+const PLACES = [["INBOX", "Inbox"], ["STARRED", "Starred"], ["REMINDERS", "Snoozed"], ["DRAFT", "Drafts"], ["SENT", "Sent"], ["DONE", "Done"], ["MUTED", "Muted"],
   ["ALL", "All mail"], ["SPAM", "Spam"], ["TRASH", "Bin"]];
 
 function drawPlaces() {
@@ -462,6 +490,7 @@ function go(to: Partial<typeof place>) {
   const known = [...view.options].some((o) => o.value === JSON.stringify(place));
   if (!known) place = { ...place, label: "INBOX" };
   view.value = JSON.stringify(place);
+  leave();
   search.value = "";
   clearTimeout(gmailTimer);
   picked.clear();
@@ -490,19 +519,20 @@ const loadAccounts = setUpAccounts((next) => {
 
 list.addEventListener("click", (e) => {
   const id = (e.target as HTMLElement).closest("li")?.dataset.id;
-  if (id) select(rows.findIndex((r) => r.id === Number(id)));
+  if (!id) return;
+  select(rows.findIndex((r) => r.id === Number(id)));
+  openCurrent();
 });
-list.addEventListener("dblclick", openCurrent);
 list.addEventListener("scroll", () => {
   if (list.scrollTop + list.clientHeight * 3 > list.scrollHeight) void loadMore();
 });
 
 // Actions
 
-const composer = new Composer((message) => {
-  if (message) say(message, 10_000);
+const composer = new Composer((message, options) => {
+  if (message) say(message, { time: 10_000, ...options });
   void draftsChanged();
-  (rows[selected]?.draft || !showing.id ? list : reader).focus();
+  (screen === "list" ? list : reader).focus();
 });
 
 const current = () => rows[selected];
@@ -517,7 +547,7 @@ async function attempt(work: () => Promise<unknown>) {
   try {
     await work();
   } catch (e) {
-    say(String(e), 10_000);
+    say(String(e), { time: 10_000 });
   }
 }
 
@@ -537,9 +567,10 @@ function change(run: (targets: Target[]) => Promise<boolean>, what: string, step
     await refresh(true);
     // What took its place is the next one already.
     if (step < 0 && place > 0) select(place - 1);
-    else if (current()?.id !== before) visit();
-    const many = on.length > 1 ? ` (${on.length})` : "";
-    say(changed ? `${what}${many}. Press Z to undo.` : "Nothing to change.");
+    else if (current()?.id !== before && screen === "conversation") visit();
+    const many = on.length > 1 ? ` · ${on.length} conversations` : "";
+    if (changed) say(`${what}${many}`, { undo: true });
+    else say("There's nothing to change.");
   });
 }
 
@@ -554,10 +585,12 @@ async function undo() {
   });
 }
 
-function toggleRead() {
+/** Then back to the list, or looking at it would mark it read again. */
+async function markUnread() {
   leaveUnread = current()?.id ?? 0;
   clearTimeout(readTimer);
-  return act({ kind: "toggleRead" }, "Changed read state");
+  await act({ kind: "unread" }, "Marked unread");
+  leave();
 }
 
 // Later
@@ -642,7 +675,7 @@ const move = () =>
 
 /** In the inbox, "remove label" means take it out of the inbox. */
 function removeLabel(step = 1) {
-  if (place.label === "INBOX") return act({ kind: "archive" }, "Marked done", step);
+  if (place.label === "INBOX") return act({ kind: "archive" }, "Archived", step);
   if (!isUserLabel()) return say("Open a label first. Y removes the label you are looking at.");
   return act({ kind: "labels", add: [], remove: [place.label] }, "Removed label", step);
 }
@@ -671,7 +704,7 @@ async function openDraft(id: number, target: Target | null = null) {
     const stopped = await invoke<boolean>("unschedule", { id });
     if (!stopped) return say("Too late: that email has just been sent.");
     await composer.open(await invoke<Draft>("draft", { id }), target);
-    return say(`No longer scheduled for ${when}. Press Cmd+Shift+L to choose a time again.`, 10_000);
+    return say(`No longer scheduled for ${when}. Press Cmd+Shift+L to choose a time again.`, { time: 10_000 });
   }
   if (draft.state === "sending") return say("This is being sent now, so it can't be changed.");
   await composer.open(draft, target);
@@ -687,7 +720,10 @@ const compose = () =>
 const answer = (kind: "reply" | "replyAll" | "forward") => () =>
   attempt(async () => {
     const row = current();
-    if (!row || row.draft || conversation.message === undefined) return;
+    if (!row || row.draft) return;
+    // From the list, open the conversation first.
+    if (screen === "list") await enter();
+    if (conversation.message === undefined) return;
     const draft = await invoke<Draft>("answer_draft", { thread: row.id, message: conversation.message, kind });
     await composer.open(draft, { thread: row.id, newest: row.newest });
   });
@@ -696,7 +732,7 @@ function openCurrent() {
   const draft = current()?.draft;
   if (draft) void attempt(() => openDraft(draft.id));
   else if (current()) {
-    reader.focus();
+    void enter();
     visit();
   }
 }
@@ -704,7 +740,7 @@ function openCurrent() {
 async function draftsChanged() {
   unsent = await invoke<Draft[]>("drafts", { account: null });
   drawStatus();
-  if (place.label === "DRAFT") await refresh(true);
+  if (place.label === "DRAFT") await refresh(true, true);
 }
 
 // Selecting several
@@ -727,7 +763,7 @@ function back() {
     return drawPicked();
   }
   if (!$("find").hidden) return closeFind();
-  if (document.activeElement === reader) return list.focus();
+  if (screen === "conversation") return leave();
   if (search.value) return closeSearch();
   if (filter) return setFilter(null);
   list.focus();
@@ -736,16 +772,17 @@ function back() {
 // Links, unsubscribe, print, find
 
 async function openSomething() {
-  type Choice = { url: string } | { file: number };
-  const files = [...$("files").querySelectorAll("button")];
+  if (screen === "list") return say("Open a conversation first.");
+  type Choice = { url: string } | { file: Attachment };
   const items: Item<Choice>[] = [
-    ...files.map((b, file) => ({ name: b.textContent ?? "", hint: "Save", value: { file } })),
-    ...conversation.links().map(({ name, url }) => ({ name, hint: new URL(url).host, value: { url } })),
+    ...rail.files.filter((f) => !f.hidden).map((file) => ({ name: file.name, hint: "Quick Look", value: { file } })),
+    // The attachments are links in the page too.
+    ...conversation.links().filter(({ url }) => new URL(url).host !== "kite.invalid").map(({ name, url }) => ({ name, hint: new URL(url).host, value: { url } })),
   ];
   if (!items.length) return say("No links or attachments here.");
   const choice = await pick("Open a link or attachment", items);
   if (!choice) return;
-  if ("file" in choice) files[choice.file].click();
+  if ("file" in choice) await rail.preview(choice.file);
   else await attempt(() => invoke("open_url", { url: choice.url }));
 }
 
@@ -769,13 +806,14 @@ const unsubscribe = () =>
 const findBox = $<HTMLInputElement>("find");
 
 function openFind() {
-  if (!current()) return;
+  if (!current() || screen === "list") return;
   findBox.hidden = false;
   findBox.focus();
   findBox.select();
 }
 
 function closeFind() {
+  if (findBox.hidden) return;
   findBox.hidden = true;
   findBox.value = "";
   reader.focus();
@@ -814,23 +852,26 @@ const openStatus = () =>
 // Every command, for both the keyboard and the command menu
 
 const both: Command["where"] = ["list", "reader"];
+/** A screenful of the list, keeping one row in sight. */
+const page = () => Math.max(1, Math.floor(list.clientHeight / (mark()?.offsetHeight || 64)) - 1);
 const goTo = (label: string) => () => go({ label });
 
 const commands: Command[] = [
   { name: "Command menu", keys: ["cmd+k"], where: both, run: () => void openMenu(), hidden: true },
-  { name: "Search", keys: ["/"], where: both, run: () => (search.focus(), search.select()) },
+  { name: "Search", keys: ["/"], where: both, run: () => (leave(), search.focus(), search.select()) },
   { name: "Undo", keys: ["z"], where: both, run: undo },
 
   { name: "Next conversation", keys: ["j"], where: both, run: () => select(selected + 1), hidden: true },
   { name: "Previous conversation", keys: ["k"], where: both, run: () => select(selected - 1), hidden: true },
   { name: "Next conversation", keys: ["arrowdown"], where: ["list"], run: () => select(selected + 1), hidden: true },
   { name: "Previous conversation", keys: ["arrowup"], where: ["list"], run: () => select(selected - 1), hidden: true },
-  { name: "Next message", keys: ["n"], where: both, run: () => conversation.move(1) },
-  { name: "Previous message", keys: ["p"], where: both, run: () => conversation.move(-1) },
-  { name: "Open", keys: ["enter"], where: ["list"], run: openCurrent, hidden: true },
+  { name: "Next email", keys: ["n"], where: ["reader"], run: () => conversation.move(1) },
+  { name: "Previous email", keys: ["p"], where: ["reader"], run: () => conversation.move(-1) },
+  { name: "Open", keys: ["enter", "o"], where: ["list"], run: openCurrent, hidden: true },
   { name: "Back", keys: ["escape"], where: both, run: back, hidden: true },
-  { name: "Page down", keys: ["space"], where: ["list"], run: () => conversation.scroll(1), hidden: true },
-  { name: "Page up", keys: ["shift+space"], where: ["list"], run: () => conversation.scroll(-1), hidden: true },
+  { name: "Back to the list", keys: ["u"], where: ["reader"], run: leave },
+  { name: "Page down", keys: ["space"], where: ["list"], run: () => select(selected + page()), hidden: true },
+  { name: "Page up", keys: ["shift+space"], where: ["list"], run: () => select(selected - page()), hidden: true },
   { name: "Jump to top", keys: ["cmd+arrowup"], where: ["list"], run: () => select(0) },
   { name: "Jump to bottom", keys: ["cmd+arrowdown"], where: ["list"], run: () => select(rows.length - 1) },
   { name: "Show new messages", keys: ["shift+n"], where: both, run: () => (void invoke("check_now"), select(0)) },
@@ -838,11 +879,12 @@ const commands: Command[] = [
   { name: "Next part of the inbox", keys: ["tab"], where: ["list"], run: () => nextSplit(1) },
   { name: "Previous part of the inbox", keys: ["shift+tab"], where: ["list"], run: () => nextSplit(-1) },
 
-  { name: "Remind me (snooze)", keys: ["h"], where: both, run: remindMe },
-  { name: "Mark done", keys: ["e"], where: both, run: simple("archive", "Marked done") },
-  { name: "Mark not done", keys: ["shift+e"], where: both, run: simple("unarchive", "Moved to inbox") },
+  { name: "Snooze", keys: ["b", "h"], where: both, run: remindMe },
+  { name: "Archive", keys: ["e"], where: both, run: simple("archive", "Archived") },
+  { name: "Move back to the inbox", keys: ["shift+e"], where: both, run: simple("unarchive", "Moved to inbox") },
   { name: "Star or remove star", keys: ["s"], where: both, run: simple("star", "Changed star") },
-  { name: "Mark read or unread", keys: ["u"], where: both, run: toggleRead },
+  { name: "Mark read", keys: ["shift+i"], where: both, run: simple("read", "Marked read") },
+  { name: "Mark unread", keys: ["shift+u"], where: both, run: markUnread },
   { name: "Mute or unmute", keys: ["shift+m"], where: both, run: simple("mute", "Changed mute") },
   { name: "Move to bin", keys: ["#"], where: both, run: simple("trash", "Moved to bin") },
   { name: "Mark as spam", keys: ["!"], where: both, run: simple("spam", "Marked as spam") },
@@ -861,19 +903,30 @@ const commands: Command[] = [
   { name: "Remove all labels", keys: ["shift+y"], where: both, run: removeAllLabels },
 
   { name: "Compose", keys: ["c"], where: both, run: compose },
-  { name: "Reply all", keys: ["enter"], where: ["reader"], run: () => conversation.openLink() || answer("replyAll")() },
+  { name: "Reply all", keys: ["a"], where: both, run: answer("replyAll") },
+  { name: "Open the link, or reply all", keys: ["enter"], where: ["reader"], run: () => conversation.openLink() || answerOrEdit() },
   { name: "Reply", keys: ["r"], where: both, run: answer("reply") },
   { name: "Forward", keys: ["f"], where: both, run: answer("forward") },
   { name: "Open link or attachment", keys: ["cmd+o"], where: both, run: openSomething },
   { name: "Next link", keys: ["tab"], where: ["reader"], run: () => conversation.nextLink(1), hidden: true },
   { name: "Previous link", keys: ["shift+tab"], where: ["reader"], run: () => conversation.nextLink(-1), hidden: true },
-  { name: "Expand or collapse message", keys: ["o"], where: both, run: () => conversation.toggle() },
-  { name: "Expand all messages", keys: ["shift+o"], where: both, run: () => conversation.openAll() },
-  { name: "Show or hide message details", keys: ["shift+h"], where: both, run: () => conversation.toggleHeaders() },
+  { name: "Expand or collapse email", keys: ["o"], where: ["reader"], run: () => conversation.toggle() },
+  { name: "Expand all emails", keys: [";", "shift+o"], where: ["reader"], run: () => conversation.setAll(true) },
+  { name: "Collapse all emails", keys: [":"], where: ["reader"], run: () => conversation.setAll(false) },
+  { name: "Show or hide email details", keys: ["shift+h"], where: ["reader"], run: () => conversation.toggleHeaders() },
+
+  { name: "Go to the attachments", keys: ["shift+a"], where: ["reader"], run: () => rail.focus() },
+  { name: "Show or hide the attachments", keys: ["cmd+alt+0"], where: ["reader"], run: () => rail.toggle() },
+  { name: "Next attachment", keys: ["j", "arrowdown"], where: ["rail"], run: () => rail.move(1) },
+  { name: "Previous attachment", keys: ["k", "arrowup"], where: ["rail"], run: () => rail.move(-1) },
+  { name: "Quick Look", keys: ["space"], where: ["rail"], run: () => rail.previewActive() },
+  { name: "Jump to its email", keys: ["enter"], where: ["rail"], run: () => rail.jumpToActive() },
+  { name: "Save attachment", keys: ["cmd+s"], where: ["rail"], run: () => rail.saveActive() },
+  { name: "Back to the emails", keys: ["escape"], where: ["rail"], run: () => reader.focus() },
 
   { name: "Go to inbox", keys: ["g i"], where: both, run: () => showPart("first") },
   { name: "Go to other", keys: ["g o"], where: both, run: () => showPart("other") },
-  { name: "Go to reminders", keys: ["g h"], where: both, run: goTo("REMINDERS") },
+  { name: "Go to snoozed", keys: ["g h"], where: both, run: goTo("REMINDERS") },
   { name: "Snippets", keys: ["g ;"], where: both, run: () => attempt(manageSnippets) },
   { name: "Add a part to the inbox", keys: [], where: both, run: addSplit },
   { name: "Remove a part from the inbox", keys: [], where: both, run: removeSplit },
@@ -886,9 +939,9 @@ const commands: Command[] = [
   { name: "Go to bin", keys: ["g #"], where: both, run: goTo("TRASH") },
   { name: "Go to all mail", keys: ["g a"], where: both, run: goTo("ALL") },
   { name: "Go to label", keys: ["g l"], where: both, run: goToLabel },
-  { name: "Show only unread", keys: ["shift+u"], where: both, run: () => setFilter("unread") },
+  { name: "Show only unread", keys: [], where: both, run: () => setFilter("unread") },
   { name: "Show only starred", keys: ["shift+s"], where: both, run: () => setFilter("starred") },
-  { name: "Show only important", keys: ["shift+i"], where: both, run: () => setFilter("important") },
+  { name: "Show only important", keys: [], where: both, run: () => setFilter("important") },
   { name: "Show only emails nobody answered", keys: ["shift+r"], where: both, run: showUnanswered },
   { name: "All accounts", keys: ["ctrl+0"], where: both, run: () => go({ account: null }) },
   ...Array.from({ length: 9 }, (_, i): Command => ({
@@ -934,17 +987,30 @@ const commands: Command[] = [
 const shortcuts = new Shortcuts(commands);
 
 async function openMenu() {
-  const items = commands.filter((c) => !c.hidden && c.where.includes("list")).map((c) => ({ name: c.name, hint: c.keys[0] ? keyLabel(c.keys[0]) : "", value: c }));
+  const here = screen === "list" ? "list" : "reader";
+  const items = commands.filter((c) => !c.hidden && c.where.includes(here)).map((c) => ({ name: c.name, hint: c.keys[0] ? keyLabel(c.keys[0]) : "", value: c }));
   await (await pick("Type a command", items))?.run();
 }
 
+/** Enter on a draft continues it. */
+const answerOrEdit = () => (current()?.draft ? openCurrent() : answer("replyAll")());
+
+$("back").onclick = () => (document.body.classList.contains("writing-new") ? void composer.close() : leave());
+$("do-archive").onclick = () => void act({ kind: "archive" }, "Archived");
+$("do-delete").onclick = () => void act({ kind: "trash" }, "Moved to bin");
+$("do-label").onclick = () => void labelPicker();
+$("do-snooze").onclick = () => void remindMe();
+$("do-reply").onclick = () => void answer("replyAll")();
+$("do-forward").onclick = () => void answer("forward")();
+onUndo(() => void undo());
 $("write").onclick = () => void compose();
 $("open-health").onclick = () => void openStatus();
 
 await onKey(reader, (chord) => {
   if (document.querySelector("dialog[open]")) return false;
   const focus = document.activeElement;
-  if ($("compose").contains(focus)) {
+  // While a new email fills the window, nothing behind it should react.
+  if ($("compose").contains(focus) || document.body.classList.contains("writing-new")) {
     if (composer.inList && (chord === "tab" || chord === "shift+tab")) {
       composer.format(chord === "tab" ? "indent" : "outdent");
       return true;
@@ -973,22 +1039,23 @@ await onKey(reader, (chord) => {
   if (focus === view) return false;
   // Buttons keep Enter and Space.
   if (focus instanceof HTMLButtonElement && (chord === "enter" || chord === "space")) return false;
-  return shortcuts.press(focus === reader ? "reader" : "list", chord);
+  if (rail.element.contains(focus)) return shortcuts.press("rail", chord);
+  return shortcuts.press(screen === "list" ? "list" : "reader", chord);
 });
 
 await listen("mail-changed", () => {
-  void refresh(true);
+  void refresh(true, true);
   void loadAccounts();
 });
 await listen("status", () => void loadAccounts());
 await listen("drafts-changed", () => void draftsChanged());
-await listen<string>("notice", ({ payload }) => say(payload, 10_000));
+await listen<string>("notice", ({ payload }) => say(payload, { time: 10_000 }));
 await listen<number>("quit-asked", async ({ payload: count }) => {
   const emails = count === 1 ? "An email is" : `${count} emails are`;
   const yes = await confirm(`${emails} scheduled. Kite can only send while it is running. Quit anyway?`, "Quit");
   await invoke("quit", { yes });
 });
-await loadAccounts();
+await Promise.all([loadIcons(), loadAccounts()]);
 await loadSplits();
 await refresh(false);
 await draftsChanged();
@@ -999,5 +1066,5 @@ if (startupNote) await confirm(startupNote, "OK", false);
 
 if (import.meta.env.VITE_SELFTEST) {
   const { run } = await import("./selftest");
-  await run(reader, () => selected);
+  await run(reader, () => selected, () => refresh(true));
 }
