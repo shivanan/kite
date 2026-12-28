@@ -3,6 +3,9 @@ import { invoke } from "@tauri-apps/api/core";
 export interface Account {
   id: number;
   email: string;
+  tone: string;
+  /** Emails on this computer. */
+  messages: number;
   labels: [string, string][];
   status:
     | null

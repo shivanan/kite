@@ -2,35 +2,20 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
-import { label as keyLabel, Shortcuts, type Command } from "./commands";
+import { Shortcuts, type Command } from "./commands";
 import { Composer, type Draft, type Target } from "./compose";
 import { confirm, pick, pickTime, type Item } from "./menu";
-import { loadIcons } from "./parts";
+import { count, el, loadIcons } from "./parts";
 import { Rail, type Attachment } from "./rail";
 import { Reader } from "./reader";
+import { draftRow, drawRow, headingFor, quickActions, type Row } from "./rows";
+import { showSheet } from "./sheet";
+import { isMailbox, placeName, Sidebar, type Place } from "./sidebar";
 import { manageSnippets } from "./snippets";
 import { showStatus } from "./status";
 import { Strip, type Message } from "./strip";
 import { onUndo, say } from "./toast";
 import { describeWhen } from "./when";
-
-interface Row {
-  id: number;
-  accountId: number;
-  senders: string;
-  subject: string;
-  snippet: string;
-  date: number;
-  unread: boolean;
-  count: number;
-  starred: boolean;
-  newest: number;
-  /** When it came back to the inbox by itself, and when it will. */
-  returned: number | null;
-  due: number | null;
-  /** Set for emails you are still writing, which have negative IDs. */
-  draft?: Draft;
-}
 
 interface Thread {
   html: string;
@@ -47,14 +32,15 @@ const strip = new Strip((index) => jumpTo(index));
 const rail = new Rail((index) => jumpTo(index));
 const conversation = new Reader(reader, (index) => strip.mark(index));
 const search = $<HTMLInputElement>("search");
-const view = $<HTMLSelectElement>("view");
-const status = $("status");
+const sidebar = new Sidebar((to) => go(to), () => void openStatus());
 /** The list fills the window, and so does a conversation. */
 let screen: "list" | "conversation" = "list";
 const PAGE = 200;
 
 let accounts: Account[] = [];
-let place: { account: number | null; label: string } = { account: null, label: "INBOX" };
+/** Unread conversations in each account's inbox. */
+let unread = new Map<number, number>();
+let place: Place = { account: null, label: "INBOX" };
 type Filter = "unread" | "starred" | "important" | "noReply";
 const FILTERS: Record<Filter, string> = { unread: "unread", starred: "starred", important: "important", noReply: "waiting for a reply" };
 
@@ -88,45 +74,32 @@ let question = 0;
 
 const elements = new Map<number, { row: string; element: HTMLLIElement }>();
 
-function part(tag: string, name: string, text: string) {
-  const e = document.createElement(tag);
-  e.className = name;
-  e.textContent = text;
-  return e;
-}
+const searching = () => !!search.value.trim();
 
 function draw(row: Row) {
-  const key = JSON.stringify(row);
+  // "Yesterday" is only right for a day.
+  const key = JSON.stringify([row, place.label, new Date().toDateString()]);
   const known = elements.get(row.id);
   if (known?.row === key) return known.element;
-  const element = document.createElement("li");
-  element.role = "option";
-  element.dataset.id = String(row.id);
-  element.ariaSelected = "false";
-  element.classList.toggle("unread", row.unread);
-  element.append(
-    part("span", "senders", row.count > 1 ? `${row.senders} (${row.count})` : row.senders),
-    part("time", row.starred ? "star" : "", `${row.starred ? "★ " : ""}${rowTime(row)}`),
-    part("span", "subject", row.subject || "(no subject)"),
-    part("small", "", row.snippet),
-  );
+  const element = drawRow(row, place.label);
   elements.set(row.id, { row: key, element });
   return element;
 }
 
-function rowTime(row: Row) {
-  if (row.due) return `⏰ ${describeWhen(row.due)}`;
-  if (row.returned) return `Back ${shortDate(row.returned)}`;
-  return shortDate(row.date);
+/** Every row, with a heading wherever the date changes enough. */
+function drawAll() {
+  let last = "";
+  return rows.flatMap((row) => {
+    const name = headingFor(row, searching() ? "" : place.label);
+    if (name === last) return [draw(row)];
+    last = name;
+    const heading = el("li", "k-day", name);
+    heading.role = "presentation";
+    return [heading, draw(row)];
+  });
 }
 
-function shortDate(ms: number) {
-  const date = new Date(ms);
-  const now = new Date();
-  if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  const year = date.getFullYear() === now.getFullYear() ? undefined : "numeric";
-  return date.toLocaleDateString([], { day: "numeric", month: "short", year });
-}
+const nothing = () => (searching() ? "No mail matches that." : place.label === "INBOX" && !filter ? "You're all caught up." : "Nothing here.");
 
 /** With `hold`, the conversation you're reading stays even if something else took it off the list. */
 function setRows(next: Row[], keepPlace: boolean, hold = false) {
@@ -141,30 +114,20 @@ function setRows(next: Row[], keepPlace: boolean, hold = false) {
   const shown = new Set(rows.map((r) => r.id));
   for (const id of elements.keys()) if (!shown.has(id)) elements.delete(id);
   for (const id of picked.keys()) if (!shown.has(id)) picked.delete(id);
-  list.replaceChildren(...rows.map(draw));
+  list.replaceChildren(...drawAll());
   drawPicked();
-  if (searchNote || !rows.length) list.append(part("li", "note", searchNote || "Nothing here."));
+  if (searchNote || !rows.length) list.append(el("li", "k-note", searchNote || nothing()));
   const element = mark();
   if (!keepPlace) list.scrollTop = 0;
   // New mail above must not push what you're looking at off the screen.
   else if (list.scrollTop > 0 && index >= 0 && element && before !== undefined) list.scrollTop += element.offsetTop - before;
+  rowActions.follow();
   void show();
-}
-
-const DRAFT_STATES = { editing: "Draft", queued: "Sending soon", scheduled: "Scheduled", sending: "Sending", failed: "Not sent", unconfirmed: "Maybe sent" };
-
-function draftRow(draft: Draft): Row {
-  const text = new DOMParser().parseFromString(draft.content.html, "text/html").body.textContent ?? "";
-  return {
-    id: -draft.id, accountId: draft.accountId, senders: `${DRAFT_STATES[draft.state]}: ${draft.content.to || "nobody yet"}`,
-    subject: draft.content.subject, snippet: draft.note || text.slice(0, 120), date: draft.updated, unread: draft.state === "failed" || draft.state === "unconfirmed",
-    count: 1, starred: false, newest: 0, returned: null, due: draft.state === "scheduled" ? draft.sendAt : null, draft,
-  };
 }
 
 function drawPicked() {
   for (const row of rows) elements.get(row.id)!.element.ariaChecked = String(picked.has(row.id));
-  drawStatus();
+  drawAbout();
 }
 
 function mark() {
@@ -177,7 +140,10 @@ function select(index: number) {
   if (!rows.length) return;
   elements.get(rows[selected].id)!.element.ariaSelected = "false";
   selected = Math.max(0, Math.min(rows.length - 1, index));
-  mark()!.scrollIntoView({ block: "nearest" });
+  const element = mark()!;
+  // The first row brings its heading along.
+  if (selected) element.scrollIntoView({ block: "nearest" });
+  else list.scrollTop = 0;
   if (selected > rows.length - 50) void loadMore();
   if (screen === "list") return;
   // A reply belongs to the conversation you're leaving.
@@ -195,6 +161,7 @@ async function loadMore() {
 
 async function refresh(keepPlace: boolean, hold = false) {
   const mine = ++question;
+  void countUnread();
   const query = search.value.trim();
   if (query) return find(query, mine, keepPlace, hold);
   searchNote = "";
@@ -213,9 +180,11 @@ async function refresh(keepPlace: boolean, hold = false) {
 }
 
 function drawSplits() {
-  $("splits").hidden = place.label !== "INBOX" || !splits.length;
+  $("splits").hidden = place.label !== "INBOX" || !splits.length || searching();
   $("splits").replaceChildren(...splits.map((s) => {
-    const button = part("button", "", s.unread ? `${s.name} ${s.unread}` : s.name);
+    const button = el("button", "", s.name);
+    if (s.unread) button.append(el("span", "k-side-count", s.unread.toLocaleString()));
+    button.type = "button";
     button.role = "tab";
     button.ariaSelected = String(s.label === split);
     button.title = s.query;
@@ -251,7 +220,7 @@ let local: Row[] | null = [];
 
 function results() {
   const known = new Set(local?.map((r) => r.id));
-  return [...(local ?? []), ...fromGmail.filter((r) => !known.has(r.id))];
+  return [...(local ?? []), ...fromGmail.filter((r) => !known.has(r.id))].sort((a, b) => b.date - a.date);
 }
 
 async function find(query: string, mine: number, keepPlace: boolean, hold: boolean) {
@@ -260,6 +229,7 @@ async function find(query: string, mine: number, keepPlace: boolean, hold: boole
   const found = await invoke<Row[] | null>("search", { account: place.account, query });
   if (mine !== question) return;
   local = found;
+  drawSplits();
   setRows(results(), keepPlace, hold);
 }
 
@@ -362,11 +332,11 @@ async function showDraft(id: number, draft: Draft) {
   say(draft.note || (draft.state === "scheduled" ? `Will be sent ${describeWhen(draft.sendAt!)}. Press Enter to change it.` : "Press Enter to continue writing."));
 }
 
-const placeName = () => (search.value.trim() ? "Search results" : view.selectedOptions[0]?.textContent?.replace("Inbox, all accounts", "All inboxes").replace(", all accounts", "") ?? "Inbox");
+const title = () => (searching() ? "Search results" : placeName(place, accounts));
 
 function drawBack() {
-  $("back-name").textContent = placeName();
-  $("back").title = `Back to ${placeName()} · U`;
+  $("back-name").textContent = title();
+  $("back").title = `Back to ${title()} · U`;
 }
 
 /** Such as "1 of 13". */
@@ -437,64 +407,51 @@ async function markRead(id: number) {
 
 let unsent: Draft[] = [];
 
-function drawStatus() {
-  const describe = ({ status: s, email }: Account) => {
-    switch (s?.state) {
-      case "downloading": return `${email}: ${s.waiting.toLocaleString()} left to download`;
-      case "syncing": return `${email}: checking for mail`;
-      case "retrying": return `${email}: ${s.reason} Trying again soon.`;
-      case "stopped": return `${email}: ${s.reason}`;
-      case "upToDate": return s.failed ? `${email}: ${s.failed} messages could not be downloaded` : "";
-      default: return "";
-    }
-  };
-  // Problems first, since only the start may fit.
-  const order = ["stopped", "retrying"];
-  const sorted = [...accounts].sort((a, b) => order.indexOf(b.status?.state ?? "") - order.indexOf(a.status?.state ?? ""));
+async function countUnread() {
+  unread = new Map(await invoke<[number, number][]>("inbox_unread"));
+  drawAbout();
+}
+
+/** The title of the list with what matters about it, the sidebar, and any problem. */
+function drawAbout() {
+  $("place-name").textContent = title();
+  const waiting = place.account === null ? [...unread.values()].reduce((a, b) => a + b, 0) : unread.get(place.account) ?? 0;
+  $("place-about").textContent = picked.size ? `${picked.size.toLocaleString()} selected`
+    : searching() ? (rows.length ? count(rows.length, "conversation") : "")
+    : place.label === "INBOX" && waiting ? `${waiting.toLocaleString()} unread` : "";
+  sidebar.show(place, accounts, unread);
+  drawProblem();
+}
+
+/** The most pressing problem, with a way to deal with it. */
+function drawProblem() {
+  const stopped = accounts.find((a) => a.status?.state === "stopped");
+  const retrying = accounts.find((a) => a.status?.state === "retrying");
   const attention = unsent.filter((d) => d.state === "failed" || d.state === "unconfirmed").length;
-  const waiting = attention ? `${attention} email${attention > 1 ? "s" : ""} not sent: press G then D   ·   ` : "";
-  const count = picked.size ? `${picked.size} selected   ·   ` : "";
-  status.textContent = count + waiting + sorted.map(describe).filter(Boolean).join("   ·   ") || count + waiting || (accounts.length ? "Up to date" : "");
-  status.title = status.textContent;
+  const reason = (a: Account) => (a.status && "reason" in a.status ? `${a.email}: ${a.status.reason}` : "");
+  const [words, action, run]: [string, string, () => unknown] =
+    stopped ? [reason(stopped), "Sign in again", () => $("add").click()]
+    : attention ? [`${count(attention, "email")} not sent.`, "Show", () => go({ label: "DRAFT" })]
+    : retrying ? [`${reason(retrying)} Trying again soon.`, "Retry", () => invoke("check_now")]
+    : ["", "", () => {}];
+  $("banner").hidden = !words;
+  // An unchanged alert must not be read out again.
+  if ($("banner-words").textContent !== words) $("banner-words").textContent = words;
+  $("banner-action").textContent = action;
+  $("banner-action").onclick = () => void attempt(async () => run());
 }
 
-const PLACES = [["INBOX", "Inbox"], ["STARRED", "Starred"], ["REMINDERS", "Snoozed"], ["DRAFT", "Drafts"], ["SENT", "Sent"], ["DONE", "Done"], ["MUTED", "Muted"],
-  ["ALL", "All mail"], ["SPAM", "Spam"], ["TRASH", "Bin"]];
-
-function drawPlaces() {
-  const group = (title: string, account: number | null, places: string[][]) => {
-    const element = document.createElement("optgroup");
-    element.label = title;
-    for (const [label, name] of places) {
-      const option = document.createElement("option");
-      option.value = JSON.stringify({ account, label });
-      option.textContent = account === null ? `${name}, all accounts` : name;
-      element.append(option);
-    }
-    return element;
-  };
-  view.replaceChildren(
-    group("All accounts", null, PLACES),
-    ...accounts.map((a) => group(a.email, a.id, [...PLACES, ...a.labels])),
-  );
-  view.value = JSON.stringify(place);
-}
-
-view.addEventListener("change", () => {
-  go(JSON.parse(view.value));
-});
-
-function go(to: Partial<typeof place>) {
+function go(to: Partial<Place>) {
   place = { ...place, ...to };
   // A label belongs to one account, so it can't follow you to another.
-  const known = [...view.options].some((o) => o.value === JSON.stringify(place));
+  const known = isMailbox(place.label) || accounts.some((a) => a.id === place.account && a.labels.some(([id]) => id === place.label));
   if (!known) place = { ...place, label: "INBOX" };
-  view.value = JSON.stringify(place);
   leave();
   search.value = "";
   clearTimeout(gmailTimer);
   picked.clear();
   setFilter(null);
+  drawAbout();
   list.focus();
 }
 
@@ -509,22 +466,30 @@ function setFilter(next: Filter | null) {
 $("filter").onclick = () => setFilter(null);
 
 const loadAccounts = setUpAccounts((next) => {
-  const names = (all: Account[]) => JSON.stringify(all.map((a) => [a.id, a.email, a.labels]));
-  const changed = names(next) !== names(accounts);
   accounts = next;
-  // Rebuilding the menu would close it while you're choosing.
-  if (changed) drawPlaces();
-  drawStatus();
+  drawAbout();
 });
 
 list.addEventListener("click", (e) => {
   const id = (e.target as HTMLElement).closest("li")?.dataset.id;
-  if (!id) return;
+  if (!id || rowActions.covers(e)) return;
   select(rows.findIndex((r) => r.id === Number(id)));
   openCurrent();
 });
 list.addEventListener("scroll", () => {
   if (list.scrollTop + list.clientHeight * 3 > list.scrollHeight) void loadMore();
+});
+const rowActions = quickActions(list, {
+  archive: (id) => act({ kind: "archive" }, "Archived", 1, id),
+  snooze: (id) => remindMe(id),
+  star: (id) => act({ kind: "star" }, "Changed star", 1, id),
+});
+// "Today" may have ended while Kite was in the background.
+let day = new Date().toDateString();
+addEventListener("focus", () => {
+  if (day === new Date().toDateString()) return;
+  day = new Date().toDateString();
+  void refresh(true, true);
 });
 
 // Actions
@@ -537,9 +502,10 @@ const composer = new Composer((message, options) => {
 
 const current = () => rows[selected];
 
-function targets(): Target[] {
-  if (picked.size) return [...picked.values()];
-  const row = current();
+/** What an action is for: `only` this conversation, or else the selected ones, or else the current one. */
+function targets(only?: number): Target[] {
+  if (picked.size && !only) return [...picked.values()];
+  const row = only ? rows.find((r) => r.id === only) : current();
   return row && !row.draft ? [{ thread: row.id, newest: row.newest }] : [];
 }
 
@@ -552,18 +518,18 @@ async function attempt(work: () => Promise<unknown>) {
 }
 
 /** Does something to the selected conversations. `step` then moves: 1 is the next one, -1 the previous. */
-function act(action: object, what: string, step = 1) {
-  return change((targets) => invoke<boolean>("act", { targets, action, what }), what, step);
+function act(action: object, what: string, step = 1, only?: number) {
+  return change((targets) => invoke<boolean>("act", { targets, action, what }), what, step, only);
 }
 
-function change(run: (targets: Target[]) => Promise<boolean>, what: string, step = 1) {
+function change(run: (targets: Target[]) => Promise<boolean>, what: string, step = 1, only?: number) {
   return attempt(async () => {
-    const on = targets();
+    const on = targets(only);
     if (!on.length) return;
     const place = selected;
     const before = current()?.id;
     const changed = await run(on);
-    picked.clear();
+    if (!only) picked.clear();
     await refresh(true);
     // What took its place is the next one already.
     if (step < 0 && place > 0) select(place - 1);
@@ -595,15 +561,16 @@ async function markUnread() {
 
 // Later
 
-const remindMe = () =>
+const remindMe = (only?: number) =>
   attempt(async () => {
-    if (!targets().length) return;
-    const due = picked.size ? rows.some((r) => picked.has(r.id) && r.due) : current()?.due;
+    const on = targets(only);
+    if (!on.length) return;
+    const due = rows.some((r) => r.due && on.some((t) => t.thread === r.id));
     const at = await pickTime("Bring back", due ? [{ name: "Remove reminder", value: "none" as const }] : []);
-    if (at === "none") await change((targets) => invoke("cancel_timers", { targets, what: "Removed reminder" }), "Removed reminder");
+    if (at === "none") await change((targets) => invoke("cancel_timers", { targets, what: "Removed reminder" }), "Removed reminder", 1, only);
     else if (at) {
       const what = `Back ${describeWhen(at)}`;
-      await change((targets) => invoke("snooze", { targets, until: at, what }), what);
+      await change((targets) => invoke("snooze", { targets, until: at, what }), what, 1, only);
     }
   });
 
@@ -613,7 +580,7 @@ function showUnanswered() {
 }
 
 function showPart(which: "first" | "other") {
-  go({ label: "INBOX" });
+  go(which === "first" ? { account: null, label: "INBOX" } : { label: "INBOX" });
   const label = which === "first" ? splits[0]?.label : splits.at(-1)?.label;
   if (label) showSplit(label);
 }
@@ -648,7 +615,7 @@ interface Choices {
   labels: [string, string, boolean][];
 }
 
-const isUserLabel = () => !PLACES.some(([label]) => label === place.label);
+const isUserLabel = () => !isMailbox(place.label);
 
 async function chooseLabel(title: string, then: (id: string, name: string, isOn: boolean) => unknown) {
   await attempt(async () => {
@@ -739,7 +706,7 @@ function openCurrent() {
 
 async function draftsChanged() {
   unsent = await invoke<Draft[]>("drafts", { account: null });
-  drawStatus();
+  drawAbout();
   if (place.label === "DRAFT") await refresh(true, true);
 }
 
@@ -853,143 +820,170 @@ const openStatus = () =>
 
 const both: Command["where"] = ["list", "reader"];
 /** A screenful of the list, keeping one row in sight. */
-const page = () => Math.max(1, Math.floor(list.clientHeight / (mark()?.offsetHeight || 64)) - 1);
+const page = () => Math.max(1, Math.floor(list.clientHeight / (mark()?.offsetHeight || 52)) - 1);
 const goTo = (label: string) => () => go({ label });
 
+const group = (name: string, list: Omit<Command, "group">[]): Command[] => list.map((c) => ({ ...c, group: name }));
+
 const commands: Command[] = [
-  { name: "Command menu", keys: ["cmd+k"], where: both, run: () => void openMenu(), hidden: true },
-  { name: "Search", keys: ["/"], where: both, run: () => (leave(), search.focus(), search.select()) },
-  { name: "Undo", keys: ["z"], where: both, run: undo },
-
-  { name: "Next conversation", keys: ["j"], where: both, run: () => select(selected + 1), hidden: true },
-  { name: "Previous conversation", keys: ["k"], where: both, run: () => select(selected - 1), hidden: true },
-  { name: "Next conversation", keys: ["arrowdown"], where: ["list"], run: () => select(selected + 1), hidden: true },
-  { name: "Previous conversation", keys: ["arrowup"], where: ["list"], run: () => select(selected - 1), hidden: true },
-  { name: "Next email", keys: ["n"], where: ["reader"], run: () => conversation.move(1) },
-  { name: "Previous email", keys: ["p"], where: ["reader"], run: () => conversation.move(-1) },
-  { name: "Open", keys: ["enter", "o"], where: ["list"], run: openCurrent, hidden: true },
-  { name: "Back", keys: ["escape"], where: both, run: back, hidden: true },
-  { name: "Back to the list", keys: ["u"], where: ["reader"], run: leave },
-  { name: "Page down", keys: ["space"], where: ["list"], run: () => select(selected + page()), hidden: true },
-  { name: "Page up", keys: ["shift+space"], where: ["list"], run: () => select(selected - page()), hidden: true },
-  { name: "Jump to top", keys: ["cmd+arrowup"], where: ["list"], run: () => select(0) },
-  { name: "Jump to bottom", keys: ["cmd+arrowdown"], where: ["list"], run: () => select(rows.length - 1) },
-  { name: "Show new messages", keys: ["shift+n"], where: both, run: () => (void invoke("check_now"), select(0)) },
-
-  { name: "Next part of the inbox", keys: ["tab"], where: ["list"], run: () => nextSplit(1) },
-  { name: "Previous part of the inbox", keys: ["shift+tab"], where: ["list"], run: () => nextSplit(-1) },
-
-  { name: "Snooze", keys: ["b", "h"], where: both, run: remindMe },
-  { name: "Archive", keys: ["e"], where: both, run: simple("archive", "Archived") },
-  { name: "Move back to the inbox", keys: ["shift+e"], where: both, run: simple("unarchive", "Moved to inbox") },
-  { name: "Star or remove star", keys: ["s"], where: both, run: simple("star", "Changed star") },
-  { name: "Mark read", keys: ["shift+i"], where: both, run: simple("read", "Marked read") },
-  { name: "Mark unread", keys: ["shift+u"], where: both, run: markUnread },
-  { name: "Mute or unmute", keys: ["shift+m"], where: both, run: simple("mute", "Changed mute") },
-  { name: "Move to bin", keys: ["#"], where: both, run: simple("trash", "Moved to bin") },
-  { name: "Mark as spam", keys: ["!"], where: both, run: simple("spam", "Marked as spam") },
-  { name: "Unsubscribe", keys: ["cmd+u"], where: both, run: unsubscribe },
-  { name: "Print", keys: ["cmd+p"], where: both, run: print },
-  { name: "Select conversation", keys: ["x"], where: both, run: toggleSelected },
-  { name: "Select all from here", keys: ["cmd+a"], where: ["list"], run: () => selectFrom(selected) },
-  { name: "Select all loaded", keys: ["cmd+shift+a"], where: ["list"], run: () => selectFrom(0) },
-
-  { name: "Move to label", keys: ["v"], where: both, run: move },
-  { name: "Add or remove label", keys: ["l"], where: both, run: labelPicker },
-  { name: "Open label menu", keys: ["arrowleft"], where: ["list"], run: labelPicker, hidden: true },
-  { name: "Remove label", keys: ["y"], where: both, run: () => removeLabel() },
-  { name: "Remove label, then next", keys: ["["], where: both, run: () => removeLabel(1) },
-  { name: "Remove label, then previous", keys: ["]"], where: both, run: () => removeLabel(-1) },
-  { name: "Remove all labels", keys: ["shift+y"], where: both, run: removeAllLabels },
-
-  { name: "Compose", keys: ["c"], where: both, run: compose },
-  { name: "Reply all", keys: ["a"], where: both, run: answer("replyAll") },
-  { name: "Open the link, or reply all", keys: ["enter"], where: ["reader"], run: () => conversation.openLink() || answerOrEdit() },
-  { name: "Reply", keys: ["r"], where: both, run: answer("reply") },
-  { name: "Forward", keys: ["f"], where: both, run: answer("forward") },
-  { name: "Open link or attachment", keys: ["cmd+o"], where: both, run: openSomething },
-  { name: "Next link", keys: ["tab"], where: ["reader"], run: () => conversation.nextLink(1), hidden: true },
-  { name: "Previous link", keys: ["shift+tab"], where: ["reader"], run: () => conversation.nextLink(-1), hidden: true },
-  { name: "Expand or collapse email", keys: ["o"], where: ["reader"], run: () => conversation.toggle() },
-  { name: "Expand all emails", keys: [";", "shift+o"], where: ["reader"], run: () => conversation.setAll(true) },
-  { name: "Collapse all emails", keys: [":"], where: ["reader"], run: () => conversation.setAll(false) },
-  { name: "Show or hide email details", keys: ["shift+h"], where: ["reader"], run: () => conversation.toggleHeaders() },
-
-  { name: "Go to the attachments", keys: ["shift+a"], where: ["reader"], run: () => rail.focus() },
-  { name: "Show or hide the attachments", keys: ["cmd+alt+0"], where: ["reader"], run: () => rail.toggle() },
-  { name: "Next attachment", keys: ["j", "arrowdown"], where: ["rail"], run: () => rail.move(1) },
-  { name: "Previous attachment", keys: ["k", "arrowup"], where: ["rail"], run: () => rail.move(-1) },
-  { name: "Quick Look", keys: ["space"], where: ["rail"], run: () => rail.previewActive() },
-  { name: "Jump to its email", keys: ["enter"], where: ["rail"], run: () => rail.jumpToActive() },
-  { name: "Save attachment", keys: ["cmd+s"], where: ["rail"], run: () => rail.saveActive() },
-  { name: "Back to the emails", keys: ["escape"], where: ["rail"], run: () => reader.focus() },
-
-  { name: "Go to inbox", keys: ["g i"], where: both, run: () => showPart("first") },
-  { name: "Go to other", keys: ["g o"], where: both, run: () => showPart("other") },
-  { name: "Go to snoozed", keys: ["g h"], where: both, run: goTo("REMINDERS") },
-  { name: "Snippets", keys: ["g ;"], where: both, run: () => attempt(manageSnippets) },
-  { name: "Add a part to the inbox", keys: [], where: both, run: addSplit },
-  { name: "Remove a part from the inbox", keys: [], where: both, run: removeSplit },
-  { name: "Go to starred", keys: ["g s"], where: both, run: goTo("STARRED") },
-  { name: "Go to drafts", keys: ["g d"], where: both, run: goTo("DRAFT") },
-  { name: "Go to sent", keys: ["g t"], where: both, run: goTo("SENT") },
-  { name: "Go to done", keys: ["g e"], where: both, run: goTo("DONE") },
-  { name: "Go to muted", keys: ["g m"], where: both, run: goTo("MUTED") },
-  { name: "Go to spam", keys: ["g !"], where: both, run: goTo("SPAM") },
-  { name: "Go to bin", keys: ["g #"], where: both, run: goTo("TRASH") },
-  { name: "Go to all mail", keys: ["g a"], where: both, run: goTo("ALL") },
-  { name: "Go to label", keys: ["g l"], where: both, run: goToLabel },
-  { name: "Show only unread", keys: [], where: both, run: () => setFilter("unread") },
-  { name: "Show only starred", keys: ["shift+s"], where: both, run: () => setFilter("starred") },
-  { name: "Show only important", keys: [], where: both, run: () => setFilter("important") },
-  { name: "Show only emails nobody answered", keys: ["shift+r"], where: both, run: showUnanswered },
-  { name: "All accounts", keys: ["ctrl+0"], where: both, run: () => go({ account: null }) },
-  ...Array.from({ length: 9 }, (_, i): Command => ({
-    name: `Account ${i + 1}`, keys: [`ctrl+${i + 1}`], where: both, hidden: true, run: () => accounts[i] && go({ account: accounts[i].id }),
-  })),
-
-  { name: "Bigger text", keys: ["cmd+="], where: ["list", "reader", "compose"], run: () => setZoom(zoom + 0.1) },
-  { name: "Smaller text", keys: ["cmd+-"], where: ["list", "reader", "compose"], run: () => setZoom(zoom - 0.1) },
-  { name: "Normal text size", keys: ["cmd+0"], where: ["list", "reader", "compose"], run: () => setZoom(1) },
-  { name: "Find in conversation", keys: ["cmd+f"], where: both, run: openFind },
-  { name: "Add account", keys: [], where: both, run: () => $("add").click() },
-  { name: "Status and activity", keys: [], where: both, run: openStatus },
-  { name: "Remove an account", keys: [], where: both, run: openStatus },
-
-  { name: "Close draft", keys: ["escape"], where: ["compose"], run: () => composer.close() },
-  { name: "Send", keys: ["cmd+enter"], where: ["compose"], run: () => composer.send(false, false) },
-  { name: "Send and mark done", keys: ["cmd+shift+enter"], where: ["compose"], run: () => composer.send(false, true) },
-  { name: "Send instantly", keys: ["cmd+shift+z"], where: ["compose"], run: () => composer.send(true, false) },
-  { name: "Send later", keys: ["cmd+shift+l"], where: ["compose"], run: () => composer.sendLater() },
-  { name: "Remind me", keys: ["cmd+shift+h"], where: ["compose"], run: () => composer.remind() },
-  { name: "Use snippet", keys: ["cmd+;"], where: ["compose"], run: () => composer.snippet() },
-  { name: "To", keys: ["cmd+shift+o"], where: ["compose"], run: () => composer.focus("to") },
-  { name: "Cc", keys: ["cmd+shift+c"], where: ["compose"], run: () => composer.focus("cc") },
-  { name: "Bcc", keys: ["cmd+shift+b"], where: ["compose"], run: () => composer.focus("bcc") },
-  { name: "From", keys: ["cmd+shift+f"], where: ["compose"], run: () => composer.focus("from") },
-  { name: "Subject", keys: ["cmd+shift+s"], where: ["compose"], run: () => composer.focus("subject") },
-  { name: "Attach", keys: ["cmd+shift+u"], where: ["compose"], run: () => composer.attach() },
-  { name: "Discard draft", keys: ["cmd+shift+,"], where: ["compose"], run: () => composer.discard() },
-  { name: "Move introducer to Bcc", keys: ["cmd+shift+i"], where: ["compose"], run: () => composer.intro() },
-  { name: "Bold", keys: ["cmd+b"], where: ["compose"], run: () => composer.format("bold") },
-  { name: "Italic", keys: ["cmd+i"], where: ["compose"], run: () => composer.format("italic") },
-  { name: "Underline", keys: ["cmd+u"], where: ["compose"], run: () => composer.format("underline") },
-  { name: "Strikethrough", keys: ["cmd+shift+x"], where: ["compose"], run: () => composer.format("strikeThrough") },
-  { name: "Link", keys: ["cmd+k"], where: ["compose"], run: () => composer.link() },
-  { name: "Colour", keys: ["cmd+o"], where: ["compose"], run: () => composer.colour() },
-  { name: "Numbered list", keys: ["cmd+shift+7"], where: ["compose"], run: () => composer.format("insertOrderedList") },
-  { name: "Bulleted list", keys: ["cmd+shift+8"], where: ["compose"], run: () => composer.format("insertUnorderedList") },
-  { name: "Quote", keys: ["cmd+shift+9"], where: ["compose"], run: () => composer.format("formatBlock", "blockquote") },
-  { name: "Increase indent", keys: ["cmd+]"], where: ["compose"], run: () => composer.format("indent") },
-  { name: "Decrease indent", keys: ["cmd+["], where: ["compose"], run: () => composer.format("outdent") },
+  ...group("Anywhere", [
+    { name: "Command menu", keys: ["cmd+k"], where: both, run: () => void openMenu(), hidden: true },
+    { name: "Search", keys: ["/"], where: both, run: () => (leave(), search.focus(), search.select()) },
+    { name: "Undo", keys: ["z"], where: both, run: undo },
+    { name: "Keyboard shortcuts", keys: ["?"], where: both, run: () => showSheet(commands) },
+  ]),
+  ...group("Moving around", [
+    { name: "Next conversation", keys: ["j"], where: both, run: () => select(selected + 1), hidden: true },
+    { name: "Previous conversation", keys: ["k"], where: both, run: () => select(selected - 1), hidden: true },
+    { name: "Next conversation", keys: ["arrowdown"], where: ["list"], run: () => select(selected + 1), hidden: true },
+    { name: "Previous conversation", keys: ["arrowup"], where: ["list"], run: () => select(selected - 1), hidden: true },
+    { name: "Next email", keys: ["n"], where: ["reader"], run: () => conversation.move(1) },
+    { name: "Previous email", keys: ["p"], where: ["reader"], run: () => conversation.move(-1) },
+    { name: "Open", keys: ["enter", "o"], where: ["list"], run: openCurrent, hidden: true },
+    { name: "Back", keys: ["escape"], where: both, run: back, hidden: true },
+    { name: "Back to the list", keys: ["u"], where: ["reader"], run: leave },
+    { name: "Page down", keys: ["space"], where: ["list"], run: () => select(selected + page()), hidden: true },
+    { name: "Page up", keys: ["shift+space"], where: ["list"], run: () => select(selected - page()), hidden: true },
+    { name: "Jump to top", keys: ["cmd+arrowup"], where: ["list"], run: () => select(0) },
+    { name: "Jump to bottom", keys: ["cmd+arrowdown"], where: ["list"], run: () => select(rows.length - 1) },
+    { name: "Show new messages", keys: ["shift+n"], where: both, run: () => (void invoke("check_now"), select(0)) },
+    { name: "Next part of the inbox", keys: ["tab"], where: ["list"], run: () => nextSplit(1) },
+    { name: "Previous part of the inbox", keys: ["shift+tab"], where: ["list"], run: () => nextSplit(-1) },
+  ]),
+  ...group("Actions", [
+    { name: "Snooze", keys: ["b", "h"], where: both, run: () => remindMe() },
+    { name: "Archive", keys: ["e"], where: both, run: simple("archive", "Archived") },
+    { name: "Move back to the inbox", keys: ["shift+e"], where: both, run: simple("unarchive", "Moved to inbox") },
+    { name: "Star or remove star", keys: ["s"], where: both, run: simple("star", "Changed star") },
+    { name: "Mark read", keys: ["shift+i"], where: both, run: simple("read", "Marked read") },
+    { name: "Mark unread", keys: ["shift+u"], where: both, run: markUnread },
+    { name: "Mute or unmute", keys: ["shift+m"], where: both, run: simple("mute", "Changed mute") },
+    { name: "Move to bin", keys: ["#"], where: both, run: simple("trash", "Moved to bin") },
+    { name: "Mark as spam", keys: ["!"], where: both, run: simple("spam", "Marked as spam") },
+    { name: "Unsubscribe", keys: ["cmd+u"], where: both, run: unsubscribe },
+    { name: "Print", keys: ["cmd+p"], where: both, run: print },
+    { name: "Select conversation", keys: ["x"], where: both, run: toggleSelected },
+    { name: "Select all from here", keys: ["cmd+a"], where: ["list"], run: () => selectFrom(selected) },
+    { name: "Select all loaded", keys: ["cmd+shift+a"], where: ["list"], run: () => selectFrom(0) },
+  ]),
+  ...group("Labels", [
+    { name: "Move to label", keys: ["v"], where: both, run: move },
+    { name: "Add or remove label", keys: ["l"], where: both, run: labelPicker },
+    { name: "Open label menu", keys: ["arrowleft"], where: ["list"], run: labelPicker, hidden: true },
+    { name: "Remove label", keys: ["y"], where: both, run: () => removeLabel() },
+    { name: "Remove label, then next", keys: ["["], where: both, run: () => removeLabel(1) },
+    { name: "Remove label, then previous", keys: ["]"], where: both, run: () => removeLabel(-1) },
+    { name: "Remove all labels", keys: ["shift+y"], where: both, run: removeAllLabels },
+  ]),
+  ...group("Conversation", [
+    { name: "Compose", keys: ["c"], where: both, run: compose },
+    { name: "Reply all", keys: ["a"], where: both, run: answer("replyAll") },
+    { name: "Open the link, or reply all", keys: ["enter"], where: ["reader"], run: () => conversation.openLink() || answerOrEdit() },
+    { name: "Reply", keys: ["r"], where: both, run: answer("reply") },
+    { name: "Forward", keys: ["f"], where: both, run: answer("forward") },
+    { name: "Open link or attachment", keys: ["cmd+o"], where: both, run: openSomething },
+    { name: "Next link", keys: ["tab"], where: ["reader"], run: () => conversation.nextLink(1), hidden: true },
+    { name: "Previous link", keys: ["shift+tab"], where: ["reader"], run: () => conversation.nextLink(-1), hidden: true },
+    { name: "Expand or collapse email", keys: ["o"], where: ["reader"], run: () => conversation.toggle() },
+    { name: "Expand all emails", keys: [";", "shift+o"], where: ["reader"], run: () => conversation.setAll(true) },
+    { name: "Collapse all emails", keys: [":"], where: ["reader"], run: () => conversation.setAll(false) },
+    { name: "Show or hide email details", keys: ["shift+h"], where: ["reader"], run: () => conversation.toggleHeaders() },
+  ]),
+  ...group("Attachments", [
+    { name: "Go to the attachments", keys: ["shift+a"], where: ["reader"], run: () => rail.focus() },
+    { name: "Show or hide the attachments", keys: ["cmd+alt+0"], where: ["reader"], run: () => rail.toggle() },
+    { name: "Next attachment", keys: ["j", "arrowdown"], where: ["rail"], run: () => rail.move(1) },
+    { name: "Previous attachment", keys: ["k", "arrowup"], where: ["rail"], run: () => rail.move(-1) },
+    { name: "Quick Look", keys: ["space"], where: ["rail"], run: () => rail.previewActive() },
+    { name: "Jump to its email", keys: ["enter"], where: ["rail"], run: () => rail.jumpToActive() },
+    { name: "Save attachment", keys: ["cmd+s"], where: ["rail"], run: () => rail.saveActive() },
+    { name: "Back to the emails", keys: ["escape"], where: ["rail"], run: () => reader.focus() },
+  ]),
+  ...group("Go to", [
+    { name: "Go to inbox", keys: ["g i"], where: both, run: () => showPart("first") },
+    { name: "Go to other", keys: ["g o"], where: both, run: () => showPart("other") },
+    { name: "Go to snoozed", keys: ["g h"], where: both, run: goTo("REMINDERS") },
+    { name: "Snippets", keys: ["g ;"], where: both, run: () => attempt(manageSnippets) },
+    { name: "Add a part to the inbox", keys: [], where: both, run: addSplit },
+    { name: "Remove a part from the inbox", keys: [], where: both, run: removeSplit },
+    { name: "Go to starred", keys: ["g s"], where: both, run: goTo("STARRED") },
+    { name: "Go to drafts", keys: ["g d"], where: both, run: goTo("DRAFT") },
+    { name: "Go to sent", keys: ["g t"], where: both, run: goTo("SENT") },
+    { name: "Go to done", keys: ["g e"], where: both, run: goTo("DONE") },
+    { name: "Go to muted", keys: ["g m"], where: both, run: goTo("MUTED") },
+    { name: "Go to spam", keys: ["g !"], where: both, run: goTo("SPAM") },
+    { name: "Go to bin", keys: ["g #"], where: both, run: goTo("TRASH") },
+    { name: "Go to all mail", keys: ["g a"], where: both, run: goTo("ALL") },
+    { name: "Go to label", keys: ["g l"], where: both, run: goToLabel },
+    { name: "Show only unread", keys: [], where: both, run: () => setFilter("unread") },
+    { name: "Show only starred", keys: ["shift+s"], where: both, run: () => setFilter("starred") },
+    { name: "Show only important", keys: [], where: both, run: () => setFilter("important") },
+    { name: "Show only emails nobody answered", keys: ["shift+r"], where: both, run: showUnanswered },
+    { name: "All accounts", keys: ["ctrl+0"], where: both, run: () => go({ account: null }) },
+    ...Array.from({ length: 9 }, (_, i) => ({
+      name: i ? `Account ${i + 1}` : "Account 1, 2, 3…", keys: [`ctrl+${i + 1}`], where: both, hidden: true, offSheet: i > 0, run: () => accounts[i] && go({ account: accounts[i].id, label: "INBOX" }),
+    })),
+  ]),
+  ...group("Kite", [
+    { name: "Bigger text", keys: ["cmd+="], where: ["list", "reader", "compose"], run: () => setZoom(zoom + 0.1) },
+    { name: "Smaller text", keys: ["cmd+-"], where: ["list", "reader", "compose"], run: () => setZoom(zoom - 0.1) },
+    { name: "Normal text size", keys: ["cmd+0"], where: ["list", "reader", "compose"], run: () => setZoom(1) },
+    { name: "Find in conversation", keys: ["cmd+f"], where: both, run: openFind },
+    { name: "Add account", keys: [], where: both, run: () => $("add").click() },
+    { name: "Status and activity", keys: [], where: both, run: openStatus },
+    { name: "Remove an account", keys: [], where: both, run: openStatus },
+  ]),
+  ...group("Writing", [
+    { name: "Close draft", keys: ["escape"], where: ["compose"], run: () => composer.close() },
+    { name: "Send", keys: ["cmd+enter"], where: ["compose"], run: () => composer.send(false, false) },
+    { name: "Send and mark done", keys: ["cmd+shift+enter"], where: ["compose"], run: () => composer.send(false, true) },
+    { name: "Send instantly", keys: ["cmd+shift+z"], where: ["compose"], run: () => composer.send(true, false) },
+    { name: "Send later", keys: ["cmd+shift+l"], where: ["compose"], run: () => composer.sendLater() },
+    { name: "Remind me", keys: ["cmd+shift+h"], where: ["compose"], run: () => composer.remind() },
+    { name: "Use snippet", keys: ["cmd+;"], where: ["compose"], run: () => composer.snippet() },
+    { name: "To", keys: ["cmd+shift+o"], where: ["compose"], run: () => composer.focus("to") },
+    { name: "Cc", keys: ["cmd+shift+c"], where: ["compose"], run: () => composer.focus("cc") },
+    { name: "Bcc", keys: ["cmd+shift+b"], where: ["compose"], run: () => composer.focus("bcc") },
+    { name: "From", keys: ["cmd+shift+f"], where: ["compose"], run: () => composer.focus("from") },
+    { name: "Subject", keys: ["cmd+shift+s"], where: ["compose"], run: () => composer.focus("subject") },
+    { name: "Attach", keys: ["cmd+shift+u"], where: ["compose"], run: () => composer.attach() },
+    { name: "Discard draft", keys: ["cmd+shift+,"], where: ["compose"], run: () => composer.discard() },
+    { name: "Move introducer to Bcc", keys: ["cmd+shift+i"], where: ["compose"], run: () => composer.intro() },
+    { name: "Bold", keys: ["cmd+b"], where: ["compose"], run: () => composer.format("bold") },
+    { name: "Italic", keys: ["cmd+i"], where: ["compose"], run: () => composer.format("italic") },
+    { name: "Underline", keys: ["cmd+u"], where: ["compose"], run: () => composer.format("underline") },
+    { name: "Strikethrough", keys: ["cmd+shift+x"], where: ["compose"], run: () => composer.format("strikeThrough") },
+    { name: "Link", keys: ["cmd+k"], where: ["compose"], run: () => composer.link() },
+    { name: "Colour", keys: ["cmd+o"], where: ["compose"], run: () => composer.colour() },
+    { name: "Numbered list", keys: ["cmd+shift+7"], where: ["compose"], run: () => composer.format("insertOrderedList") },
+    { name: "Bulleted list", keys: ["cmd+shift+8"], where: ["compose"], run: () => composer.format("insertUnorderedList") },
+    { name: "Quote", keys: ["cmd+shift+9"], where: ["compose"], run: () => composer.format("formatBlock", "blockquote") },
+    { name: "Increase indent", keys: ["cmd+]"], where: ["compose"], run: () => composer.format("indent") },
+    { name: "Decrease indent", keys: ["cmd+["], where: ["compose"], run: () => composer.format("outdent") },
+  ]),
 ];
 
 const shortcuts = new Shortcuts(commands);
 
+const MENU_ORDER = ["Actions", "Go to", "Conversation", "Labels", "Moving around", "Kite", "Anywhere"];
+
 async function openMenu() {
   const here = screen === "list" ? "list" : "reader";
-  const items = commands.filter((c) => !c.hidden && c.where.includes(here)).map((c) => ({ name: c.name, hint: c.keys[0] ? keyLabel(c.keys[0]) : "", value: c }));
-  await (await pick("Type a command", items))?.run();
+  type Choice = Pick<Command, "run">;
+  const items: Item<Choice>[] = commands
+    .filter((c) => !c.hidden && c.where.includes(here))
+    .sort((a, b) => MENU_ORDER.indexOf(a.group) - MENU_ORDER.indexOf(b.group))
+    .map((c) => ({ name: c.name, keys: c.keys[0], group: c.group, value: c }));
+  const find = (typed: string) => ({ name: `Search mail for "${typed}"`, value: { run: () => searchFor(typed) } });
+  await (await pick("Type a command or a search", items, find))?.run();
+}
+
+function searchFor(query: string) {
+  leave();
+  search.value = query;
+  limit = PAGE;
+  void refresh(false);
+  list.focus();
 }
 
 /** Enter on a draft continues it. */
@@ -1004,7 +998,6 @@ $("do-reply").onclick = () => void answer("replyAll")();
 $("do-forward").onclick = () => void answer("forward")();
 onUndo(() => void undo());
 $("write").onclick = () => void compose();
-$("open-health").onclick = () => void openStatus();
 
 await onKey(reader, (chord) => {
   if (document.querySelector("dialog[open]")) return false;
@@ -1036,7 +1029,6 @@ await onKey(reader, (chord) => {
     else return false;
     return true;
   }
-  if (focus === view) return false;
   // Buttons keep Enter and Space.
   if (focus instanceof HTMLButtonElement && (chord === "enter" || chord === "space")) return false;
   if (rail.element.contains(focus)) return shortcuts.press("rail", chord);
@@ -1066,5 +1058,6 @@ if (startupNote) await confirm(startupNote, "OK", false);
 
 if (import.meta.env.VITE_SELFTEST) {
   const { run } = await import("./selftest");
-  await run(reader, () => selected, () => refresh(true));
+  // Not awaited, so that a failure in it is reported instead of waiting for the time to run out.
+  void run(reader, () => selected, () => refresh(true));
 }

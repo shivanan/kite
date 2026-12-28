@@ -96,6 +96,8 @@ pub async fn remove_account(handle: AppHandle, app: State<'_, App>, id: i64) -> 
 
 /// Backs up every hour. The first one waits until Kite has settled.
 pub fn tend(handle: AppHandle) {
+    let counting = handle.clone();
+    std::thread::spawn(move || count_files(&counting));
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(30));
         let mut last = String::new();
@@ -109,6 +111,29 @@ pub fn tend(handle: AppHandle) {
             std::thread::sleep(Duration::from_secs(3600));
         }
     });
+}
+
+/// After an upgrade, finds out how many attachments older mail has. In small steps, so nothing waits for it.
+fn count_files(handle: &AppHandle) {
+    let mut counted = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        match handle.state::<App>().store.count_files(200) {
+            Ok(0) => break,
+            Ok(n) => counted += n,
+            Err(e) => {
+                eprintln!("could not count attachments: {e}");
+                break;
+            }
+        }
+        // The list on screen is among the first.
+        if counted <= 1000 {
+            let _ = handle.emit("mail-changed", ());
+        }
+    }
+    if counted > 0 {
+        let _ = handle.emit("mail-changed", ());
+    }
 }
 
 /// Shows a problem when there is no window to show it in.

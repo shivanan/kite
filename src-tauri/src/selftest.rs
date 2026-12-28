@@ -119,6 +119,23 @@ pub fn selftest_showcase(app: tauri::State<crate::app::App>) -> Vec<i64> {
     store.thread_rows(1, &["showcase".into(), "long".into()]).unwrap().iter().map(|t| t.id).collect()
 }
 
+/// Makes the accounts look as if they were still downloading, stuck, or done.
+#[tauri::command]
+pub fn selftest_status(app: AppHandle, state: String) {
+    use kite_core::sync::Status;
+    assert!(enabled());
+    let kite = app.state::<crate::app::App>();
+    for (account, waiting) in kite.store.accounts().unwrap().iter().zip([1_200, 340]) {
+        let status = match state.as_str() {
+            "downloading" => Status::Downloading { waiting },
+            "stuck" => Status::Retrying { reason: "No connection.".into() },
+            _ => Status::UpToDate { failed: 0 },
+        };
+        kite.status.lock().unwrap().insert(account.id, status);
+    }
+    tauri::Emitter::emit(&app, "status", ()).unwrap();
+}
+
 #[tauri::command]
 pub fn selftest_theme(window: WebviewWindow, dark: bool) {
     assert!(enabled());

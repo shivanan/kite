@@ -9,17 +9,35 @@
   </head>
   <body>
     <section id="inbox">
+      <aside id="sidebar">
+        <div id="sidebar-top" data-tauri-drag-region></div>
+        <button id="write" class="k-btn k-btn-primary" title="Compose · C"><i class="icon icon-compose"></i>Compose<kbd class="k-kbd">C</kbd></button>
+        <nav id="places" aria-label="Mailboxes"></nav>
+        <div id="sync" hidden>
+          <button type="button" id="sync-status" title="Sync, backups, activity and accounts"><i id="sync-dot" class="k-sync-dot"></i><span id="sync-words" role="status"></span></button>
+          <div id="sync-accounts"></div>
+          <button type="button" id="add" class="k-btn k-btn-ghost k-btn-sm"><i class="icon icon-inbox"></i>Add account</button>
+        </div>
+      </aside>
       <header data-tauri-drag-region>
-        <select id="view" aria-label="Mailbox"></select>
-        <button id="filter" title="Stop filtering" hidden></button>
-        <input id="search" type="search" placeholder="Search ( / )" aria-label="Search" autocomplete="off" spellcheck="false" />
-        <span id="status" role="status" data-tauri-drag-region></span>
-        <button id="write" title="Compose · C">Compose</button>
-        <button id="add">Add account</button>
-        <button id="open-health" title="Sync, backups, activity and accounts">Status</button>
+        <h1 id="place-name" data-tauri-drag-region></h1>
+        <span id="place-about" role="status" data-tauri-drag-region></span>
+        <button id="filter" class="k-btn k-btn-sm" title="Stop filtering · esc" hidden></button>
+        <span class="k-grow" data-tauri-drag-region></span>
+        <label id="search-box"><i class="icon icon-search"></i><input id="search" placeholder="Search all mail" aria-label="Search all mail" autocomplete="off" spellcheck="false" /><kbd class="k-kbd">/</kbd></label>
       </header>
-      <div id="splits" role="tablist" aria-label="Parts of the inbox" hidden></div>
-      <ul id="list" role="listbox" aria-label="Conversations" aria-multiselectable="true" tabindex="0"></ul>
+      <div id="middle">
+        <div id="banner" role="alert" hidden><i class="icon icon-warning"></i><span id="banner-words"></span><button type="button" id="banner-action" class="k-btn k-btn-sm"></button></div>
+        <div id="splits" role="tablist" aria-label="Parts of the inbox" hidden></div>
+        <ul id="list" role="listbox" aria-label="Conversations" aria-multiselectable="true" tabindex="0"></ul>
+      </div>
+      <footer id="hints">
+        <span><span class="k-kbd-group"><kbd class="k-kbd">J</kbd><kbd class="k-kbd">K</kbd></span>move</span>
+        <span><kbd class="k-kbd">↵</kbd>open</span>
+        <span><kbd class="k-kbd">E</kbd>archive</span>
+        <span><kbd class="k-kbd">X</kbd>select</span>
+        <span><span class="k-kbd-group"><kbd class="k-kbd">⌘</kbd><kbd class="k-kbd">K</kbd></span>commands</span>
+      </footer>
     </section>
     <section id="conversation">
       <div id="toolbar" role="toolbar" aria-label="Conversation" data-tauri-drag-region>
@@ -91,6 +109,10 @@
     <dialog id="menu" aria-label="Commands">
       <input id="menu-search" aria-label="Filter" autocomplete="off" spellcheck="false" />
       <ul id="menu-list" role="listbox"></ul>
+    </dialog>
+    <dialog id="sheet" aria-labelledby="sheet-title">
+      <header><h1 id="sheet-title">Keyboard shortcuts</h1><button type="button" id="sheet-close" class="k-icon-btn" title="Close · esc" aria-label="Close"><i class="icon icon-close"></i></button></header>
+      <div id="sheet-groups" tabindex="0"></div>
     </dialog>
     <dialog id="confirm">
       <p id="confirm-text"></p>

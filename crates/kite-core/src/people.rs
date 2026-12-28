@@ -5,6 +5,32 @@ use crate::store::StoredMail;
 use std::collections::HashSet;
 
 const TONES: [&str; 6] = ["lilac", "sky", "mint", "butter", "rose", "peach"];
+/// The colour of your own emails.
+pub const MINE: &str = "peach";
+
+/// Accounts take the colours in turn, so no two of the first six look alike.
+pub fn account_tone(position: usize) -> &'static str {
+    TONES[position % TONES.len()]
+}
+
+/// The closest of the six to a colour such as `#16a766`. Greys, and labels without a colour, are lilac.
+pub fn label_tone(colour: Option<&str>) -> &'static str {
+    let value = colour.and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok());
+    let Some([_, r, g, b]) = value.map(|v| v.to_be_bytes().map(f64::from)) else { return "lilac" };
+    let (high, low) = (r.max(g).max(b), r.min(g).min(b));
+    if high - low < 16.0 {
+        return "lilac";
+    }
+    let sixth = if high == r { (g - b) / (high - low) } else if high == g { 2.0 + (b - r) / (high - low) } else { 4.0 + (r - g) / (high - low) };
+    match (sixth * 60.0).rem_euclid(360.0) as u32 {
+        10..35 => "peach",
+        35..70 => "butter",
+        70..175 => "mint",
+        175..240 => "sky",
+        240..330 => "lilac",
+        _ => "rose",
+    }
+}
 
 /// The same name always gets the same colour.
 pub fn tone(name: &str) -> &'static str {
@@ -17,7 +43,7 @@ pub fn is_mine(mail: &Mail, me: &[String]) -> bool {
 }
 
 pub fn sender_tone(mail: &Mail, me: &[String]) -> &'static str {
-    if is_mine(mail, me) { "peach" } else { tone(&mail.from_name) }
+    if is_mine(mail, me) { MINE } else { tone(&mail.from_name) }
 }
 
 /// `Alex Morgan` becomes `AM`.
@@ -68,6 +94,13 @@ mod tests {
         assert_eq!(recipients("Me <me@x.test>, \"Lee, Ann\" <ann@x.test>, bob.r@x.test, Cy Young <cy@x.test>", &me), "me, Ann, bob.r, Cy");
         assert_eq!(recipients("a@x.test, b@x.test, c@x.test, d@x.test, e@x.test, f@x.test", &me), "a, b, c, d +2");
         assert_eq!((initials("Alex Morgan").as_str(), initials("'ann' (work) x").as_str(), initials("").as_str()), ("AM", "AW", "?"));
+    }
+
+    #[test]
+    fn label_colours_become_the_closest_tone() {
+        let tones = ["#fb4c2f", "#ffad47", "#fad165", "#16a766", "#4a86e8", "#a479e2", "#f691b3", "#666666"].map(|c| label_tone(Some(c)));
+        assert_eq!(tones, ["rose", "peach", "butter", "mint", "sky", "lilac", "rose", "lilac"]);
+        assert_eq!((label_tone(None), label_tone(Some("red"))), ("lilac", "lilac"));
     }
 
     #[test]

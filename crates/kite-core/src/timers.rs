@@ -203,7 +203,7 @@ impl Store {
         let db = self.read();
         let kind = if no_reply { "r.kind='reminder'" } else { "1" };
         let mut query = db.prepare_cached(&format!(
-            "SELECT * FROM (SELECT {ROW} AS due_at FROM threads t WHERE (?1 IS NULL OR t.account_id=?1)
+            "SELECT * FROM (SELECT {ROW} FROM threads t WHERE (?1 IS NULL OR t.account_id=?1)
                AND EXISTS(SELECT 1 FROM timers r WHERE r.account_id=t.account_id AND r.thread_id=t.gmail_id AND r.fired IS NULL AND {kind}))
              WHERE due_at IS NOT NULL ORDER BY due_at LIMIT ?2"))?;
         let rows = query.query_map(params![account, limit as i64], thread_row)?;

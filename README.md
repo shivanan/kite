@@ -18,20 +18,20 @@ For everyday use, build the app and drag it to Applications:
 ```
 It is signed with your own Apple Development certificate, so it only runs on this Mac, and the Keychain asks once instead of after every build. To start it when you log in, add it in System Settings > General > Login Items. Quit it before running `tauri dev`: only one copy can be open.
 
-Keys: `Cmd+K` lists every command. `Z` undoes the last action, including a send within 10 seconds. See [all shortcuts](docs/SHORTCUTS.md).
+Keys: `Cmd+K` runs any command or search, and `?` shows every shortcut. `Z` undoes the last action, including a send within 10 seconds. See [all shortcuts](docs/SHORTCUTS.md).
 
 Actions work offline and reach Gmail when you're back online. Emails you are writing stay on this computer until you send or schedule them.
 
 Closing the window keeps Kite running, so snoozed and scheduled mail is on time. Click it in the Dock to bring it back; `Cmd+Q` quits. Whatever came due while Kite was closed or the Mac was asleep happens once Kite is running and online again. Snoozed mail has the label `Kite/Snoozed` in Gmail. Use Kite on one computer only: a second one has no timers, so it would return snoozed mail at once.
 
-The inbox starts split into Important and Other. Use `Cmd+K` to add a part, such as `from:@company.com`, or to remove one. Without parts, it is one list again.
+The inbox fills the window, with mailboxes and accounts in the sidebar; **More** there holds the rest, including your labels. The inbox starts split into Important and Other. Use `Cmd+K` to add a part, such as `from:@company.com`, or to remove one. Without parts, it is one list again.
 
 Search understands `from:`, `to:`, `subject:`, `is:unread`, `is:starred`, `in:inbox`, `in:sent`, `has:attachment` and quotes offline. Gmail answers everything else.
 
 A conversation fills the window: a stop for each email on the left (`N` and `P` move between them), its attachments on the right (`Shift+A`), and `U` to go back. Signature images are left out of the attachments; **Show** lists them.
 
 ## Looking after it
-**Status**, at the top right, shows how each account is doing, the last backup and what Kite did to your mail. It lists actions, not every email you opened.
+**Status**, opened by the line at the bottom of the sidebar or with `Cmd+K`, shows how each account is doing, the last backup and what Kite did to your mail. It lists actions, not every email you opened.
 
 Mail is kept in `~/Library/Application Support/kite`. Gmail has a copy of it, but not of your drafts, snooze times, snippets, inbox parts and settings, so Kite copies those to `backups` there every hour. It keeps one copy a day for two weeks, and one from before each upgrade. Attachments on unsent emails are not in the backups.
 
@@ -67,5 +67,5 @@ Sign in with one personal Gmail and one Workspace account. Logins are kept in th
 - `crates/kite-core`: everything without a user interface. `sync.rs` keeps `store.rs` (SQLite) matching `gmail.rs`; `quota.rs` paces it.
 - `src-tauri`: the Mac app. `app.rs` holds the commands the interface calls; `act.rs` holds those that change mail; `health.rs` holds status, backups and removing accounts; `reader_keys.rs` handles key presses inside emails.
 - Email pages are built by `email_html.rs`; `attachments.rs` decides what counts as an attachment and `quotes.rs` folds quoted emails.
-- `ui`: the interface. Every shortcut is in the table in `main.ts`; `strip.ts` and `rail.ts` are the two sides of a conversation.
+- `ui`: the interface. Every shortcut is in the table in `main.ts`; `rows.ts` and `sidebar.ts` make up the inbox; `strip.ts` and `rail.ts` are the two sides of a conversation.
 - `docs/design`: the design. Colours, type and sizes come from its `tokens.json`; after changing it, run `bun run tokens`.

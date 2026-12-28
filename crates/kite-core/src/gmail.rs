@@ -227,6 +227,21 @@ impl Gmail {
         Ok(self.call::<Labels>(cost::LABELS, self.http.get(self.url("labels"))).await?.labels)
     }
 
+    /// A label's colour, such as `#16a766`. The list of labels leaves it out.
+    pub async fn label_colour(&self, id: &str) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Colour {
+            background_color: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Label {
+            color: Option<Colour>,
+        }
+        let label: Label = self.call(cost::LABELS, self.http.get(self.url(&format!("labels/{id}")))).await?;
+        Ok(label.color.and_then(|c| c.background_color))
+    }
+
     /// Newest first, including spam and bin. `filter` is `("labelIds", ..)` or `("q", ..)`.
     pub async fn messages(&self, filter: Option<(&str, &str)>, page: Option<&str>, max: u32) -> Result<MessagePage> {
         let mut request = self.http.get(self.url("messages")).query(&[("maxResults", max)]);

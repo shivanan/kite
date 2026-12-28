@@ -12,11 +12,11 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   const stop = (why: string) =>
     void invoke("selftest_finish", {
       results: [...results, ["self-test finished", false]],
-      info: `${why} while ${stage}; page ${document.visibilityState}, has focus ${document.hasFocus()}`,
+      info: `${why} while ${stage}; ${notes.join("; ")}; page ${document.visibilityState}, has focus ${document.hasFocus()}`,
     });
   addEventListener("error", (e) => stop(e.message));
   addEventListener("unhandledrejection", (e) => stop(String(e.reason)));
-  setTimeout(() => stop("timed out"), 100_000);
+  setTimeout(() => stop("timed out"), 115_000);
   let pageKeys = 0;
   let escaped = false;
   addEventListener("keydown", () => pageKeys++);
@@ -59,7 +59,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
 
   const page = () => document.body.dataset.screen ?? "list";
   await wait(700);
-  results.push(["starting Kite shows the whole list and marks nothing as read", page() === "list" && !!document.querySelector('#list li[aria-selected="true"].unread')]);
+  results.push(["starting Kite shows the whole list and marks nothing as read", page() === "list" && !!document.querySelector('#list li[aria-selected="true"].is-unread')]);
   await inFront();
   await invoke("selftest_key", { key: "\r", code: 36, mods: "" });
   await wait(800);
@@ -72,7 +72,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   const inList = await press("j", 38);
   results.push(["J moves one email in the list, without opening it", inList.moved === 1 && page() === "list"]);
 
-  const clicked = document.querySelector('#list li[aria-selected="true"]')!.nextElementSibling!.getBoundingClientRect();
+  const every = [...document.querySelectorAll<HTMLElement>("#list li[data-id]")];
+  const clicked = every[every.findIndex((li) => li.ariaSelected === "true") + 1].getBoundingClientRect();
   await inFront();
   await invoke("selftest_click", { x: clicked.left + 200, y: clicked.top + 20 });
   await wait(400);
@@ -126,6 +127,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   const say = () => ($("toast").hidden ? "" : $("toast").textContent ?? "");
   const undoable = () => !$("toast").hidden && !!$("toast").querySelector("button");
   const row = () => list.querySelector<HTMLElement>('li[aria-selected="true"]')?.dataset.id;
+  const title = () => $("place-name").textContent;
   let paused: Promise<unknown> = Promise.resolve();
   const type = async (key: string, code: number, mods = "") => {
     await paused;
@@ -154,6 +156,110 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     }
     await invoke("selftest_theme", { dark: false });
   };
+  /** The sidebar, the rows and everything around them. */
+  const inboxView = async () => {
+    const rowOf = (id: string) => list.querySelector<HTMLElement>(`li[data-id="${id}"]`)!;
+    const places = () => [...$("places").querySelectorAll<HTMLElement>(".k-side-item")];
+    const place = (name: string) => places().find((p) => p.querySelector(".k-side-label")!.textContent === name)!;
+    const current = () => places().filter((p) => p.hasAttribute("aria-current")).map((p) => p.querySelector(".k-side-label")!.textContent).join();
+    const badge = (name: string) => Number(place(name).querySelector(".k-side-count")?.textContent?.replace(",", "") ?? 0);
+    const click = async (element: Element) => {
+      if (!element) throw new Error("nothing to click");
+      const box = element.getBoundingClientRect();
+      const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
+      const seen: string[] = [];
+      const name = (e: EventTarget | null) => (e instanceof Element ? `${e.tagName}.${e.className}#${e.id}` : String(e));
+      const note = (e: MouseEvent) => seen.push(`${e.type} ${name(e.target)} at ${e.clientX},${e.clientY}`);
+      const kinds = ["mousedown", "mouseup", "click"] as const;
+      kinds.forEach((kind) => addEventListener(kind, note, true));
+      await inFront();
+      const there = name(document.elementFromPoint(x, y));
+      await invoke("selftest_click", { x, y });
+      await wait(400);
+      kinds.forEach((kind) => removeEventListener(kind, note, true));
+      if (!seen.some((s) => s.startsWith("click"))) notes.push(`lost a click on ${name(element)} at ${x},${y}, where ${there} is; saw [${seen.join(", ")}]`);
+    };
+    list.scrollTop = 0;
+    const names = places().slice(0, 5).map((p) => p.querySelector(".k-side-label")!.textContent).join();
+    check("the sidebar lists the mailboxes in order", names === "All inboxes,Starred,Snoozed,Sent,Drafts" && current() === "All inboxes", `${names}; ${current()}`);
+    const emails = ["you@home.example", "you@work.example"];
+    check("each account has its own colour and count", new Set(emails.map((e) => place(e).querySelector(".k-side-dot")!.className)).size === 2 && emails.every((e) => badge(e) > 0));
+    check("the counts add up", badge("All inboxes") === badge(emails[0]) + badge(emails[1]) && $("place-about").textContent === `${badge("All inboxes").toLocaleString()} unread`, $("place-about").textContent ?? "");
+    const total = badge("All inboxes");
+    const unreadRow = list.querySelector<HTMLElement>("li.is-unread")!.dataset.id!;
+    await invoke("act", { targets: [{ thread: Number(unreadRow), newest: Number.MAX_SAFE_INTEGER }], action: { kind: "read" }, what: "test" });
+    await refresh();
+    await wait(100);
+    check("reading one lowers the count at once", badge("All inboxes") === total - 1);
+    await invoke("undo");
+    await refresh();
+
+    const rows = [...list.querySelectorAll<HTMLElement>("li[data-id]")];
+    check("rows are 52 points high", rows.slice(0, 5).every((r) => r.getBoundingClientRect().height === 52));
+    const headings = [...list.querySelectorAll(".k-day")].map((h) => h.textContent);
+    check("rows sit under dates, each once", headings.length > 0 && new Set(headings).size === headings.length, headings.join());
+    list.scrollTop = 400;
+    await wait(100);
+    check("the date stays at the top", Math.round([...list.querySelectorAll(".k-day")][headings.length > 1 ? 1 : 0].getBoundingClientRect().top) === Math.round(list.getBoundingClientRect().top) || headings.length > 2);
+    list.scrollTop = 0;
+    const invoice = rows.find((r) => r.textContent!.includes("Invoice"));
+    check("rows show attachments and labels", !invoice || (invoice.querySelector(".k-msg-att")?.textContent === "1" && invoice.querySelector(".k-chip")?.textContent === "Receipts"), invoice?.textContent ?? "");
+
+    const other = rows[4].dataset.id!;
+    const cursor = row();
+    const point = () => rowOf(other).querySelector(".k-msg-sender")!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    point();
+    check("pointing at a row offers quick actions", rowOf(other).querySelectorAll(".k-msg-actions button").length === 3 && getComputedStyle(rowOf(other).querySelector(".k-msg-meta")!).visibility === "hidden");
+    const late = rowOf(other).querySelector(".k-msg-actions")!.getBoundingClientRect();
+    const slip = { bubbles: true, clientX: late.left + 40, clientY: late.top + 14 };
+    // The button appeared between press and release, so the browser gives the click to the row.
+    rowOf(other).dispatchEvent(new MouseEvent("click", slip));
+    await wait(300);
+    check("a click meant for a quick action never opens the email", page() === "list" && row() === cursor);
+    rowOf(other).querySelector(".k-msg-sender")!.dispatchEvent(new MouseEvent("mouseover", slip));
+    rowOf(other).querySelectorAll<HTMLElement>(".k-msg-actions button")[2].click();
+    await wait(400);
+    check("the star works without opening the row", !!rowOf(other).querySelector(".k-star") && page() === "list" && row() === cursor);
+    await type("z", 6);
+    point();
+    const next = rowOf(other).nextElementSibling as HTMLElement;
+    rowOf(other).querySelector(".k-msg-sender")!.dispatchEvent(new MouseEvent("mousemove", slip));
+    rowOf(other).querySelectorAll<HTMLElement>(".k-msg-actions button")[0].click();
+    await wait(400);
+    check("the buttons follow to the row now under the pointer", !!next.querySelector(".k-msg-actions"));
+    check("so does archive, and the cursor stays", !rowOf(other) && row() === cursor && say().startsWith("Archived"));
+    await type("z", 6);
+
+    await click(place("Starred"));
+    check("clicking a mailbox opens it", title() === "Starred" && current() === "Starred" && document.activeElement === list, `${title()}; ${current()}`);
+    await click(place(emails[0]));
+    check("clicking an account opens its inbox", title() === emails[0] && current() === emails[0] && $("place-about").textContent === `${badge(emails[0])} unread`, `${title()}; ${current()}`);
+    await click(place("More"));
+    check("More shows the rest, with labels", !!place("Bin") && !!place("Receipts"));
+    await click(place("Receipts"));
+    check("a label opens, and its own chip is left out", title() === "Receipts" && !!row() && !list.querySelector(".k-chip"), `${title()}`);
+    await type("g", 5);
+    await type("i", 34);
+    check("G then I shows every inbox", title() === "All inboxes" && current() === "All inboxes", `${title()}; ${current()}`);
+    await click(place("More"));
+
+    await type("?", 44, "shift");
+    const sheet = $<HTMLDialogElement>("sheet");
+    check("? lists the shortcuts", sheet.open && ["Archive", "Snooze", "Go to starred", "Next conversation"].every((name) => sheet.textContent!.includes(name)));
+    await picture("shortcuts");
+    await type("?", 44, "shift");
+    check("? closes them again", !sheet.open);
+    await type("k", 40, "cmd");
+    await picture("commands");
+    await choose("ref000300");
+    await wait(300);
+    check("the command menu searches mail", search.value === "ref000300" && title() === "Search results" && list.querySelectorAll("li[data-id]").length === 1, `${title()}`);
+    await type("\u001b", 53);
+    await wait(200);
+    await type("x", 7);
+    check("the toolbar says how many are selected", $("place-about").textContent === "1 selected");
+    await type("x", 7);
+  };
   /** The design's own conversation, and one with 60 emails. */
   const conversationView = async () => {
     const [showcase, long] = await invoke<number[]>("selftest_showcase");
@@ -180,7 +286,18 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     };
 
     list.scrollTop = 0;
-    await picture("list");
+    await invoke("selftest_status", { state: "downloading" });
+    await wait(300);
+    const bars = [...document.querySelectorAll<HTMLElement>(".k-sync-bar div")].map((b) => parseFloat(b.style.width));
+    check("the sidebar shows what is left to download", $("sync").textContent!.includes("Getting your mail") && $("sync").textContent!.includes("1,200 left") && bars.length === 2 && bars.every((b) => b > 0 && b < 100), $("sync").textContent ?? "");
+    await picture("inbox");
+    await invoke("selftest_status", { state: "stuck" });
+    await wait(300);
+    check("a problem gets a quiet banner with a way out", !$("banner").hidden && $("banner").textContent!.includes("No connection.") && $("banner-action").textContent === "Retry", $("banner").textContent ?? "");
+    await picture("problem");
+    await invoke("selftest_status", { state: "done" });
+    await wait(300);
+    check("and it goes away by itself", $("banner").hidden && $("sync-words").textContent === "Up to date");
     // Somewhere down the list, so there is a place to come back to.
     for (let i = 0; i < 25; i++) list.scrollTop = list.scrollHeight / 4;
     const far = [...list.querySelectorAll<HTMLElement>("li[data-id]")].find((li) => li.getBoundingClientRect().top > 300)!;
@@ -213,7 +330,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await picture("conversation");
     await scroll(reader.contentWindow!.scrollY + top(3) - 60);
     check("scrolling moves the current stop", now() === 3, `stop ${now()}`);
-    await scroll(100_000);
+    await scroll(115_000);
     check("at the bottom, the last email is current", now() === 6, `stop ${now()}`);
 
     await type("p", 35);
@@ -307,9 +424,9 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await type("x", 7);
   check("X selects several", list.querySelectorAll('li[aria-checked="true"]').length === 2);
   await type("s", 1);
-  check("S stars them all", list.querySelectorAll("time.star").length === 2);
+  check("S stars them all", list.querySelectorAll(".k-star").length === 2);
   await type("z", 6);
-  check("undo covers them all", list.querySelectorAll("time.star").length === 0);
+  check("undo covers them all", list.querySelectorAll(".k-star").length === 0);
 
   await type("\r", 36);
   check("Enter opens the conversation", document.activeElement === reader);
@@ -394,7 +511,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("a snoozed conversation leaves the inbox", !shows(snoozed) && say().startsWith("Back tomorrow"));
   await type("g", 5);
   await type("h", 4);
-  check("G then H lists it with its time", shows(snoozed)?.querySelector("time")?.textContent?.startsWith("⏰ tomorrow") ?? false, list.textContent?.slice(0, 80));
+  check("G then H lists it with its time", shows(snoozed)?.querySelector("time")?.textContent?.startsWith("tomorrow") ?? false, list.textContent?.slice(0, 80));
   await type("z", 6);
   await type("g", 5);
   await type("i", 34);
@@ -404,7 +521,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   const newest = Number.MAX_SAFE_INTEGER;
   await invoke("snooze", { targets: [{ thread: Number(later), newest }], until: Date.now() + 2000, what: "test" });
   await wait(4000);
-  const back = list.querySelector<HTMLElement>("li");
+  const back = list.querySelector<HTMLElement>("li[data-id]");
   check("it comes back on top by itself", back?.dataset.id === later && !!back?.querySelector("time")?.textContent?.startsWith("Back"), back?.textContent ?? "");
 
   await invoke("save_snippet", { id: null, name: "Meet", html: "Hi {first name}, are you free on {date}?" });
@@ -442,19 +559,19 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   menu.value = "go to done";
   menu.dispatchEvent(new Event("input"));
   await type("\r", 36);
-  check("the command menu runs commands", JSON.parse($<HTMLSelectElement>("view").value).label === "DONE");
+  check("the command menu runs commands", title() === "Done");
   await type("g", 5);
   await type("i", 34);
-  check("G then I returns to the inbox", JSON.parse($<HTMLSelectElement>("view").value).label === "INBOX");
-  const target = list.querySelector<HTMLElement>("li.unread")!;
+  check("G then I returns to the inbox", title() === "All inboxes");
+  const target = list.querySelector<HTMLElement>("li.is-unread")!;
   target.click();
   await wait(1500);
   await type("u", 32);
-  check("reading an email marks it read", !list.querySelector(`li[data-id="${target.dataset.id}"]`)!.classList.contains("unread"));
+  check("reading an email marks it read", !list.querySelector(`li[data-id="${target.dataset.id}"]`)!.classList.contains("is-unread"));
   list.querySelector<HTMLElement>(`li[data-id="${target.dataset.id}"]`)!.click();
   await type("U", 32, "shift");
   await wait(200);
-  const isUnread = () => list.querySelector(`li[data-id="${target.dataset.id}"]`)!.classList.contains("unread");
+  const isUnread = () => list.querySelector(`li[data-id="${target.dataset.id}"]`)!.classList.contains("is-unread");
   check("Shift+U marks it unread and goes back", isUnread() && page() === "list");
   await type("I", 34, "shift");
   check("Shift+I marks it read", !isUnread());
@@ -462,10 +579,11 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await choose("only unread");
   await wait(200);
   const unread = list.querySelectorAll("li[data-id]").length;
-  check("the command menu shows only unread", unread > 0 && unread === list.querySelectorAll("li.unread").length, `${unread} rows`);
+  check("the command menu shows only unread", unread > 0 && unread === list.querySelectorAll("li.is-unread").length, `${unread} rows`);
   $("filter").click();
   await wait(200);
 
+  await inboxView();
   await conversationView();
 
   await type("k", 40, "cmd");
@@ -483,7 +601,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("removing an account asks first", $<HTMLDialogElement>("confirm").open && !!$("confirm-text").textContent?.includes(gone));
   $("confirm-yes").click();
   for (let i = 0; i < 200 && (removes().length > 1 || $("health-message").textContent); i++) await wait(100);
-  check("the account is gone from the lists", removes().length === 1 && !$("view").textContent?.includes(gone) && !!row(), $("health-message").textContent ?? "");
+  check("the account is gone from the lists", removes().length === 1 && !$("places").textContent?.includes(gone) && !!row(), $("health-message").textContent ?? "");
   await type("\u001b", 53);
   check("Escape closes the status window", !health.open);
 

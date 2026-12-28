@@ -221,6 +221,9 @@ pub fn pretend(handle: AppHandle) {
 pub struct AccountView {
     id: i64,
     email: String,
+    tone: &'static str,
+    /// On this computer.
+    messages: i64,
     status: Option<Status>,
     /// ID and name.
     labels: Vec<(String, String)>,
@@ -236,10 +239,11 @@ pub struct Accounts {
 #[tauri::command(async)]
 pub fn accounts(app: State<App>) -> Answer<Accounts> {
     let mut accounts = vec![];
-    for a in app.store.accounts().map_err(text)? {
+    for (i, a) in app.store.accounts().map_err(text)?.into_iter().enumerate() {
+        let messages = app.store.message_count(a.id).map_err(text)?;
         let labels = app.store.labels(a.id).map_err(text)?;
         let status = app.status.lock().unwrap().get(&a.id).cloned();
-        accounts.push(AccountView { id: a.id, email: a.email, status, labels });
+        accounts.push(AccountView { id: a.id, email: a.email, tone: people::account_tone(i), messages, status, labels });
     }
     let mut available = vec![];
     if !app.sample {
@@ -283,6 +287,12 @@ pub async fn sign_in(handle: AppHandle, app: State<'_, App>, client_file: Option
 #[tauri::command(async)]
 pub fn threads(app: State<App>, account: Option<i64>, label: String, filter: Option<Filter>, keep: Option<i64>, limit: usize) -> Answer<Vec<ThreadRow>> {
     app.store.place(account, &label, filter, keep, limit).map_err(text)
+}
+
+/// Unread conversations in each account's inbox, by account ID.
+#[tauri::command(async)]
+pub fn inbox_unread(app: State<App>) -> Answer<Vec<(i64, i64)>> {
+    app.store.inbox_unread().map_err(text)
 }
 
 /// `None` means only Gmail can answer this query.
@@ -369,14 +379,15 @@ pub fn blocked_senders(app: &App, thread: &Thread) -> Answer<Vec<String>> {
 pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
     let thread = load(&app, id)?;
     let accounts = app.store.accounts().map_err(text)?;
-    let account = accounts.iter().find(|a| a.id == thread.account_id).map(|a| a.email.clone()).unwrap_or_default();
+    let at = accounts.iter().position(|a| a.id == thread.account_id).unwrap_or(0);
+    let account = accounts.get(at).map(|a| a.email.clone()).unwrap_or_default();
     let mut me: Vec<String> = accounts.into_iter().map(|a| a.email).collect();
     me.extend(app.store.aliases(thread.account_id).map_err(text)?.into_iter().map(|a| a.email.to_lowercase()));
     let blocked = blocked_senders(&app, &thread)?.len();
     let subject = thread.messages.first().map(|m| m.mail.subject.clone()).unwrap_or_default();
     let (files, now) = (attachments::list(&thread.messages), now());
     let view = View {
-        subject: &subject, account: &account, me: &me, files: &files, show_images: blocked == 0, blocked, now,
+        subject: &subject, account: &account, account_tone: people::account_tone(at), me: &me, files: &files, show_images: blocked == 0, blocked, now,
         actions: &app.actions, clip: app.symbols.get("clip").map_or("", String::as_str),
     };
     let html = thread_page(&thread.messages, &view);

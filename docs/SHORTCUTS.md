@@ -8,9 +8,10 @@ One row between "Superhuman AI" and "Attach" may be missing.
 |---|---|---|
 | **Actions** | | |
 | Command menu | Cmd+K | works |
+| All shortcuts | ? | works (Gmail) |
 | Search | / | works |
 | Undo | Z | works |
-| Ask AI | ? | not in version 1 |
+| Ask AI | none: Gmail uses its key, ? | not in version 1 |
 | **Navigation** | | |
 | Next / previous conversation | J / K | works |
 | Next / previous message | N / P | works |
@@ -93,7 +94,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Inbox / starred / drafts / sent | G then I / S / D / T | works |
 | Done / muted / spam / bin / all mail | G then E / M / ! / # / A | works |
 | Label | G then L | works |
-| Important / other | G then I / O | works; I goes to the first part |
+| Important / other | G then I / O | works; I shows all inboxes, at the first part |
 | Reminders | G then H | works |
 | Snippets | G then ; | works |
 | **Filters** | | |

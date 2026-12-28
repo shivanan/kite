@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { keyNames } from "./commands";
 
 /** Small pieces of the design system: icons, keycaps and avatars. */
 
@@ -24,6 +25,9 @@ export function icon(name: string, size: 12 | 14 | 16 = 14) {
 }
 
 export const kbd = (...keys: string[]) => el("span", "k-kbd-group", ...keys.map((key) => el("kbd", "k-kbd", key)));
+
+/** Keycaps for keys as commands write them, such as `g i`. */
+export const caps = (keys: string) => kbd(...keyNames(keys));
 
 export function avatar(initials: string, tone: string) {
   const element = el("span", `k-avatar k-tone-${tone}`, initials);

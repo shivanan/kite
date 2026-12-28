@@ -181,6 +181,7 @@ impl Mailbox {
                 all.extend(self.labels.iter().map(|(id, name)| json!({"id": id, "name": name, "type": "user"})));
                 (200, json!({"labels": all}))
             }
+            ["labels", id] => (200, if id == "Label_red" { json!({"id": id, "color": {"backgroundColor": "#fb4c2f"}}) } else { json!({"id": id}) }),
             ["messages"] => {
                 let trash = query.contains_key("includeSpamTrash");
                 let all: Vec<Value> = self.messages.iter().rev()

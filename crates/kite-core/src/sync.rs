@@ -8,8 +8,9 @@
 //! Only reads from Gmail. Safe to stop at any point: progress lives in the database.
 
 use crate::attachments;
-use crate::gmail::{Gmail, MessageRef};
+use crate::gmail::{Gmail, Label, MessageRef};
 use crate::mail::{missing_texts, Headers, Mail};
+use crate::people;
 use crate::store::{Change, Queue, Snapshot, Store, ThreadRow, RANK_REST};
 use crate::{Error, Result};
 use base64::{engine::general_purpose::URL_SAFE, Engine};
@@ -159,7 +160,7 @@ impl Syncer {
         let Some(cursor) = self.store.cursor(self.account)? else {
             // The position comes first: changes made while listing are then replayed, not lost.
             let cursor = gmail.profile().await?.history_id;
-            self.store.set_labels(self.account, &gmail.labels().await?)?;
+            self.read_labels(&gmail).await?;
             let inbox = self.list(&gmail, Some(("labelIds", "INBOX"))).await?;
             self.store.begin(self.account, &cursor, &inbox)?;
             return Ok(true);
@@ -167,7 +168,7 @@ impl Syncer {
         match self.changes_since(&gmail, &cursor).await {
             Ok((changes, latest)) => {
                 if !changes.is_empty() {
-                    self.store.set_labels(self.account, &gmail.labels().await?)?;
+                    self.read_labels(&gmail).await?;
                 }
                 if !changes.is_empty() || latest != cursor {
                     self.store.apply(self.account, &changes, &latest)?;
@@ -196,10 +197,20 @@ impl Syncer {
         }
     }
 
-    async fn rebuild(&self, gmail: &Gmail) -> Result<()> {
-        let cursor = gmail.profile().await?.history_id;
+    async fn read_labels(&self, gmail: &Gmail) -> Result<Vec<Label>> {
         let labels = gmail.labels().await?;
         self.store.set_labels(self.account, &labels)?;
+        for id in self.store.labels_without_tone(self.account)? {
+            // Only a colour: mail matters more, and Kite asks again next time.
+            let Ok(colour) = gmail.label_colour(&id).await else { break };
+            self.store.set_label_tone(self.account, &id, people::label_tone(colour.as_deref()))?;
+        }
+        Ok(labels)
+    }
+
+    async fn rebuild(&self, gmail: &Gmail) -> Result<()> {
+        let cursor = gmail.profile().await?.history_id;
+        let labels = self.read_labels(gmail).await?;
         let messages = self.list(gmail, None).await?;
         let mut members = HashMap::new();
         for label in labels {

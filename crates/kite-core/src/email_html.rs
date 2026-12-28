@@ -17,6 +17,8 @@ const STYLE: &str = concat!(include_str!("../../../ui/tokens.css"), include_str!
 pub struct View<'a> {
     pub subject: &'a str,
     pub account: &'a str,
+    /// The colour it has in the sidebar.
+    pub account_tone: &'a str,
     /// Your own addresses.
     pub me: &'a [String],
     pub files: &'a [Listed],
@@ -88,7 +90,7 @@ pub fn thread_page(messages: &[StoredMail], view: &View) -> String {
     };
     let head = format!(
         "<header><h1>{}</h1><div class=\"kite-about\"><span class=\"k-chip k-tone-{}\">{}</span><span>{}</span></div>{blocked}</header>",
-        text(if view.subject.is_empty() { "(no subject)" } else { view.subject }), people::tone(view.account), text(view.account), counts.join(" · "));
+        text(if view.subject.is_empty() { "(no subject)" } else { view.subject }), view.account_tone, text(view.account), counts.join(" · "));
     page(&format!("{head}<main>{}</main><i id=\"kite-end\"></i>", cards.concat()), view.show_images, view.clip, "")
 }
 

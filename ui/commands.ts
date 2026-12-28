@@ -7,16 +7,20 @@ export interface Command {
   keys: string[];
   where: Where[];
   run: () => unknown;
+  /** Its heading in the command menu and the shortcut sheet. */
+  group: string;
   /** Left out of the command menu. */
   hidden?: boolean;
+  /** Left out of the shortcut sheet. */
+  offSheet?: boolean;
 }
 
 const SYMBOLS: Record<string, string> = {
   cmd: "⌘", alt: "⌥", ctrl: "⌃", shift: "⇧", enter: "↵", escape: "esc", arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→",
 };
 
-export const label = (keys: string) =>
-  keys.split(" ").map((chord) => chord.split(/\+(?=.)/).map((k) => SYMBOLS[k] ?? (k.length === 1 ? k.toUpperCase() : k)).join("")).join(" then ");
+/** One name for each keycap: `g i` is G and I, `cmd+k` is ⌘ and K. */
+export const keyNames = (keys: string) => keys.split(" ").flatMap((chord) => chord.split(/\+(?=.)/)).map((k) => SYMBOLS[k] ?? k[0].toUpperCase() + k.slice(1));
 
 /** Finds the command for each key press, remembering the first half of pairs like G then I. */
 export class Shortcuts {

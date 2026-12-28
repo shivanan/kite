@@ -178,7 +178,34 @@ fn mail_from_the_previous_version_survives_the_upgrade() {
         let message = store.thread(rows[0].id).unwrap().unwrap().messages.remove(0);
         assert_eq!(store.headers(message.id).unwrap(), None, "asked for again when needed");
         assert_eq!(store.search(None, "hello", 5).unwrap().unwrap().len(), 1);
+        while store.count_files(1).unwrap() > 0 {}
     }
+}
+
+#[tokio::test]
+async fn rows_show_attachments_labels_and_who_wrote_last() {
+    let photo: &str = Box::leak("x".repeat(30_000).into_boxed_str());
+    let w = World::new(|m| {
+        m.labels.insert("Label_red".into(), "Urgent".into());
+        m.labels.insert("Label_none".into(), "Plain".into());
+        m.add(1, "t1", &["INBOX", "UNREAD", "Label_red"], "https://docs.google.com/document/d/abc/edit");
+        m.add(2, "t1", &["INBOX", "Label_none"], "again https://docs.google.com/document/d/abc/edit");
+        m.add(3, "t2", &["INBOX"], "plain");
+        m.files.insert(2, vec![["Budget.xlsx", "application/xlsx", "attachment", "v1"], ["photo.png", "image/png", "inline; filename=photo.png", photo]]);
+    })
+    .await;
+    w.sync().await.unwrap();
+    let rows = || w.store.threads(None, "INBOX", 9).unwrap();
+    assert_eq!(rows().iter().map(|r| r.files).collect::<Vec<_>>(), [0, 2], "one file and one Drive link, sent twice");
+    let chips: Vec<_> = rows()[1].labels.iter().map(|l| (l.name.clone(), l.tone.clone())).collect();
+    assert_eq!(chips, [("Plain".into(), "lilac".into()), ("Urgent".into(), "rose".into())]);
+    assert_eq!(w.store.inbox_unread().unwrap(), [(w.account, 1)]);
+    assert!(w.store.labels_without_tone(w.account).unwrap().is_empty(), "each colour is asked for once");
+
+    // As after upgrading a database from before Kite counted.
+    rusqlite::Connection::open(w._dir.path().join("kite.sqlite3")).unwrap().execute_batch("UPDATE messages SET files=NULL, links=NULL; UPDATE threads SET files=0").unwrap();
+    assert_eq!((w.store.count_files(2).unwrap(), w.store.count_files(2).unwrap(), w.store.count_files(2).unwrap()), (2, 1, 0));
+    assert_eq!(rows().iter().map(|r| r.files).collect::<Vec<_>>(), [0, 2]);
 }
 
 #[tokio::test]
@@ -204,6 +231,7 @@ async fn old_mail_learns_what_the_attachment_list_needs() {
     let named = |name: &str, version| (name.to_string(), version);
     assert_eq!(list(), [named("Budget.xlsx", 1), named("photo.png", 1), named("Budget.xlsx", 1), named("Budget.xlsx", 1), named("site.png", 1)]);
     assert!(w.syncer.complete_files(id).await.unwrap());
+    assert_eq!(w.store.threads(None, "INBOX", 1).unwrap()[0].files, 4, "the list agrees");
     assert_eq!(list(), [named("Budget.xlsx", 1), named("Budget.xlsx", 1), named("Budget.xlsx", 2), named("site.png", 1)]);
     assert_eq!(w.gmail().fetched, 3, "only files with the same name and size are compared");
     assert!(!w.syncer.complete_files(id).await.unwrap(), "asked once");

@@ -58,6 +58,14 @@ pub fn list(messages: &[StoredMail]) -> Vec<Listed> {
     all
 }
 
+/// How many real attachments an email has, and the Drive files it links to.
+pub(crate) fn count(mail: &Mail) -> (usize, Vec<String>) {
+    let mut links: Vec<String> = drive_links(mail).into_iter().map(|l| l.id).collect();
+    links.sort();
+    links.dedup();
+    (mail.files.iter().filter(|f| !is_hidden(mail, f)).count(), links)
+}
+
 /// As far as Kite can tell: names and sizes first, and the content once it was needed.
 fn same(a: &File, b: &File) -> bool {
     a.size == b.size && (a.hash.is_none() || b.hash.is_none() || a.hash == b.hash)

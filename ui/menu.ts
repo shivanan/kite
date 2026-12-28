@@ -1,8 +1,13 @@
+import { caps, el } from "./parts";
 import { describeWhen, parseWhen, usualTimes } from "./when";
 
 export interface Item<T> {
   name: string;
   hint?: string;
+  /** Shown as keycaps. */
+  keys?: string;
+  /** Items of one group come after each other, under this heading. */
+  group?: string;
   value: T;
 }
 
@@ -28,13 +33,15 @@ function score(name: string, typed: string) {
 export function pick<T>(title: string, items: Item<T>[], create?: (typed: string) => Item<T> | null, createFirst = false): Promise<T | null> {
   return new Promise((resolve) => {
     let shown: Item<T>[] = [];
+    let options: HTMLElement[] = [];
     let at = 0;
     let chosen: T | null = null;
     const focus = document.activeElement as HTMLElement | null;
 
     const mark = () => {
-      [...list.children].forEach((li, i) => (li.ariaSelected = String(i === at)));
-      list.children[at]?.scrollIntoView({ block: "nearest" });
+      options.forEach((li, i) => (li.ariaSelected = String(i === at)));
+      if (at === 0) list.scrollTop = 0;
+      else options[at]?.scrollIntoView({ block: "nearest" });
     };
     const draw = () => {
       const typed = input.value.trim();
@@ -46,16 +53,21 @@ export function pick<T>(title: string, items: Item<T>[], create?: (typed: string
       if (extra && createFirst) shown.unshift(extra);
       else if (extra) shown.push(extra);
       at = 0;
-      list.replaceChildren(...shown.map((item, i) => {
-        const li = document.createElement("li");
+      options = shown.map((item, i) => {
+        const li = el("li", "k-pal-item", el("span", "", item.name));
+        if (item.hint) li.append(el("span", "k-pal-hint", item.hint));
+        if (item.keys) li.append(caps(item.keys));
         li.role = "option";
-        const name = document.createElement("span");
-        name.textContent = item.name;
-        const hint = document.createElement("kbd");
-        hint.textContent = item.hint ?? "";
-        li.append(name, hint);
         li.onclick = () => finish(i);
         return li;
+      });
+      // Once you type, the best match comes first, whatever its group.
+      list.replaceChildren(...options.flatMap((li, i) => {
+        const { group } = shown[i];
+        if (typed || !group || group === shown[i - 1]?.group) return [li];
+        const heading = el("li", "k-pal-group", group);
+        heading.role = "presentation";
+        return [heading, li];
       }));
       mark();
     };

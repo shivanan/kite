@@ -95,7 +95,7 @@ fn main() {
     macro_rules! commands {
         ($($extra:path),*) => {
             tauri::generate_handler![
-                app::accounts, app::connect, app::sign_in, app::threads, app::search, app::search_gmail,
+                app::accounts, app::inbox_unread, app::connect, app::sign_in, app::threads, app::search, app::search_gmail,
                 app::thread, app::place_size, app::symbols, app::quick_look, app::complete_thread, app::allow_images, app::save_attachment,
                 act::act, act::mark_read, act::undo, act::label_choices, act::create_label, act::senders, act::people,
                 act::drafts, act::draft, act::new_draft, act::answer_draft, act::save_draft, act::change_sender, act::attach,
@@ -114,6 +114,7 @@ fn main() {
         selftest::selftest_showcase,
         selftest::selftest_look,
         selftest::selftest_theme,
+        selftest::selftest_status,
         selftest::selftest_preview,
         selftest::selftest_pause,
         selftest::selftest_close,
