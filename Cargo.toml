@@ -2,6 +2,14 @@
 members = ["crates/kite-core", "src-tauri"]
 resolver = "2"
 
-# SQLite is too slow to test honestly without optimisation.
+# Too slow to use or test honestly without optimisation.
 [profile.dev.package.libsqlite3-sys]
+opt-level = 3
+[profile.dev.package.ammonia]
+opt-level = 3
+[profile.dev.package.html5ever]
+opt-level = 3
+[profile.dev.package.markup5ever]
+opt-level = 3
+[profile.dev.package.tendril]
 opt-level = 3

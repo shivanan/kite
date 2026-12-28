@@ -48,6 +48,9 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   };
   await wait(800);
 
+  // The first conversation shows the same logo in all three messages.
+  results.push(["a repeated embedded image is loaded once", (await invoke("selftest_image_loads")) === 1]);
+
   const inList = await press("j", 38);
   results.push(["J moves one email with the list focused", inList.moved === 1 && !focused()]);
 

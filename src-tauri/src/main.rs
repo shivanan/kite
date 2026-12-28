@@ -6,6 +6,7 @@ mod reader_keys;
 mod selftest;
 
 use app::App;
+use kite_core::email_html::IMAGE_SCHEME;
 use kite_core::{demo, logins};
 use std::path::PathBuf;
 use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -88,6 +89,7 @@ fn main() {
         selftest::selftest_click,
         selftest::selftest_render,
         selftest::selftest_remote_loads,
+        selftest::selftest_image_loads,
         selftest::selftest_finish
     ]);
     #[cfg(not(debug_assertions))]
@@ -95,6 +97,10 @@ fn main() {
 
     builder
         .manage(app)
+        .register_asynchronous_uri_scheme_protocol(IMAGE_SCHEME, |context, request, responder| {
+            let handle = context.app_handle().clone();
+            tauri::async_runtime::spawn(async move { responder.respond(app::image(handle, request.uri().path().into()).await) });
+        })
         .setup(|app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Kite")

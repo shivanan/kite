@@ -51,10 +51,16 @@ fn mail(i: usize, me: &str) -> Mail {
     if topic == "Invoice" {
         labels.push("Label_1".into());
     }
-    let files = if topic == "Invoice" && i.is_multiple_of(3) {
+    let mut files = if topic == "Invoice" && i.is_multiple_of(3) {
         vec![File { attachment_id: format!("a{i}"), name: format!("invoice-{thread}.pdf"), mime: "application/pdf".into(), size: 48_213, content_id: None }]
     } else {
         vec![]
+    };
+    let logo = if topic == TOPICS[0] {
+        files.push(File { attachment_id: format!("logo{i}"), name: "logo.svg".into(), mime: "image/svg+xml".into(), size: 100, content_id: Some("logo".into()) });
+        "<p><img src=\"cid:logo\" alt=\"logo\"></p>"
+    } else {
+        ""
     };
     Mail {
         gmail_id: format!("m{i}"),
@@ -69,7 +75,7 @@ fn mail(i: usize, me: &str) -> Mail {
         html: Some(format!(
             "<style>.box{{border-left:3px solid #69c;padding-left:12px}}</style><p>Hi,</p><p class=box>{text}</p>\
              <p><a href=\"https://example.com/kite\">A link that opens in your browser</a></p>\
-             <img src=\"https://images.example/{i}.png\" alt=\"\">")),
+             <img src=\"https://images.example/{i}.png\" alt=\"\">{logo}")),
         text,
         files,
     }

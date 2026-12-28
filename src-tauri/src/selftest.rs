@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager, Url, WebviewWindow};
 
 static LINKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static REMOTE_LOADS: AtomicUsize = AtomicUsize::new(0);
+static IMAGE_LOADS: AtomicUsize = AtomicUsize::new(0);
 
 pub fn enabled() -> bool {
     std::env::var_os("KITE_SELFTEST").is_some()
@@ -18,6 +19,15 @@ pub fn enabled() -> bool {
 
 pub fn record_link(url: &Url) {
     LINKS.lock().unwrap().push(url.to_string());
+}
+
+pub fn record_image() {
+    IMAGE_LOADS.fetch_add(1, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn selftest_image_loads() -> usize {
+    IMAGE_LOADS.load(Ordering::SeqCst)
 }
 
 /// Returns the port of a local server that counts every connection, or `None` outside a self-test.
@@ -91,7 +101,7 @@ pub fn selftest_focus(window: WebviewWindow) {
 pub fn selftest_render(html: String, images: bool) -> String {
     use kite_core::{email_html, mail::Mail, store::StoredMail};
     let mail = Mail { html: Some(html), ..Mail::default() };
-    email_html::thread_page(&[StoredMail { id: 1, unread: false, mail, file_ids: vec![] }], images, &email_html::Inline::new())
+    email_html::thread_page(&[StoredMail { id: 1, unread: false, mail, file_ids: vec![] }], images)
 }
 
 #[tauri::command]

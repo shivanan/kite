@@ -1,9 +1,9 @@
 //! Commands the interface can call, and the syncs behind them.
 
-use kite_core::email_html::{has_remote_images, thread_page, Inline};
+use kite_core::email_html::{has_remote_images, is_embedded, is_image, thread_page};
 use kite_core::gmail::{Gmail, API};
 use kite_core::oauth::{self, OAuthClient};
-use kite_core::store::{Account, Store, StoredMail, Thread, ThreadRow};
+use kite_core::store::{Account, Store, Thread, ThreadRow};
 use kite_core::sync::{Control, Event, Status, Syncer};
 use kite_core::{keychain, logins};
 use serde::Serialize;
@@ -11,12 +11,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use tauri::http::Response;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 type Answer<T> = Result<T, String>;
 
-/// Embedded images above this size are left out of the page.
-const MAX_INLINE: i64 = 10_000_000;
+/// Embedded images kept in memory at most, in bytes.
+const IMAGE_CACHE: usize = 64_000_000;
 
 pub struct App {
     pub store: Arc<Store>,
@@ -26,7 +27,7 @@ pub struct App {
     running: Mutex<HashMap<i64, Running>>,
     status: Mutex<HashMap<i64, Status>>,
     /// Embedded images by file ID. In memory only, because attachments are never kept.
-    inline: Mutex<HashMap<i64, String>>,
+    images: Mutex<HashMap<i64, Vec<u8>>>,
 }
 
 struct Running {
@@ -47,7 +48,7 @@ impl App {
             in_use: AtomicBool::new(true),
             running: Mutex::default(),
             status: Mutex::default(),
-            inline: Mutex::default(),
+            images: Mutex::default(),
         }
     }
 
@@ -219,12 +220,6 @@ fn load(app: &App, id: i64) -> Answer<Thread> {
     app.store.thread(id).map_err(text)?.ok_or_else(|| "This conversation is no longer in Gmail.".into())
 }
 
-fn is_embedded(m: &StoredMail, i: usize) -> bool {
-    let file = &m.mail.files[i];
-    let shown = |id: &String| m.mail.html.as_ref().is_some_and(|html| html.contains(&format!("cid:{id}")));
-    file.mime.starts_with("image/") && file.size <= MAX_INLINE && file.content_id.as_ref().is_some_and(shown)
-}
-
 fn blocked_senders(app: &App, thread: &Thread) -> Answer<Vec<String>> {
     let mut blocked = vec![];
     for m in &thread.messages {
@@ -245,19 +240,16 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
     let thread = load(&app, id)?;
     let account = app.store.accounts().map_err(text)?.into_iter().find(|a| a.id == thread.account_id);
     let blocked = blocked_senders(&app, &thread)?;
-    let (mut inline, mut files) = (Inline::new(), vec![]);
-    let cache = app.inline.lock().unwrap();
+    let mut files = vec![];
     for m in &thread.messages {
-        for (i, (file, id)) in m.mail.files.iter().zip(&m.file_ids).enumerate() {
-            if !is_embedded(m, i) {
+        for (file, id) in m.mail.files.iter().zip(&m.file_ids) {
+            if !is_embedded(&m.mail, file) {
                 files.push(FileView { id: *id, name: file.name.clone(), size: file.size });
-            } else if let (Some(data), Some(content_id)) = (cache.get(id), &file.content_id) {
-                inline.insert(content_id.clone(), data.clone());
             }
         }
     }
     Ok(ThreadView {
-        html: thread_page(&thread.messages, blocked.is_empty(), &inline),
+        html: thread_page(&thread.messages, blocked.is_empty()),
         subject: thread.messages.first().map(|m| m.mail.subject.clone()).unwrap_or_default(),
         account: account.map(|a| a.email).unwrap_or_default(),
         blocked,
@@ -265,35 +257,49 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
     })
 }
 
-/// Fetches what a conversation still lacks: older messages and embedded images.
-/// Returns whether anything arrived.
+/// Fetches a conversation's messages that aren't here yet. Returns whether there were any.
 #[tauri::command]
 pub async fn complete_thread(app: State<'_, App>, id: i64) -> Answer<bool> {
     let thread = load(&app, id)?;
     let Some(syncer) = app.syncer(thread.account_id) else { return Ok(false) };
-    let mut changed = syncer.complete_thread(&thread.gmail_id).await.map_err(text)?;
-    for m in &load(&app, id)?.messages {
-        for (i, (file, id)) in m.mail.files.iter().zip(&m.file_ids).enumerate() {
-            if !is_embedded(m, i) || app.inline.lock().unwrap().contains_key(id) {
-                continue;
-            }
-            let bytes = syncer.attachment(&m.mail.gmail_id, &file.attachment_id).await.map_err(text)?;
-            let mut cache = app.inline.lock().unwrap();
-            if cache.values().map(String::len).sum::<usize>() > 64_000_000 {
-                cache.clear();
-            }
-            cache.insert(*id, data_url(&file.mime, &bytes));
-            changed = true;
-        }
-    }
-    Ok(changed)
+    syncer.complete_thread(&thread.gmail_id).await.map_err(text)
 }
 
-fn data_url(mime: &str, bytes: &[u8]) -> String {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    // The type comes from the email and lands inside an HTML attribute.
-    let mime: String = mime.chars().filter(|c| c.is_ascii_alphanumeric() || "/+-.".contains(*c)).collect();
-    format!("data:{mime};base64,{}", STANDARD.encode(bytes))
+/// Answers `kite-image://localhost/<file ID>`. The page asks for each image as it needs it.
+pub async fn image(handle: AppHandle, path: String) -> Response<Vec<u8>> {
+    let reply = |status: u16, mime: &str, body| {
+        let builder = Response::builder().status(status).header("Content-Type", mime);
+        builder.body(body).unwrap_or_default()
+    };
+    match load_image(&handle.state::<App>(), path.trim_start_matches('/')).await {
+        Ok((mime, bytes)) => reply(200, &mime, bytes),
+        Err(e) => {
+            eprintln!("could not load an embedded image: {e}");
+            reply(404, "text/plain", vec![])
+        }
+    }
+}
+
+async fn load_image(app: &App, id: &str) -> Answer<(String, Vec<u8>)> {
+    let id: i64 = id.parse().map_err(text)?;
+    let stored = app.store.file(id).map_err(text)?.filter(|f| is_image(&f.file)).ok_or("not an embedded image")?;
+    if app.sample {
+        #[cfg(debug_assertions)]
+        crate::selftest::record_image();
+        let logo = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='40'><rect width='120' height='40' rx='8' fill='#1f5fd0'/></svg>";
+        return Ok((stored.file.mime, logo.into()));
+    }
+    if let Some(bytes) = app.images.lock().unwrap().get(&id) {
+        return Ok((stored.file.mime, bytes.clone()));
+    }
+    let syncer = app.syncer(stored.account_id).ok_or("account not connected")?;
+    let bytes = syncer.attachment(&stored.message_gmail_id, &stored.file.attachment_id).await.map_err(text)?;
+    let mut cache = app.images.lock().unwrap();
+    if cache.values().map(Vec::len).sum::<usize>() + bytes.len() > IMAGE_CACHE {
+        cache.clear();
+    }
+    cache.insert(id, bytes.clone());
+    Ok((stored.file.mime, bytes))
 }
 
 /// Always show remote images from everyone in this conversation.
@@ -378,10 +384,5 @@ mod tests {
         assert_eq!(std::fs::read(first).unwrap(), b"1");
         assert!(second.ends_with("a 2.txt"));
         std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn image_types_cannot_break_out_of_the_page() {
-        assert_eq!(data_url("image/png\"><b>", b"a"), "data:image/pngb;base64,YQ==");
     }
 }

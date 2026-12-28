@@ -1,8 +1,9 @@
 //! Measures the local database with 100,000 made-up messages, against the plan's limits.
 //!   cargo run --release -p kite-core --example speed_check
 
-use kite_core::email_html::{thread_page, Inline};
-use kite_core::store::{Store, ALL_MAIL};
+use kite_core::email_html::thread_page;
+use kite_core::mail::Mail;
+use kite_core::store::{Store, StoredMail, ALL_MAIL};
 use kite_core::{demo, Result};
 use std::time::Instant;
 
@@ -35,7 +36,20 @@ fn main() -> Result<()> {
     let mut next = rows.iter().cycle();
     measure("open a conversation", 10.0, &mut || {
         let thread = store.thread(next.next().unwrap().id)?.unwrap();
-        thread_page(&thread.messages, false, &Inline::new());
+        thread_page(&thread.messages, false);
+        Ok(())
+    })?;
+    // Like a real one: 35 replies, each quoting everything before it, 3.5 MB in all.
+    let long: Vec<StoredMail> = (0..35)
+        .map(|i| {
+            let quote = "<div style=\"margin:0 0 0 4px\"><p class=\"m\"><span style=\"font-size:11pt\">please review the attached numbers</span></p></div>";
+            let mail = Mail { html: Some(quote.repeat(1 + i * 50)), ..Mail::default() };
+            StoredMail { id: i as i64, unread: false, mail, file_ids: vec![] }
+        })
+        .collect();
+    println!("INFO  long conversation: {} KB", long.iter().map(|m| m.mail.html.as_ref().unwrap().len()).sum::<usize>() / 1000);
+    measure("build a very long conversation", 100.0, &mut || {
+        thread_page(&long, false);
         Ok(())
     })?;
     // Common words, a prefix, one exact match, a filter and no match at all.
