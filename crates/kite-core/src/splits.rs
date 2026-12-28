@@ -1,0 +1,158 @@
+//! The inbox in parts. Each conversation belongs to the first part that matches, or to "Other".
+//!
+//! The answer is stored next to the conversation's labels as it changes, so opening a part costs
+//! the same as opening a label.
+
+use crate::store::{labels_of, Query, Store};
+use crate::{Error, Result};
+use rusqlite::{params, Transaction};
+use serde::Serialize;
+use std::collections::HashSet;
+
+/// Kite's own labels for the parts. `SPLIT:0` is everything that no part claimed.
+const PREFIX: &str = "SPLIT:";
+const IMPORTANT: &str = "is:important";
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Split {
+    pub id: i64,
+    pub name: String,
+    pub query: String,
+    /// The label to list.
+    pub label: String,
+    pub unread: i64,
+    pub count: i64,
+}
+
+pub(crate) struct Rule {
+    id: i64,
+    query: Query,
+}
+
+/// Your own parts are tried before "Important", which would otherwise claim most mail.
+pub(crate) fn rules(tx: &Transaction) -> Result<Vec<Rule>> {
+    let mut query = tx.prepare_cached("SELECT id, query FROM splits ORDER BY query=?, position")?;
+    let rows = query.query_map([IMPORTANT], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+    let mut rules = vec![];
+    for row in rows {
+        let (id, text) = row?;
+        // Checked when it was added.
+        rules.extend(Query::parse(&text).map(|query| Rule { id, query }));
+    }
+    Ok(rules)
+}
+
+/// The label for a conversation in the inbox. `messages` holds each message's ID and labels.
+pub(crate) fn label_for(tx: &Transaction, account: i64, rules: &[Rule], messages: &[(i64, &HashSet<String>)]) -> Result<Option<String>> {
+    if rules.is_empty() {
+        return Ok(None);
+    }
+    for rule in rules {
+        if matches(tx, account, &rule.query, messages)? {
+            return Ok(Some(format!("{PREFIX}{}", rule.id)));
+        }
+    }
+    Ok(Some(format!("{PREFIX}0")))
+}
+
+fn matches(tx: &Transaction, account: i64, query: &Query, messages: &[(i64, &HashSet<String>)]) -> Result<bool> {
+    for label in &query.labels {
+        if !messages.iter().any(|(_, on)| on.contains(*label)) {
+            return Ok(false);
+        }
+    }
+    for name in &query.named {
+        // As in Gmail, "label:my-label" also means the label "My label".
+        let mut find = tx.prepare_cached("SELECT id FROM labels WHERE account_id=? AND lower(replace(replace(name,' ','-'),'/','-'))=?")?;
+        let ids: Vec<String> = find
+            .query_map(params![account, name.replace([' ', '/'], "-")], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if !messages.iter().any(|(_, on)| ids.iter().any(|id| on.contains(id))) {
+            return Ok(false);
+        }
+    }
+    let any = |sql: &str, words: &str| -> Result<bool> {
+        let mut find = tx.prepare_cached(sql)?;
+        for (id, _) in messages {
+            if find.exists(params![id, words])? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    if query.has_file && !any("SELECT 1 FROM files WHERE message_id=?1 AND content_id IS NULL AND ?2=?2", "")? {
+        return Ok(false);
+    }
+    Ok(query.words.is_empty() || any("SELECT 1 FROM search WHERE rowid=?1 AND search MATCH ?2", &query.words)?)
+}
+
+/// Works out every inbox conversation again, after the parts themselves changed.
+pub(crate) fn sort_inbox(tx: &Transaction) -> Result<()> {
+    let rules = rules(tx)?;
+    tx.execute("DELETE FROM thread_labels WHERE label LIKE 'SPLIT:%'", [])?;
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let threads: Vec<(i64, i64, String, i64)> = tx
+        .prepare("SELECT t.id, t.account_id, t.gmail_id, l.date FROM thread_labels l JOIN threads t ON t.id=l.thread_id WHERE l.label='INBOX'")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (thread, account, gmail_id, date) in threads {
+        let ids: Vec<i64> = tx
+            .prepare_cached("SELECT id FROM messages WHERE account_id=? AND thread_id=?")?
+            .query_map(params![account, gmail_id], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let labels = ids.iter().map(|id| labels_of(tx, *id)).collect::<Result<Vec<_>>>()?;
+        let mut messages: Vec<_> = ids.into_iter().zip(&labels).collect();
+        messages.retain(|(_, on)| !on.contains("TRASH") && !on.contains("SPAM"));
+        if let Some(label) = label_for(tx, account, &rules, &messages)? {
+            tx.prepare_cached("INSERT INTO thread_labels VALUES(?,?,?,?)")?.execute(params![thread, label, account, date])?;
+        }
+    }
+    Ok(())
+}
+
+impl Store {
+    /// The parts in the order shown, ending with "Other". Empty when the inbox isn't split.
+    pub fn splits(&self, account: Option<i64>) -> Result<Vec<Split>> {
+        let db = self.read();
+        let mut all: Vec<Split> = db
+            .prepare_cached("SELECT id, name, query FROM splits ORDER BY position")?
+            .query_map([], |r| {
+                let id: i64 = r.get(0)?;
+                Ok(Split { id, name: r.get(1)?, query: r.get(2)?, label: format!("{PREFIX}{id}"), unread: 0, count: 0 })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        if !all.is_empty() {
+            all.push(Split { id: 0, name: "Other".into(), query: String::new(), label: format!("{PREFIX}0"), unread: 0, count: 0 });
+        }
+        let mut count = db.prepare_cached(
+            "SELECT count(*), coalesce(sum(t.unread),0) FROM thread_labels l JOIN threads t ON t.id=l.thread_id
+             WHERE l.label=?1 AND (?2 IS NULL OR l.account_id=?2)")?;
+        for split in &mut all {
+            (split.count, split.unread) = count.query_row(params![split.label, account], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        }
+        Ok(all)
+    }
+
+    /// Adds a part for conversations matching a search.
+    pub fn add_split(&self, name: &str, query: &str) -> Result<i64> {
+        let usable = Query::parse(query).is_some_and(|q| q != Query::default());
+        if !usable || name.trim().is_empty() {
+            return Err(Error::Unusable("Kite can't sort by that. Use words, from:, to:, subject:, label:, is:unread, is:starred, is:important or has:attachment."));
+        }
+        self.write(|tx| {
+            tx.execute("INSERT INTO splits(name, query, position) SELECT ?, ?, coalesce(max(position),0)+1 FROM splits", [name.trim(), query.trim()])?;
+            let id = tx.last_insert_rowid();
+            sort_inbox(tx)?;
+            Ok(id)
+        })
+    }
+
+    pub fn remove_split(&self, id: i64) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("DELETE FROM splits WHERE id=?", [id])?;
+            sort_inbox(tx)
+        })
+    }
+}

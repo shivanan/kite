@@ -48,6 +48,9 @@ fn mail(i: usize, me: &str) -> Mail {
     if thread.is_multiple_of(5) && i.is_multiple_of(3) {
         labels.push("UNREAD".into());
     }
+    if thread % 3 != 2 {
+        labels.push("IMPORTANT".into());
+    }
     if topic == "Invoice" {
         labels.push("Label_1".into());
     }
@@ -84,5 +87,6 @@ fn mail(i: usize, me: &str) -> Mail {
              <img src=\"https://images.example/{i}.png\" alt=\"\">{logo}")),
         text,
         files,
+        automatic: false,
     }
 }

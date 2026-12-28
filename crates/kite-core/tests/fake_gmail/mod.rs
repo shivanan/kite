@@ -1,13 +1,18 @@
 //! A Gmail mailbox that behaves like the real one: labels, history, drafts, sending and failures.
 #![allow(dead_code)]
 
+use kite_core::actions::Target;
+use kite_core::compose::Content;
 use kite_core::gmail::Gmail;
+use kite_core::outbox::{Event, Outbox};
 use kite_core::quota::Quota;
-use kite_core::store::Store;
+use kite_core::store::{Store, ALL_MAIL};
 use kite_core::sync::Syncer;
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use wiremock::matchers::any;
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
@@ -313,4 +318,45 @@ impl World {
             assert!(self.store.has(self.account, &format!("m{n}")).unwrap(), "m{n} is missing");
         }
     }
+}
+
+impl World {
+    pub fn outbox(&self) -> Outbox {
+        Outbox::new(self.store.clone(), self.account, self.api.clone()).recheck_every(Duration::ZERO)
+    }
+
+    pub fn target(&self, subject: &str) -> Target {
+        let row = self.store.threads(None, ALL_MAIL, 100).unwrap().into_iter().find(|t| t.subject == subject).unwrap();
+        Target { thread: row.id, newest: row.newest }
+    }
+
+    pub async fn flush(&self) -> Vec<String> {
+        let problems = RefCell::new(vec![]);
+        let report = |e| if let Event::Problem(p) = e { problems.borrow_mut().push(p) };
+        self.outbox().send_changes(&report).await.unwrap();
+        problems.into_inner()
+    }
+
+    pub fn write_email(&self, content: Content) -> i64 {
+        let content = Content { from: "me@x.test".into(), to: "ann@x.test".into(), subject: "Hello".into(), html: "Hi".into(), ..content };
+        let id = self.store.new_draft(self.account, &content, 0).unwrap();
+        assert!(self.store.queue_draft(id, 10_000, "user").unwrap());
+        id
+    }
+
+    /// Tries like the running worker would, but without the waiting.
+    pub async fn send(&self, tries: usize) -> Vec<String> {
+        let problems = RefCell::new(vec![]);
+        let report = |e| if let Event::Problem(p) = e { problems.borrow_mut().push(p) };
+        for _ in 0..tries {
+            let _ = self.outbox().send_due(10_000, &report).await;
+        }
+        problems.into_inner()
+    }
+}
+
+pub async fn synced(fill: impl FnOnce(&mut Mailbox)) -> World {
+    let w = World::new(fill).await;
+    w.sync().await.unwrap();
+    w
 }

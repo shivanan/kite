@@ -20,6 +20,8 @@ pub struct Mail {
     pub text: String,
     pub files: Vec<File>,
     pub headers: Headers,
+    /// Sent by a machine, such as an out-of-office reply or a bounce.
+    pub automatic: bool,
 }
 
 /// What replying, threading and unsubscribing need.
@@ -63,6 +65,9 @@ impl From<Message> for Mail {
         let (from_name, from_addr) = split_address(&header("From"));
         let to = [header("To"), header("Cc")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
         let subject = header("Subject");
+        let auto = header("Auto-Submitted").to_ascii_lowercase();
+        let automatic = (!auto.is_empty() && !auto.starts_with("no")) || header("Precedence").eq_ignore_ascii_case("auto_reply")
+            || message.header("X-Autoreply").is_some() || message.header("X-Autorespond").is_some();
         let (mut html, mut text, mut files) = (vec![], vec![], vec![]);
         if let Some(payload) = &message.payload {
             collect(payload, &mut html, &mut text, &mut files);
@@ -86,6 +91,7 @@ impl From<Message> for Mail {
             html,
             text,
             files,
+            automatic,
         }
     }
 }

@@ -13,7 +13,10 @@ pub mod oauth;
 pub mod outbox;
 pub mod quota;
 pub mod send;
+pub mod snippets;
+pub mod splits;
 pub mod store;
 pub mod sync;
+pub mod timers;
 
 pub use error::{Error, Result};

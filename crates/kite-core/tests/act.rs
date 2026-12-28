@@ -2,60 +2,16 @@
 
 mod fake_gmail;
 
-use fake_gmail::{Mailbox, World};
-use kite_core::actions::{Action, Target};
+use fake_gmail::{synced, Mailbox};
+use kite_core::actions::Action;
 use kite_core::compose::{answer, Content, Kind, State};
-use kite_core::outbox::{Event, Outbox};
-use kite_core::store::{Filter, ALL_MAIL, MUTED};
-use std::cell::RefCell;
-use std::time::Duration;
+use kite_core::store::{Filter, MUTED};
 
 fn inbox(m: &mut Mailbox) {
     m.add(1, "t1", &["INBOX", "UNREAD"], "first");
     m.add(2, "t2", &["INBOX"], "second");
     m.add(3, "t1", &["INBOX", "STARRED"], "first again");
     m.add(4, "t4", &["INBOX"], "fourth");
-}
-
-impl World {
-    fn outbox(&self) -> Outbox {
-        Outbox::new(self.store.clone(), self.account, self.api.clone()).recheck_every(Duration::ZERO)
-    }
-
-    fn target(&self, subject: &str) -> Target {
-        let row = self.store.threads(None, ALL_MAIL, 100).unwrap().into_iter().find(|t| t.subject == subject).unwrap();
-        Target { thread: row.id, newest: row.newest }
-    }
-
-    async fn flush(&self) -> Vec<String> {
-        let problems = RefCell::new(vec![]);
-        let report = |e| if let Event::Problem(p) = e { problems.borrow_mut().push(p) };
-        self.outbox().send_changes(&report).await.unwrap();
-        problems.into_inner()
-    }
-
-    fn write_email(&self, content: Content) -> i64 {
-        let content = Content { from: "me@x.test".into(), to: "ann@x.test".into(), subject: "Hello".into(), html: "Hi".into(), ..content };
-        let id = self.store.new_draft(self.account, &content, 0).unwrap();
-        assert!(self.store.queue_draft(id, 10_000, "user").unwrap());
-        id
-    }
-
-    /// Tries like the running worker would, but without the waiting.
-    async fn send(&self, tries: usize) -> Vec<String> {
-        let problems = RefCell::new(vec![]);
-        let report = |e| if let Event::Problem(p) = e { problems.borrow_mut().push(p) };
-        for _ in 0..tries {
-            let _ = self.outbox().send_due(10_000, &report).await;
-        }
-        problems.into_inner()
-    }
-}
-
-async fn synced(fill: impl FnOnce(&mut Mailbox)) -> World {
-    let w = World::new(fill).await;
-    w.sync().await.unwrap();
-    w
 }
 
 #[tokio::test]

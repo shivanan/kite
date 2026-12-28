@@ -14,6 +14,9 @@ pub enum Error {
     LoginTimedOut,
     #[error("Gmail rate limit reached.")]
     RateLimited,
+    /// Something you entered can't be used. Says why.
+    #[error("{0}")]
+    Unusable(&'static str),
     #[error("Not found in Gmail.")]
     NotFound,
     #[error("Gmail rejected the access token.")]

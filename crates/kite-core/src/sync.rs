@@ -43,6 +43,8 @@ pub enum Status {
 pub enum Event {
     Status(Status),
     MailChanged,
+    /// This many conversations came back to the inbox.
+    Returned(usize),
 }
 
 /// Lets the app hurry or slow the sync.
@@ -92,7 +94,7 @@ impl Syncer {
                 Ok(queue) => {
                     retry = FIRST_RETRY;
                     report(Event::Status(Status::UpToDate { failed: queue.failed }));
-                    control.pause(control.poll_every()).await;
+                    control.pause(self.until_next_look(&control)).await;
                 }
                 Err(e @ (Error::LoginExpired(_) | Error::BlockedByAdmin | Error::Login(_))) => {
                     report(Event::Status(Status::Stopped { reason: e.to_string() }));
@@ -111,12 +113,27 @@ impl Syncer {
         }
     }
 
+    /// Sooner than usual if something is about to come back.
+    fn until_next_look(&self, control: &Control) -> Duration {
+        let due = self.store.next_timer(self.account).ok().flatten().map(|at| at - now()).filter(|ms| *ms > 0);
+        control.poll_every().min(due.map_or(Duration::MAX, |ms| Duration::from_millis(ms as u64)))
+    }
+
+    fn run_timers(&self, report: &impl Fn(Event)) -> Result<()> {
+        let count = self.store.run_timers(self.account, now())?;
+        if count > 0 {
+            report(Event::Returned(count));
+        }
+        Ok(())
+    }
+
     /// Catches up, then downloads everything queued, checking for new mail along the way.
     async fn round(&self, control: &Control, report: &impl Fn(Event)) -> Result<Queue> {
         loop {
             if self.catch_up().await? {
                 report(Event::MailChanged);
             }
+            self.run_timers(report)?;
             let next_poll = Instant::now() + control.poll_every();
             loop {
                 let more = self.download().await?;
@@ -125,6 +142,7 @@ impl Syncer {
                     return Ok(queue);
                 }
                 report(Event::MailChanged);
+                self.run_timers(report)?;
                 report(Event::Status(Status::Downloading { waiting: queue.waiting }));
                 if Instant::now() >= next_poll {
                     break;
@@ -306,6 +324,10 @@ impl Syncer {
     pub async fn attachment(&self, message: &str, attachment: &str) -> Result<Vec<u8>> {
         self.gmail.attachment(message, attachment).await
     }
+}
+
+fn now() -> i64 {
+    crate::logins::now() as i64 * 1000
 }
 
 async fn fetch_one(gmail: &Gmail, id: &str) -> Result<Mail> {

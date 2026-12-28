@@ -1,6 +1,7 @@
 //! Carries your actions and emails to Gmail, one account at a time.
 
 use crate::compose::{self, LocalDraft, Source, State};
+use crate::email_html::when;
 use crate::gmail::Gmail;
 use crate::mail::Headers;
 use crate::send::{self, Recovery};
@@ -13,7 +14,8 @@ use tokio::sync::Notify;
 pub enum Event {
     /// Something changed in Gmail that sync should pick up now.
     Delivered,
-    Sent,
+    /// With a note if it went out later than you asked.
+    Sent(Option<String>),
     /// Needs telling: a refused action, or an email that wasn't sent.
     Problem(String),
     /// Waiting to try again.
@@ -28,9 +30,22 @@ pub struct Outbox {
     recheck: Duration,
 }
 
+/// A scheduled email this much behind its time gets a note, in milliseconds.
+const LATE: i64 = 5 * 60_000;
+/// Sleeping timers stop while the Mac sleeps, so the clock is checked this often.
+const LOOK_AGAIN: Duration = Duration::from_secs(30);
+
 /// Gmail understood the request and said no. Asking again won't help.
 fn is_refusal(e: &Error) -> bool {
     matches!(e, Error::Api { status: 400..=499, .. } | Error::NotFound)
+}
+
+fn is_final(e: &Error) -> bool {
+    is_refusal(e) || matches!(e, Error::Io(_) | Error::BadResponse(_))
+}
+
+fn name_of(draft: &LocalDraft) -> &str {
+    if draft.content.subject.is_empty() { "(no subject)" } else { &draft.content.subject }
 }
 
 impl Outbox {
@@ -50,11 +65,12 @@ impl Outbox {
             // Emails must not wait behind a stuck label change, or the other way round.
             let changes = self.send_changes(&report).await;
             let emails = self.send_due(now(), &report).await;
-            let wait = match changes.and(emails) {
+            let drafts = self.tend_scheduled(&report).await;
+            let wait = match changes.and(emails).and(drafts) {
                 Ok(()) => {
                     retry = FIRST_RETRY;
                     match self.store.next_send_at(self.account) {
-                        Ok(Some(at)) => Duration::from_millis((at - now()).max(0) as u64),
+                        Ok(Some(at)) => Duration::from_millis((at - now()).max(0) as u64).min(LOOK_AGAIN),
                         _ => Duration::from_secs(3600),
                     }
                 }
@@ -90,35 +106,66 @@ impl Outbox {
 
     pub async fn send_due(&self, now: i64, report: &impl Fn(Event)) -> Result<()> {
         while let Some(draft) = self.store.claim_due(self.account, now)? {
-            self.deliver(&draft, report).await?;
+            self.deliver(&draft, now, report).await?;
         }
+        Ok(())
+    }
+
+    /// Puts scheduled emails in Gmail's drafts, and removes the copies of those you took back.
+    pub async fn tend_scheduled(&self, report: &impl Fn(Event)) -> Result<()> {
+        while let Some(draft) = self.store.next_to_upload(self.account)? {
+            match self.prepare(&draft).await {
+                Ok(pending) => {
+                    self.store.set_pending(&draft, &pending)?;
+                }
+                // Better to hear it now than when it should have gone out.
+                Err(e) if is_final(&e) => self.stop(&draft, State::Failed, format!("Not scheduled. {e}"), report)?,
+                Err(e) => return Err(e),
+            }
+        }
+        for (draft_id, message_id) in self.store.leftovers(self.account)? {
+            match self.gmail.draft(&draft_id).await {
+                Ok(d) if d.message.id == message_id => match self.gmail.delete_draft(&draft_id).await {
+                    Ok(()) | Err(Error::NotFound) => {}
+                    Err(e) => return Err(e),
+                },
+                // Edited in Gmail since, so it is yours to keep, or already gone.
+                Ok(_) | Err(Error::NotFound) => {}
+                Err(e) => return Err(e),
+            }
+            self.store.forget_leftover(self.account, &draft_id)?;
+        }
+        Ok(())
+    }
+
+    fn stop(&self, draft: &LocalDraft, state: State, note: String, report: &impl Fn(Event)) -> Result<()> {
+        self.store.stop_draft(draft.id, state, &note)?;
+        report(Event::Problem(format!("\"{}\" needs attention in Drafts: {note}", name_of(draft))));
         Ok(())
     }
 
     /// Sends one email. An error means "try again later", which is safe at any point:
     /// the Gmail draft's ID is saved before sending, so a repeat checks what happened first.
-    async fn deliver(&self, draft: &LocalDraft, report: &impl Fn(Event)) -> Result<()> {
-        let name = if draft.content.subject.is_empty() { "(no subject)" } else { &draft.content.subject };
-        let stop = |state, note: String| {
-            self.store.stop_draft(draft.id, state, &note)?;
-            report(Event::Problem(format!("\"{name}\" needs attention in Drafts: {note}")));
-            Ok(())
-        };
+    async fn deliver(&self, draft: &LocalDraft, now: i64, report: &impl Fn(Event)) -> Result<()> {
+        let stop = |state, note| self.stop(draft, state, note, report);
         let pending = match &draft.pending {
             None => match self.prepare(draft).await {
                 Ok(pending) => {
-                    self.store.set_pending(draft.id, &pending)?;
+                    self.store.set_pending(draft, &pending)?;
                     pending
                 }
-                Err(e @ (Error::Io(_) | Error::BadResponse(_))) => return stop(State::Failed, format!("Not sent. {e}")),
-                Err(e) if is_refusal(&e) => return stop(State::Failed, format!("Not sent. {e}")),
+                Err(e) if is_final(&e) => return stop(State::Failed, format!("Not sent. {e}")),
                 Err(e) => return Err(e),
             },
             Some(pending) => match self.what_happened(pending).await? {
                 Recovery::Retry => pending.clone(),
-                Recovery::Sent { .. } => return self.finish(draft, report),
+                Recovery::Sent { .. } => return self.finish(draft, pending, now, report),
                 Recovery::EditedElsewhere => {
                     return stop(State::Unconfirmed, "Not sent. Its copy in Gmail's drafts was edited on another device, so check that one first.".into())
+                }
+                // Never tried yet, so only you can have deleted it.
+                Recovery::Unconfirmed if draft.state == State::Scheduled => {
+                    return stop(State::Failed, "Not sent. Its copy in Gmail's drafts was deleted.".into())
                 }
                 Recovery::Unconfirmed => {
                     return stop(State::Unconfirmed, "Kite can't tell whether this was sent. Check Sent before sending it again.".into())
@@ -126,7 +173,7 @@ impl Outbox {
             },
         };
         match self.gmail.send_draft(&pending.draft_id).await {
-            Ok(_) => self.finish(draft, report),
+            Ok(_) => self.finish(draft, &pending, now, report),
             // Gone since it was created. The next try looks for the sent copy.
             Err(e @ Error::NotFound) => Err(e),
             Err(e) if is_refusal(&e) => {
@@ -150,9 +197,11 @@ impl Outbox {
         Ok(Recovery::Unconfirmed)
     }
 
-    fn finish(&self, draft: &LocalDraft, report: &impl Fn(Event)) -> Result<()> {
-        self.store.remove_draft(draft.id)?;
-        report(Event::Sent);
+    fn finish(&self, draft: &LocalDraft, pending: &send::PendingSend, now: i64, report: &impl Fn(Event)) -> Result<()> {
+        self.store.draft_sent(draft, &pending.thread_id, now)?;
+        let late = draft.state == State::Scheduled && draft.send_at.is_some_and(|at| now - at > LATE);
+        let note = late.then(|| format!("\"{}\" was due {} and has only just been sent.", name_of(draft), when(draft.send_at.unwrap_or(now))));
+        report(Event::Sent(note));
         report(Event::Delivered);
         Ok(())
     }

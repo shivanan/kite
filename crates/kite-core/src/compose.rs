@@ -1,10 +1,10 @@
 //! Emails you write: drafts, replies, forwards, and turning them into something Gmail can send.
 //!
 //! ```text
-//!  editing --send--> queued (undo window) --> sending --> sent (row removed)
-//!     ^                  | undo                  |
-//!     +------------------+                       +--> failed: Gmail refused it
-//!     +------------------------------------------+--> unconfirmed: it may have been sent, so ask
+//!  editing --send------> queued (undo window) ---------------+--> sending --> sent (row removed)
+//!     ^  \--schedule--> scheduled (also in Gmail's drafts) --+       |
+//!     +----undo or edit-----+                                        +--> failed: it wasn't sent
+//!     +--------------------------------------------------------------+--> unconfirmed: it may have been, so ask
 //! ```
 
 use crate::email_html::{clean_outgoing, is_embedded, when};
@@ -36,6 +36,8 @@ pub struct Content {
     /// Gmail's conversation and the local message being answered.
     pub thread: Option<String>,
     pub answers: Option<i64>,
+    /// Bring the conversation back at this time if nobody has answered.
+    pub remind: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -62,6 +64,8 @@ pub enum Source {
 pub enum State {
     Editing,
     Queued,
+    /// Waiting for the time you chose.
+    Scheduled,
     Sending,
     Failed,
     Unconfirmed,
@@ -72,6 +76,7 @@ impl State {
         match self {
             State::Editing => "editing",
             State::Queued => "queued",
+            State::Scheduled => "scheduled",
             State::Sending => "sending",
             State::Failed => "failed",
             State::Unconfirmed => "unconfirmed",
@@ -81,6 +86,7 @@ impl State {
     fn from_name(name: &str) -> Self {
         match name {
             "queued" => State::Queued,
+            "scheduled" => State::Scheduled,
             "sending" => State::Sending,
             "failed" => State::Failed,
             "unconfirmed" => State::Unconfirmed,
@@ -316,19 +322,57 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Starts the undo window. A new ID each time keeps an earlier attempt from being mistaken for this one.
+    /// Starts the undo window.
     pub fn queue_draft(&self, id: i64, send_at: i64, requested_by: &str) -> Result<bool> {
+        self.promise(id, State::Queued, send_at, requested_by)
+    }
+
+    /// Sends it at a time you chose, even if Kite restarts before then.
+    pub fn schedule_draft(&self, id: i64, send_at: i64, requested_by: &str) -> Result<bool> {
+        self.promise(id, State::Scheduled, send_at, requested_by)
+    }
+
+    /// A new ID each time keeps an earlier attempt from being mistaken for this one.
+    fn promise(&self, id: i64, state: State, send_at: i64, requested_by: &str) -> Result<bool> {
         self.write(|tx| {
             Ok(tx.execute(
-                "UPDATE drafts SET state='queued', note='', pending=NULL, send_id=?, send_at=?, requested_by=?
+                "UPDATE drafts SET state=?, note='', pending=NULL, send_id=?, send_at=?, requested_by=?
                  WHERE id=? AND state IN ('editing','failed','unconfirmed')",
-                params![crate::send::new_send_id(), send_at, requested_by, id])? == 1)
+                params![state.name(), crate::send::new_send_id(), send_at, requested_by, id])? == 1)
         })
     }
 
-    /// Undoes a send. `false` means it was too late.
+    /// Undoes a send, or takes back a scheduled one. `false` means it was too late.
     pub fn unqueue_draft(&self, id: i64) -> Result<bool> {
-        self.write(|tx| Ok(tx.execute("UPDATE drafts SET state='editing', send_at=NULL WHERE id=? AND state='queued'", [id])? == 1))
+        self.write(|tx| {
+            // The copy waiting in Gmail's drafts has to go.
+            tx.execute("INSERT OR REPLACE INTO leftovers SELECT account_id, json_extract(pending,'$.draft_id'), json_extract(pending,'$.draft_message_id')
+                FROM drafts WHERE id=? AND state='scheduled' AND pending IS NOT NULL", [id])?;
+            Ok(tx.execute("UPDATE drafts SET state='editing', send_at=NULL, pending=NULL WHERE id=? AND state IN ('queued','scheduled')", [id])? == 1)
+        })
+    }
+
+    /// The next scheduled email that isn't in Gmail's drafts yet.
+    pub(crate) fn next_to_upload(&self, account: i64) -> Result<Option<LocalDraft>> {
+        let db = self.read();
+        let mut query = db.prepare_cached(&format!("SELECT {DRAFT} FROM drafts WHERE account_id=? AND state='scheduled' AND pending IS NULL ORDER BY send_at LIMIT 1"))?;
+        Ok(query.query_row([account], draft_row).optional()?)
+    }
+
+    /// Emails that will be sent later, for the warning when quitting.
+    pub fn scheduled(&self) -> Result<i64> {
+        Ok(self.read().query_row("SELECT count(*) FROM drafts WHERE state='scheduled'", [], |r| r.get(0))?)
+    }
+
+    pub(crate) fn leftovers(&self, account: i64) -> Result<Vec<(String, String)>> {
+        let db = self.read();
+        let mut query = db.prepare_cached("SELECT draft_id, message_id FROM leftovers WHERE account_id=?")?;
+        let rows = query.query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(crate) fn forget_leftover(&self, account: i64, draft_id: &str) -> Result<()> {
+        self.write(|tx| Ok(tx.execute("DELETE FROM leftovers WHERE account_id=? AND draft_id=?", params![account, draft_id]).map(|_| ())?))
     }
 
     /// After a restart, emails still in their undo window are drafts again. Nothing sends by surprise.
@@ -343,7 +387,7 @@ impl Store {
         self.write(|tx| {
             // One left in "sending" by a crash or lost connection comes first.
             let found = tx
-                .query_row(&format!("SELECT {DRAFT} FROM drafts WHERE account_id=?1 AND (state='sending' OR (state='queued' AND send_at<=?2)) ORDER BY state DESC, send_at LIMIT 1"),
+                .query_row(&format!("SELECT {DRAFT} FROM drafts WHERE account_id=?1 AND (state='sending' OR (state IN ('queued','scheduled') AND send_at<=?2)) ORDER BY state='sending' DESC, send_at LIMIT 1"),
                     params![account, now], draft_row)
                 .optional()?;
             if let Some(draft) = &found {
@@ -357,16 +401,31 @@ impl Store {
     pub fn pretend_to_deliver(&self, now: i64) -> Result<usize> {
         self.write(|tx| {
             tx.execute("DELETE FROM changes", [])?;
-            Ok(tx.execute("DELETE FROM drafts WHERE state='queued' AND send_at<=?", [now])?)
+            let due: Vec<LocalDraft> = tx
+                .prepare_cached(&format!("SELECT {DRAFT} FROM drafts WHERE state IN ('queued','scheduled') AND send_at<=?"))?
+                .query_map([now], draft_row)?
+                .collect::<rusqlite::Result<_>>()?;
+            for draft in &due {
+                sent(tx, draft, draft.content.thread.as_deref(), now)?;
+            }
+            Ok(due.len())
         })
     }
 
     pub fn next_send_at(&self, account: i64) -> Result<Option<i64>> {
-        Ok(self.read().query_row("SELECT min(send_at) FROM drafts WHERE account_id=? AND state='queued'", [account], |r| r.get(0))?)
+        Ok(self.read().query_row("SELECT min(send_at) FROM drafts WHERE account_id=? AND state IN ('queued','scheduled')", [account], |r| r.get(0))?)
     }
 
-    pub(crate) fn set_pending(&self, id: i64, pending: &PendingSend) -> Result<()> {
-        self.write(|tx| Ok(tx.execute("UPDATE drafts SET pending=? WHERE id=?", params![pack(pending)?, id]).map(|_| ())?))
+    /// Records the copy in Gmail's drafts. `false` means you took the email back meanwhile, so the copy will be removed.
+    pub(crate) fn set_pending(&self, draft: &LocalDraft, pending: &PendingSend) -> Result<bool> {
+        self.write(|tx| {
+            let kept = tx.execute("UPDATE drafts SET pending=? WHERE id=? AND send_id IS ? AND state IN ('sending','scheduled')",
+                params![pack(pending)?, draft.id, draft.send_id])? == 1;
+            if !kept {
+                tx.execute("INSERT OR REPLACE INTO leftovers VALUES(?,?,?)", params![draft.account_id, pending.draft_id, pending.draft_message_id])?;
+            }
+            Ok(kept)
+        })
     }
 
     pub(crate) fn stop_draft(&self, id: i64, state: State, note: &str) -> Result<()> {
@@ -381,17 +440,24 @@ impl Store {
         self.write(|tx| Ok(tx.execute("DELETE FROM drafts WHERE id=?", [id]).map(|_| ())?))
     }
 
-    /// Removes a sent draft, and the copies of its attachments.
-    pub fn remove_draft(&self, id: i64) -> Result<()> {
-        let draft = self.draft(id)?;
-        self.write(|tx| Ok(tx.execute("DELETE FROM drafts WHERE id=?", [id]).map(|_| ())?))?;
-        for file in draft.into_iter().flat_map(|d| d.content.files) {
-            if let Source::Copy { path } = file.source {
+    /// Removes a sent draft and the copies of its attachments, and starts its reminder.
+    pub(crate) fn draft_sent(&self, draft: &LocalDraft, thread: &str, now: i64) -> Result<()> {
+        self.write(|tx| sent(tx, draft, Some(thread), now))?;
+        for file in &draft.content.files {
+            if let Source::Copy { path } = &file.source {
                 let _ = std::fs::remove_file(path);
             }
         }
         Ok(())
     }
+}
+
+fn sent(tx: &rusqlite::Transaction, draft: &LocalDraft, thread: Option<&str>, now: i64) -> Result<()> {
+    tx.execute("DELETE FROM drafts WHERE id=?", [draft.id])?;
+    if let (Some(due), Some(thread)) = (draft.content.remind, thread) {
+        crate::timers::remind(tx, draft.account_id, thread, due, now)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 //! puts back that and nothing else.
 
 use crate::mail::Mail;
-use crate::store::{add_label, find, label_id, labels_of, refresh_threads, Store, MUTED};
+use crate::store::{add_label, find, label_id, labels_of, refresh_threads, Store, MUTED, SNOOZED};
 use crate::{Error, Result};
 use rusqlite::{params, OptionalExtension, Transaction};
 use serde::Deserialize;
@@ -57,10 +57,10 @@ pub struct Waiting {
     pub edit: Edit,
 }
 
-struct Part {
-    id: i64,
-    gmail_id: String,
-    labels: HashSet<String>,
+pub(crate) struct Part {
+    pub id: i64,
+    pub gmail_id: String,
+    pub labels: HashSet<String>,
 }
 
 fn list(items: &[&str]) -> Vec<String> {
@@ -82,9 +82,12 @@ impl Store {
             for (account, parts) in &threads {
                 let last = parts.iter().rposition(|p| !p.labels.contains("SENT")).unwrap_or(parts.len().saturating_sub(1));
                 let muted = label_id(tx, *account, MUTED)?;
+                // Deciding what happens to a conversation ends its snooze. The timer then finds no label and does nothing.
+                let decides = matches!(action, Action::Archive | Action::Unarchive | Action::Trash | Action::Spam | Action::Mute);
+                let snoozed = if decides { label_id(tx, *account, SNOOZED)? } else { None };
                 for (i, part) in parts.iter().enumerate() {
                     let mine = part.labels.contains("SENT");
-                    let (add, remove) = match action {
+                    let (add, mut remove) = match action {
                         Action::Archive => (vec![], list(&["INBOX"])),
                         Action::Unarchive if mine => (vec![], list(&["TRASH"])),
                         Action::Unarchive => (list(&["INBOX"]), list(&["TRASH", "SPAM"])),
@@ -106,6 +109,7 @@ impl Store {
                         Action::Labels { add, remove } => (add.clone(), remove.clone()),
                         _ => continue,
                     };
+                    remove.extend(snoozed.clone());
                     let add: Vec<_> = add.into_iter().filter(|l| !part.labels.contains(l)).collect();
                     let remove: Vec<_> = remove.into_iter().filter(|l| part.labels.contains(l)).collect();
                     if !add.is_empty() || !remove.is_empty() {
@@ -199,7 +203,7 @@ fn forget(tx: &Transaction, waiting: &Waiting) -> Result<()> {
 }
 
 /// The messages a target covers, oldest first. Drafts are left out: Gmail manages their labels.
-fn parts(tx: &Transaction, target: &Target) -> Result<Option<(i64, Vec<Part>)>> {
+pub(crate) fn parts(tx: &Transaction, target: &Target) -> Result<Option<(i64, Vec<Part>)>> {
     let found: Option<(i64, String)> = tx
         .prepare_cached("SELECT account_id, gmail_id FROM threads WHERE id=?")?
         .query_row([target.thread], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -226,7 +230,7 @@ fn parts(tx: &Transaction, target: &Target) -> Result<Option<(i64, Vec<Part>)>> 
 }
 
 /// Changes labels here and, when someone requested it, queues the change for Gmail.
-fn apply(tx: &Transaction, edits: &[Edit], requested_by: Option<&str>) -> Result<()> {
+pub(crate) fn apply(tx: &Transaction, edits: &[Edit], requested_by: Option<&str>) -> Result<()> {
     let mut touched: HashMap<i64, Vec<String>> = HashMap::new();
     for edit in edits {
         if let Some(by) = requested_by {

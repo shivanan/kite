@@ -63,15 +63,30 @@ CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
 PRAGMA user_version = 2;
 ";
 
+const SCHEMA_3: &str = "
+-- What comes back later. `after` is the newest message known when it was set; `fired` is when it came back.
+CREATE TABLE timers(account_id INTEGER, thread_id TEXT, kind TEXT, due INTEGER NOT NULL, after INTEGER NOT NULL, fired INTEGER,
+  PRIMARY KEY(account_id, thread_id, kind)) WITHOUT ROWID;
+CREATE TABLE splits(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, query TEXT NOT NULL, position INTEGER NOT NULL);
+INSERT INTO splits(name, query, position) VALUES('Important', 'is:important', 1);
+CREATE TABLE snippets(id INTEGER PRIMARY KEY, name TEXT NOT NULL, html TEXT NOT NULL);
+-- Copies in Gmail's drafts of scheduled emails you took back.
+CREATE TABLE leftovers(account_id INTEGER, draft_id TEXT, message_id TEXT, PRIMARY KEY(account_id, draft_id)) WITHOUT ROWID;
+CREATE VIEW scheduled_copies AS SELECT json_extract(pending, '$.draft_message_id') AS copy FROM drafts WHERE pending IS NOT NULL;
+PRAGMA user_version = 3;
+";
+
 /// Kite's own label for muted conversations, kept in Gmail so every device agrees.
 pub const MUTED: &str = "Kite/Muted";
+/// The same, for conversations that will come back.
+pub const SNOOZED: &str = "Kite/Snoozed";
 
 /// Ranks: new mail, then the inbox, then everything else.
 pub const RANK_NEW: i64 = -1;
 pub const RANK_INBOX: i64 = 0;
 pub const RANK_REST: i64 = 1_000_000_000;
 /// After this many refusals Kite stops asking for a message and says so in the status.
-const MAX_FAILURES: i64 = 3;
+pub(crate) const MAX_FAILURES: i64 = 3;
 
 pub struct Store {
     writer: Mutex<Connection>,
@@ -99,6 +114,10 @@ pub struct ThreadRow {
     pub starred: bool,
     /// The last message this row knew about. Actions leave anything newer alone.
     pub newest: i64,
+    /// When it came back to the inbox by itself.
+    pub returned: Option<i64>,
+    /// When it will come back.
+    pub due: Option<i64>,
 }
 
 /// Narrows a list.
@@ -108,6 +127,8 @@ pub enum Filter {
     Unread,
     Starred,
     Important,
+    /// Sent with a reminder, and nobody has answered.
+    NoReply,
 }
 
 pub struct Thread {
@@ -171,10 +192,13 @@ impl Store {
         };
         let mut writer = connect()?;
         let version: i64 = writer.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        for upgrade in [SCHEMA, SCHEMA_2].iter().skip(version as usize) {
+        for upgrade in [SCHEMA, SCHEMA_2, SCHEMA_3].iter().skip(version as usize) {
             // Each upgrade happens completely or not at all.
             let tx = writer.transaction()?;
             tx.execute_batch(upgrade)?;
+            if *upgrade == SCHEMA_3 {
+                crate::splits::sort_inbox(&tx)?;
+            }
             tx.commit()?;
         }
         Ok(Self { reader: Mutex::new(connect()?), writer: Mutex::new(writer) })
@@ -210,7 +234,8 @@ impl Store {
 
     pub fn labels(&self, account: i64) -> Result<Vec<(String, String)>> {
         let db = self.read();
-        let mut query = db.prepare_cached("SELECT id, name FROM labels WHERE account_id=? AND kind='user' ORDER BY name COLLATE NOCASE")?;
+        let mut query = db.prepare_cached(&format!(
+            "SELECT id, name FROM labels WHERE account_id=? AND kind='user' AND name NOT IN ('{MUTED}','{SNOOZED}') ORDER BY name COLLATE NOCASE"))?;
         let rows = query.query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -306,6 +331,9 @@ impl Store {
                 if let Some(muted) = muted.as_ref().filter(|_| is_new) {
                     crate::actions::keep_muted(tx, account, mail, id, muted)?;
                 }
+                if is_new {
+                    crate::timers::heard_back(tx, account, mail, id)?;
+                }
                 touched.insert(mail.thread_id.clone());
             }
             let ids = mails.iter().map(|m| m.gmail_id.clone()).collect();
@@ -399,7 +427,10 @@ impl Store {
     /// Lists a place in the app: a label, or one of Kite's own views.
     /// `keep` stays listed even if it no longer passes the filter, so reading an email doesn't make it vanish.
     pub fn place(&self, account: Option<i64>, label: &str, filter: Option<Filter>, keep: Option<i64>, limit: usize) -> Result<Vec<ThreadRow>> {
-        if filter.is_none() && !matches!(label, "DONE" | "MUTED") {
+        if label == "REMINDERS" {
+            return self.reminders(account, filter == Some(Filter::NoReply), limit);
+        }
+        if filter.is_none() && !matches!(label, "DONE" | "MUTED" | "DRAFT") {
             return self.threads(account, label, limit);
         }
         let has = |l: &str| format!("EXISTS(SELECT 1 FROM thread_labels f WHERE f.thread_id=t.id AND f.label='{l}')");
@@ -411,6 +442,9 @@ impl Store {
                 "EXISTS(SELECT 1 FROM messages m WHERE m.account_id=t.account_id AND m.thread_id=t.gmail_id
                  AND NOT EXISTS(SELECT 1 FROM message_labels o WHERE o.message_id=m.id AND o.label IN ('SENT','DRAFT','TRASH','SPAM')))".into()]),
             "MUTED" => wanted = format!("(SELECT id FROM labels WHERE account_id=a.id AND name='{MUTED}')"),
+            // An email waiting for its time is also in Gmail's drafts. Kite lists its own copy.
+            "DRAFT" => conditions.push("EXISTS(SELECT 1 FROM messages m JOIN message_labels o ON o.message_id=m.id AND o.label='DRAFT'
+                 WHERE m.account_id=t.account_id AND m.thread_id=t.gmail_id AND m.gmail_id NOT IN (SELECT copy FROM scheduled_copies))".into()),
             _ => {}
         }
         if let Some(filter) = filter {
@@ -418,6 +452,7 @@ impl Store {
                 Filter::Unread => "UNREAD",
                 Filter::Starred => "STARRED",
                 Filter::Important => "IMPORTANT",
+                Filter::NoReply => return self.reminders(account, true, limit),
             };
             conditions.push(format!("({} OR t.id IS ?3)", has(label)));
         } else {
@@ -568,6 +603,13 @@ impl Store {
         if messages.iter().any(|m| !hidden(&m.mail.labels)) {
             messages.retain(|m| !hidden(&m.mail.labels));
         }
+        let copies: Vec<String> = db
+            .prepare_cached("SELECT copy FROM scheduled_copies")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if messages.iter().any(|m| !copies.contains(&m.mail.gmail_id)) {
+            messages.retain(|m| !copies.contains(&m.mail.gmail_id));
+        }
         Ok(Some(Thread { account_id, gmail_id, messages }))
     }
 
@@ -595,7 +637,7 @@ impl Store {
 
     /// Newest matching threads. `None` means the query uses an operator only Gmail understands.
     pub fn search(&self, account: Option<i64>, query: &str, limit: usize) -> Result<Option<Vec<ThreadRow>>> {
-        let Some(query) = Query::parse(query) else { return Ok(None) };
+        let Some(query) = Query::parse(query).filter(|q| q.named.is_empty()) else { return Ok(None) };
         let mut filters = String::new();
         for label in &query.labels {
             // Labels come from a fixed list in `Query::parse`, never from typed text.
@@ -640,11 +682,16 @@ impl Store {
     }
 }
 
-const ROW: &str = "t.id, t.account_id, t.senders, t.subject, t.snippet, t.date, t.unread, t.count,
+/// The last column is when the conversation will come back.
+pub(crate) const ROW: &str = "t.id, t.account_id, t.senders, t.subject, t.snippet, t.date, t.unread, t.count,
     EXISTS(SELECT 1 FROM thread_labels s WHERE s.thread_id=t.id AND s.label='STARRED'),
-    (SELECT max(n.id) FROM messages n WHERE n.account_id=t.account_id AND n.thread_id=t.gmail_id)";
+    (SELECT max(n.id) FROM messages n WHERE n.account_id=t.account_id AND n.thread_id=t.gmail_id),
+    (SELECT max(r.fired) FROM timers r WHERE r.account_id=t.account_id AND r.thread_id=t.gmail_id),
+    (SELECT min(r.due) FROM timers r WHERE r.account_id=t.account_id AND r.thread_id=t.gmail_id AND r.fired IS NULL
+       AND (r.kind='reminder' OR EXISTS(SELECT 1 FROM thread_labels s JOIN labels n ON n.account_id=t.account_id AND n.id=s.label
+         WHERE s.thread_id=t.id AND n.name='Kite/Snoozed')))";
 
-fn thread_row(r: &rusqlite::Row) -> rusqlite::Result<ThreadRow> {
+pub(crate) fn thread_row(r: &rusqlite::Row) -> rusqlite::Result<ThreadRow> {
     Ok(ThreadRow {
         id: r.get(0)?,
         account_id: r.get(1)?,
@@ -656,6 +703,8 @@ fn thread_row(r: &rusqlite::Row) -> rusqlite::Result<ThreadRow> {
         count: r.get(7)?,
         starred: r.get(8)?,
         newest: r.get::<_, Option<i64>>(9)?.unwrap_or(0),
+        returned: r.get(10)?,
+        due: r.get(11)?,
     })
 }
 
@@ -790,14 +839,16 @@ fn delete(tx: &Transaction, id: i64) -> Result<()> {
 /// Recomputes what the lists show for these threads.
 pub(crate) fn refresh_threads(tx: &Transaction, account: i64, threads: HashSet<String>) -> Result<()> {
     let me: String = tx.prepare_cached("SELECT email FROM accounts WHERE id=?")?.query_row([account], |r| r.get(0))?;
+    let rules = crate::splits::rules(tx)?;
     for thread in threads {
-        refresh_thread(tx, account, &me, &thread)?;
+        refresh_thread(tx, account, &me, &rules, &thread)?;
     }
     Ok(())
 }
 
-fn refresh_thread(tx: &Transaction, account: i64, me: &str, gmail_id: &str) -> Result<()> {
+fn refresh_thread(tx: &Transaction, account: i64, me: &str, rules: &[crate::splits::Rule], gmail_id: &str) -> Result<()> {
     struct Part {
+        id: i64,
         date: i64,
         name: String,
         subject: String,
@@ -817,9 +868,11 @@ fn refresh_thread(tx: &Transaction, account: i64, me: &str, gmail_id: &str) -> R
         "SELECT id, date, from_name, from_addr, subject, snippet FROM messages WHERE account_id=? AND thread_id=? ORDER BY id")?;
     let mut rows = query.query(params![account, gmail_id])?;
     while let Some(r) = rows.next()? {
-        let labels = labels_of(tx, r.get(0)?)?;
+        let id = r.get(0)?;
+        let labels = labels_of(tx, id)?;
         let from: String = r.get(3)?;
         parts.push(Part {
+            id,
             date: r.get(1)?,
             name: if from == me { "me".into() } else { r.get(2)? },
             subject: r.get(4)?,
@@ -828,12 +881,20 @@ fn refresh_thread(tx: &Transaction, account: i64, me: &str, gmail_id: &str) -> R
             labels,
         });
     }
-    let labels: HashSet<String> = parts
+    let mut labels: HashSet<String> = parts
         .iter()
         .flat_map(|p| p.labels.iter().cloned().chain((!p.hidden).then(|| ALL_MAIL.to_string())))
         .collect();
     if parts.iter().any(|p| !p.hidden) {
         parts.retain(|p| !p.hidden);
+    }
+    if labels.contains("INBOX") {
+        let messages: Vec<_> = parts.iter().map(|p| (p.id, &p.labels)).collect();
+        labels.extend(crate::splits::label_for(tx, account, rules, &messages)?);
+    }
+    // An answer you haven't sent doesn't make a conversation newer.
+    if parts.iter().any(|p| !p.labels.contains("DRAFT")) {
+        parts.retain(|p| !p.labels.contains("DRAFT"));
     }
     let Some(last) = parts.last() else {
         if let Some(id) = existing {
@@ -852,8 +913,17 @@ fn refresh_thread(tx: &Transaction, account: i64, me: &str, gmail_id: &str) -> R
                 last.date, unread, parts.len() as i64],
             |r| r.get(0),
         )?;
+    // What came back goes on top, until you deal with it.
+    let timers = params![account, gmail_id];
+    if !labels.contains("INBOX") {
+        tx.prepare_cached("DELETE FROM timers WHERE account_id=? AND thread_id=? AND fired IS NOT NULL")?.execute(timers)?;
+    }
+    let returned: Option<i64> =
+        tx.prepare_cached("SELECT max(fired) FROM timers WHERE account_id=? AND thread_id=?")?.query_row(timers, |r| r.get(0))?;
     for label in labels {
-        tx.prepare_cached("INSERT INTO thread_labels VALUES(?,?,?,?)")?.execute(params![id, label, account, last.date])?;
+        let in_inbox = label == "INBOX" || label.starts_with("SPLIT:");
+        let date = if in_inbox { last.date.max(returned.unwrap_or(0)) } else { last.date };
+        tx.prepare_cached("INSERT INTO thread_labels VALUES(?,?,?,?)")?.execute(params![id, label, account, date])?;
     }
     Ok(())
 }
@@ -874,15 +944,17 @@ fn senders<'a>(names: impl Iterator<Item = &'a str>) -> String {
 
 /// The part of Gmail's search language that works offline.
 #[derive(Debug, Default, PartialEq)]
-struct Query {
+pub(crate) struct Query {
     /// In FTS5's own syntax, with every typed word quoted.
-    words: String,
-    labels: Vec<&'static str>,
-    has_file: bool,
+    pub words: String,
+    pub labels: Vec<&'static str>,
+    /// Your own labels, by name.
+    pub named: Vec<String>,
+    pub has_file: bool,
 }
 
 impl Query {
-    fn parse(typed: &str) -> Option<Self> {
+    pub fn parse(typed: &str) -> Option<Self> {
         let mut query = Query::default();
         let mut words = vec![];
         for token in tokens(typed) {
@@ -893,13 +965,18 @@ impl Query {
                 ("from", _) => "sender : ",
                 ("to" | "cc", _) => "recipients : ",
                 ("subject", _) => "subject : ",
-                ("is", "unread") | ("is", "starred") | ("in", "inbox") | ("in", "sent") => {
+                ("is", "unread") | ("is", "starred") | ("is", "important") | ("in", "inbox") | ("in", "sent") => {
                     query.labels.push(match value {
                         "unread" => "UNREAD",
                         "starred" => "STARRED",
+                        "important" => "IMPORTANT",
                         "inbox" => "INBOX",
                         _ => "SENT",
                     });
+                    continue;
+                }
+                ("label", name) if !name.is_empty() => {
+                    query.named.push(name.into());
                     continue;
                 }
                 ("has", "attachment") => {
