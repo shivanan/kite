@@ -22,12 +22,11 @@ There is no three-pane layout and no persistent conversation list beside the rea
 
 ### 1. Inbox (full-page list)
 
-Window grid: `sidebar-width` (216) | list (fills the rest). Rows: `toolbar` (44–52pt unified title bar) | list | 32pt shortcut strip.
+Window grid: `sidebar-width` (216) | list (fills the rest). Rows: `toolbar` (44–52pt unified title bar) | list.
 
 - **Sidebar** (`sidebar` colour): traffic lights; primary **Compose** button (C); mailboxes All inboxes (G I), Starred (G S), Snoozed, Sent (G T), Drafts (G D); an **Accounts** section with one row per Gmail account, each with its own tone dot and unread count; at the bottom, a **sync panel** showing per-account "N left" with a 3pt accent progress bar, plus **Add account**. Download progress lives only here, never in the toolbar.
-- **Toolbar**: mailbox title + unread count on the left, a 420pt search field on the right (focus with `/`, Gmail query syntax passes through).
+- **Toolbar**: only a 420pt search field on the right (focus with `/`, Gmail query syntax passes through). The mailbox title and unread count head the list itself.
 - **List**: full width, built from `MessageRow` (52pt, two lines). Rows are grouped under sticky date headings: Today, then each earlier month this year, then "Earlier this year", then one heading per previous year. Unread = accent dot + bold sender/subject. The J/K cursor row uses `row-cursor`; X-selected rows use `row-checked`.
-- **Shortcut strip**: J K move · ↵ open · E archive · X select · ⌘K commands.
 - **Opening**: click, ↵ or O opens the conversation view, replacing the list. It's not a split view.
 
 ### 2. Conversation view
@@ -36,7 +35,7 @@ Window grid: message strip 76pt | reader (fills) | attachment rail `rail-width` 
 
 - **Toolbar** (spans strip + reader): traffic lights; **← All inboxes** (U) back to the list, restoring scroll position and cursor; Archive E, Delete #, Label L, Snooze B (ghost icon buttons); then "1 of 13" (position in the list; J/K move to the next/previous conversation from here); Reply all (A) and Forward (F).
 - **Message strip** (NEW component, not yet in the design system; spec below).
-- **Reader**: subject (`title-xl`), account chip + "7 emails · 7 attachments · 6 people", optional "Pictures from N senders are hidden · Always show from these senders" bar, then **every email expanded** as a `MessageCard` in a column capped at 760pt. Clicking a card header collapses or expands it. Bottom padding lets the last email scroll to the top.
+- **Reader**: subject (`title-xl`), account chip + "7 emails · 7 attachments · 6 people", then **every email expanded** as an unboxed `MessageCard` in a column capped at 720pt. Clicking a card header collapses or expands it. Bottom padding lets the last email scroll to the top.
 - **Attachment rail**: `AttachmentRail` exactly as its README describes. It lists all real attachments in the conversation with type tile, name, sender (dot in sender's tone + name) and date, grouped by day, newest first, filterable. Below it is a 48pt footer: "N signature images hidden · Show".
 
 ### Message strip spec (new)
@@ -51,6 +50,18 @@ One stop per email in the conversation, oldest at the top.
 - **Scroll-spy**: as the reader scrolls, the current stop is the last email whose top is above (reader top + 80pt); at the bottom of the scroll it's the last email.
 - **Jump**: clicking a stop (or N / P) scrolls that email to the top of the reader (16pt inset), expands it if collapsed, and flashes a 2pt accent ring for 900ms. Pause scroll-spy for ~600ms during the programmed scroll.
 - With more emails than fit, the strip scrolls on its own and keeps the current stop in view.
+
+## Visual style: minimal, content first (overrides the component CSS)
+
+The screens are deliberately borderless. Where `bundle.css` or a component README draws a hairline, a card border or a boxed control, the screens win:
+
+- **No borders or dividers anywhere.** That includes pane edges, toolbar bottoms, list rows, sticky headings, cards, file pills, keycaps, and the rail footer. Panes are told apart only by background: `sidebar` tint for the mailbox sidebar and the attachment rail, `surface` for content.
+- **Message list rows** have no separators. They are 56pt tall with a `radius-sm` hover (`surface-sunken`) and cursor (`row-cursor`) fill, inset 24pt from the window edge. The page title "All inboxes" (`title-xl`) sits at the top of the list, not in the toolbar. The toolbar holds only search. There's no shortcut strip; shortcuts live in tooltips, menus and ⌘K.
+- **Emails in a conversation are not cards.** Each is avatar + name/recipients + time, then the body in `reading` type indented 44pt to line up with the name. Emails are separated by 24pt of space, with the column capped at 720pt. The jump highlight is an `accent-soft` background that fades over 400ms, not a ring.
+- **Toolbar actions** are all ghost buttons (icon or icon + label), with no visible keycaps; the shortcut is in each tooltip.
+- **Message strip** sits on `surface` with no fill of its own; the connecting line is `line`, and avatar rings use `surface`.
+- **Keycaps** (where shown: the strip footer, the rail footer, search) are `surface-sunken` fills with no border.
+- The "pictures hidden" notice is inline meta text after the email/attachment count, with a "Show pictures" text button. It's not a banner.
 
 ## Attachment rules (most important behaviour)
 
@@ -74,7 +85,7 @@ One stop per email in the conversation, oldest at the top.
 
 ## Done means
 
-- [ ] Inbox and Conversation match the screens at 1440×900 in light and dark.
+- [ ] Inbox and Conversation match the screens at 1440×900 in light and dark, with no borders or dividers.
 - [ ] Opening a conversation and pressing U returns to the same list position.
 - [ ] Strip scroll-spy, click-to-jump, and N/P all work, and the rail's ↵ updates the strip.
 - [ ] Signature images never appear in the rail or pills; the hidden count is right.
