@@ -1,7 +1,7 @@
 # Shortcuts
 
 Kite follows Superhuman's keys. Copied from its Cmd+K list on 2026-12-28.
-The copy ends at "Decrease Indent", and may miss a row between "Superhuman AI" and "Attach". It has no "go to" keys, so Kite uses Gmail's: G then I, S, T, D or A.
+One row between "Superhuman AI" and "Attach" may be missing.
 
 | Action | Keys | Kite |
 |---|---|---|
@@ -85,6 +85,20 @@ The copy ends at "Decrease Indent", and may miss a row between "Superhuman AI" a
 | Numbers / bullets / quote | Cmd+Shift+7 / 8 / 9 | step 3 |
 | Indent / outdent list | Tab / Shift+Tab | step 3 |
 | Increase / decrease indent | Cmd+] / Cmd+[ | step 3 |
+| **Go to** | | |
+| Inbox / starred / drafts / sent | G then I / S / D / T | step 3 |
+| Done / muted / spam / bin / all mail | G then E / M / ! / # / A | step 3 |
+| Label | G then L | step 3 |
+| Important / other | G then I / O | step 4, with split inboxes |
+| Reminders | G then H | step 4 |
+| Snippets | G then ; | step 4 |
+| **Windows** | | |
+| Bigger / smaller / normal text | Cmd+= / Cmd+- / Cmd+0 | step 3 |
+| Find within page | Cmd+F | step 3 |
+| New / next / previous / close tab | Cmd+T / Cmd+Shift+] / Cmd+Shift+[ / Cmd+W | undecided: tabs are not in the plan |
+| Copy private link | Ctrl+/ | not in version 1: needs a server |
+| **Calendar** | | |
+| All calendar keys | 0, 2, -, =, Cmd+Shift+A, B, Shift+B | not in version 1 |
 
 ## Keys with two meanings
 Superhuman opens a conversation over the list; Kite shows both side by side. So the meaning depends on which has focus:
