@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { confirm, pick, pickTime } from "./menu";
+import { addressOf, mentionIn, nameOf, splitPeople, whoMatches } from "./people";
 import { fill, firstBlank, loadSnippets, selectBlank, snippetItems } from "./snippets";
+import { Suggestions } from "./suggestions";
 import { say } from "./toast";
 import { describeWhen } from "./when";
 
@@ -48,7 +50,6 @@ const editor = $("editor");
 const from = $<HTMLSelectElement>("from");
 const fields = { to: $<HTMLInputElement>("to"), cc: $<HTMLInputElement>("cc"), bcc: $<HTMLInputElement>("bcc"), subject: $<HTMLInputElement>("draft-subject") };
 const fileInput = $<HTMLInputElement>("attach-file");
-const suggestions = $("suggestions");
 
 const EMOJI: Record<string, string> = {
   smile: "🙂", grin: "😀", joy: "😂", wink: "😉", heart: "❤️", thumbsup: "👍", thumbsdown: "👎", clap: "👏", tada: "🎉", fire: "🔥",
@@ -88,6 +89,7 @@ export class Composer {
     editor.addEventListener("paste", (e) => void this.paste(e));
     editor.addEventListener("input", () => this.replaceEmoji());
     for (const name of ["to", "cc", "bcc"] as const) this.suggestIn(fields[name]);
+    this.mentionInText();
     $<HTMLDetailsElement>("below").addEventListener("toggle", () => void this.showBelow());
   }
 
@@ -188,7 +190,6 @@ export class Composer {
     this.draft = null;
     form.hidden = true;
     document.body.classList.remove("writing-new");
-    suggestions.hidden = true;
     this.closed(message, options);
   }
 
@@ -355,7 +356,7 @@ export class Composer {
 
   /** Moves whoever introduced you to Bcc. */
   intro() {
-    const [first, ...rest] = fields.to.value.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((s) => s.trim()).filter(Boolean);
+    const [first, ...rest] = splitPeople(fields.to.value);
     if (!first) return;
     const join = (...parts: string[]) => parts.filter(Boolean).join(", ");
     fields.bcc.value = join(fields.bcc.value.trim(), first);
@@ -444,61 +445,112 @@ export class Composer {
   // Suggestions for people
 
   private suggestIn(input: HTMLInputElement) {
-    let shown: string[] = [];
-    let at = 0;
     const start = () => input.value.slice(0, input.selectionStart ?? 0).search(/[^,]*$/);
-    const mark = () => [...suggestions.children].forEach((li, i) => (li.ariaSelected = String(i === at)));
-    const hide = () => {
-      shown = [];
-      suggestions.hidden = true;
-    };
-    const choose = (i: number) => {
+    const typed = () => input.value.slice(start(), input.selectionStart ?? 0).trim();
+    const list = new Suggestions(input, typed, (person) => {
       const before = input.value.slice(0, start()).trimEnd();
       const after = input.value.slice(input.selectionStart ?? 0).replace(/^\s*,?\s*/, "");
-      input.value = `${before}${before ? " " : ""}${shown[i]}, `;
+      input.value = `${before}${before ? " " : ""}${person}, `;
       const caret = input.value.length;
       input.value += after;
       input.setSelectionRange(caret, caret);
-      hide();
       this.changed();
-    };
-    input.addEventListener("input", async () => {
-      const typed = input.value.slice(start(), input.selectionStart ?? 0).trim();
-      if (!typed) return hide();
-      const found = await invoke<string[]>("people", { typed });
-      if (document.activeElement !== input || typed !== input.value.slice(start(), input.selectionStart ?? 0).trim()) return;
-      shown = found;
-      at = 0;
-      suggestions.replaceChildren(...found.map((name, i) => {
-        const li = document.createElement("li");
-        li.role = "option";
-        li.textContent = name;
-        // Before the click takes focus away and hides the list.
-        li.onmousedown = (e) => {
-          e.preventDefault();
-          choose(i);
-        };
-        return li;
-      }));
-      suggestions.style.top = `${input.offsetTop + input.offsetHeight}px`;
-      suggestions.hidden = !found.length;
-      mark();
     });
-    input.addEventListener("keydown", (e) => {
-      if (suggestions.hidden || !shown.length || e.metaKey || e.ctrlKey) return;
-      if (e.key === "ArrowDown") at = Math.min(shown.length - 1, at + 1);
-      else if (e.key === "ArrowUp") at = Math.max(0, at - 1);
-      else if (e.key === "Enter" || (e.key === "Tab" && !e.shiftKey)) choose(at);
-      else if (e.key === "Escape") hide();
-      else return;
-      e.preventDefault();
-      e.stopPropagation();
-      mark();
+    input.addEventListener("input", async () => {
+      const asked = typed();
+      if (!asked) return list.hide();
+      const found = await invoke<string[]>("people", { typed: asked });
+      if (document.activeElement === input && asked === typed()) list.show(found, input.getBoundingClientRect());
     });
     input.addEventListener("keydown", (e) => {
       // Enter in a field must not send the email.
       if (e.key === "Enter" && !e.metaKey) e.preventDefault();
     });
-    input.addEventListener("blur", hide);
+  }
+
+  /** `@ann` names someone in the text. `+ann` also puts them on the email, unless they already are. */
+  private mentionInText() {
+    const find = () => {
+      const selection = getSelection();
+      const node = selection?.anchorNode;
+      if (!(node instanceof Text) || !selection?.isCollapsed || !editor.contains(node) || node.parentElement?.closest("a")) return null;
+      const end = selection.anchorOffset;
+      const mention = mentionIn(node.data.slice(0, end));
+      return mention && { ...mention, node, end };
+    };
+    const typed = () => {
+      const mention = find();
+      return mention && mention.sign + mention.typed;
+    };
+    let dismissed: { node: Text; start: number } | null = null;
+    const list = new Suggestions(editor, typed, (person) => {
+      const mention = find();
+      if (!mention) return;
+      const { node, start, end, sign } = mention;
+      // One space afterwards, not two.
+      getSelection()!.setBaseAndExtent(node, start, node, /\s/.test(node.data[end] ?? "") ? end + 1 : end);
+      const words = sign + nameOf(person);
+      if (sign === "@") {
+        const link = document.createElement("a");
+        link.href = `mailto:${encodeURIComponent(addressOf(person)).replace("%40", "@")}`;
+        link.textContent = words;
+        this.format("insertHTML", `${link.outerHTML}&nbsp;`);
+        this.offerToAdd(person);
+      } else {
+        this.format("insertText", `${words} `);
+        this.add(person);
+      }
+    });
+    editor.addEventListener("dismissed", () => (dismissed = find()));
+    editor.addEventListener("input", async () => {
+      const mention = find();
+      if (!mention) return list.hide();
+      if (dismissed?.node === mention.node && dismissed.start === mention.start) return;
+      dismissed = null;
+      const asked = typed();
+      const known = await invoke<string[]>("people", { typed: mention.typed });
+      if (document.activeElement !== editor || asked !== typed()) return;
+      const range = document.createRange();
+      range.setStart(mention.node, mention.start);
+      range.setEnd(mention.node, mention.end);
+      const hint = (person: string) => (this.isOnEmail(person) ? (mention.sign === "+" ? "already added" : "") : mention.sign === "@" ? "not on this email" : "");
+      list.show(whoMatches(mention.typed, this.recipients(), known), range.getBoundingClientRect(), hint);
+    });
+  }
+
+  private recipients() {
+    return [fields.to, fields.cc, fields.bcc].flatMap((field) => splitPeople(field.value));
+  }
+
+  private isOnEmail(person: string) {
+    return [this.read().from, ...this.recipients()].some((p) => addressOf(p) === addressOf(person));
+  }
+
+  /** To Cc, or to To if the email isn't for anyone yet. */
+  private add(person: string) {
+    const message = $("draft-message");
+    if (this.isOnEmail(person)) {
+      message.textContent = `${nameOf(person)} is already on this email.`;
+      return;
+    }
+    const [field, name] = splitPeople(fields.to.value).length ? [fields.cc, "Cc"] : [fields.to, "To"];
+    field.value = [...splitPeople(field.value), person].join(", ");
+    message.textContent = `${nameOf(person)} added to ${name}.`;
+    this.changed();
+  }
+
+  /** Naming someone doesn't send them the email, so say when they won't get it. */
+  private offerToAdd(person: string) {
+    const message = $("draft-message");
+    message.textContent = "";
+    if (this.isOnEmail(person)) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Add";
+    button.onclick = () => {
+      this.add(person);
+      editor.focus();
+    };
+    message.append(`${nameOf(person)} won't get this email. `, button);
   }
 }

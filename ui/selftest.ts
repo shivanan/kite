@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
+import { addressOf, nameOf, splitPeople } from "./people";
 
+/** Where each letter is on the keyboard, as macOS numbers them. */
+const CODES: Record<string, number> = {
+  a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11, q: 12, w: 13, e: 14, r: 15, y: 16, t: 17, o: 31, u: 32, i: 34, p: 35, l: 37, j: 38, k: 40, n: 45, m: 46,
+  "@": 19, "+": 24,
+};
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const painted = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
 
@@ -16,7 +22,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     });
   addEventListener("error", (e) => stop(e.message));
   addEventListener("unhandledrejection", (e) => stop(String(e.reason)));
-  setTimeout(() => stop("timed out"), 115_000);
+  setTimeout(() => stop("timed out"), 135_000);
   let pageKeys = 0;
   let escaped = false;
   addEventListener("keydown", () => pageKeys++);
@@ -428,8 +434,22 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await type("z", 6);
   check("undo covers them all", list.querySelectorAll(".k-star").length === 0);
 
+  // Looks at every frame while conversations change.
+  let watching = true;
+  let stale = 0;
+  let opened = 0;
+  const look = () => {
+    const subject = reader.contentDocument?.querySelector("h1")?.textContent;
+    const wanted = list.querySelector('li[aria-selected="true"] .k-msg-sub')?.firstChild?.textContent;
+    if (document.body.dataset.screen === "conversation" && getComputedStyle(reader).opacity === "1") subject === wanted ? opened++ : stale++;
+    if (watching) requestAnimationFrame(look);
+  };
   await type("\r", 36);
+  requestAnimationFrame(look);
   check("Enter opens the conversation", document.activeElement === reader);
+  for (const [key, code] of [["j", 38], ["j", 38], ["k", 40], ["k", 40]] as const) await type(key, code);
+  watching = false;
+  check("the last conversation never shows while the next one loads", stale === 0 && opened > 20 && document.activeElement === reader, `${stale} frames of the wrong one, ${opened} of the right one`);
   const open = () => reader.contentDocument!.querySelectorAll("details.k-card[open]").length;
   check("every email starts open", open() === 3, `${open()} open`);
   await type(":", 41, "shift");
@@ -465,6 +485,30 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("Z stops the send and reopens the email", !$("compose").hidden && editor.textContent === "jk");
   await type("<", 43, "cmd+shift");
   check("Cmd+Shift+, discards", $("compose").hidden && say().includes("discarded"));
+
+  await type("r", 15);
+  const line = (name: string) => $<HTMLInputElement>(name).value;
+  const write = async (words: string) => {
+    for (const letter of words) await type(letter, CODES[letter.toLowerCase()] ?? 0, letter === "@" || letter === "+" ? "shift" : "");
+  };
+  const offered = () => ($("suggestions").hidden ? [] : [...$("suggestions").children].map((li) => li.firstChild!.textContent!));
+  const first3 = (person: string) => nameOf(person).slice(0, 3).toLowerCase();
+  const [answered] = splitPeople(line("to"));
+  const other = (await invoke<string[]>("people", { typed: "team.example" })).find((p) => !line("to").includes(addressOf(p)) && first3(p) !== first3(answered))!;
+  const [to, cc] = [line("to"), line("cc")];
+  await write(`@${first3(answered)}`);
+  check("@ offers people on the email first", offered()[0] === answered, offered().join("; "));
+  await picture("mention");
+  await type("\r", 36);
+  check("Enter names them in the text", editor.textContent!.startsWith(`@${nameOf(answered)}`) && editor.querySelector("a")?.getAttribute("href") === `mailto:${addressOf(answered)}`, editor.innerHTML);
+  await write(`+${first3(other)}`);
+  await type("\r", 36);
+  check("+ adds someone to Cc", line("to") === to && line("cc").includes(addressOf(other)) && editor.textContent!.includes(`+${nameOf(other)}`), `${line("cc")}; ${editor.innerHTML}`);
+  const added = line("cc");
+  await write(`+${first3(other)}`);
+  await type("\r", 36);
+  check("+ never adds anyone twice", added !== cc && line("cc") === added && $("draft-message").textContent!.includes("already"), line("cc"));
+  await type("<", 43, "cmd+shift");
 
   await type("c", 8);
   check("C starts an empty email that fills the pane", document.activeElement === $("to") && editor.textContent === "" && laidOut("toolbar", "compose")[0] && reader.getClientRects().length === 0, laidOut("toolbar", "compose")[1]);

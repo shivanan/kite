@@ -276,6 +276,11 @@ let readTimer = 0;
 /** You marked this one unread, so looking at it must not undo that. */
 let leaveUnread = 0;
 
+/** Uncovers a conversation, unless you have moved on to another one. */
+const loaded = (id: number) => () => {
+  if (showing.id === id) delete document.body.dataset.loading;
+};
+
 /** Shows the selected conversation, if a conversation is on screen. */
 async function show() {
   clearTimeout(completeTimer);
@@ -287,6 +292,8 @@ async function show() {
   if (isNew) {
     leaveUnread = 0;
     clearTimeout(readTimer);
+    showing = { id: 0, html: "" };
+    document.body.dataset.loading = "";
   }
   void drawPosition();
   if (row.draft) return showDraft(id, row.draft);
@@ -304,11 +311,12 @@ async function show() {
   strip.show(thread.messages, thread.messages.map((_, i) => thread.files.filter((f) => f.message === i && !f.hidden).length));
   rail.show(id, thread.files);
   // Reloading the same page would be a waste.
-  if (isNew || showing.html !== thread.html) {
+  const same = showing.id === id;
+  if (!same || showing.html !== thread.html) {
     showing = { id, html: thread.html };
     // Start at the first email you haven't read, or else the newest.
     const unread = thread.messages.findIndex((m) => m.unread);
-    conversation.open(thread.html, thread.messages.map((m) => m.id), unread < 0 ? thread.messages.length - 1 : unread, !isNew);
+    conversation.open(thread.html, thread.messages.map((m) => m.id), unread < 0 ? thread.messages.length - 1 : unread, same, loaded(id));
   }
   if (!isNew) return;
   // Wait until J/K settles before using the network.
@@ -328,7 +336,7 @@ async function showDraft(id: number, draft: Draft) {
   if (id !== rows[selected]?.id || (showing.id === id && showing.html === html)) return;
   showing = { id, html };
   strip.show([], []);
-  conversation.open(html, [], 0, false);
+  conversation.open(html, [], 0, false, loaded(id));
   say(draft.note || (draft.state === "scheduled" ? `Will be sent ${describeWhen(draft.sendAt!)}. Press Enter to change it.` : "Press Enter to continue writing."));
 }
 

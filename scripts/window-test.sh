@@ -10,7 +10,7 @@ VITE_SELFTEST=1 bunx tauri build --debug --no-bundle 2>&1 | { grep -E 'error|Bui
 KITE_SELFTEST=1 "${CARGO_TARGET_DIR:-target}/debug/kite" 2> >(grep -v 'could not create directory' >&2) &
 pid=$!
 # Short sleeps, so no long one outlives the test and holds the terminal open.
-( for _ in {1..150}; do sleep 1; done; kill "$pid" 2>/dev/null && echo "FAIL  window test hung" ) & watchdog=$!
+( for _ in {1..170}; do sleep 1; done; kill "$pid" 2>/dev/null && echo "FAIL  window test hung" ) & watchdog=$!
 status=0; wait "$pid" || status=$?
 kill "$watchdog" 2>/dev/null || true
 exit "$status"

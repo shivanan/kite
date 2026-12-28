@@ -43,6 +43,8 @@ button:is(.k-btn-primary, #send, #confirm-yes):hover { background: var(--accent-
 #position { margin-right: var(--space-3); font: var(--type-meta); color: var(--ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #do-forward { margin-left: var(--space-1); }
 main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+/* The last conversation must not show while the next one loads. Unlike `visibility`, this keeps the focus. */
+[data-loading] #reader, [data-loading] #strip > *, [data-loading] #rail > * { opacity: 0; }
 #reader { flex: 1 1 0; min-height: 0; width: 100%; border: 0; outline: none; background: var(--surface); }
 .writing-new #strip, .writing-new #rail, .writing-new #reader, .writing-new #find, .writing-new #toolbar .reading { display: none; }
 .writing-new main { grid-column: 1 / 4; }
@@ -214,7 +216,7 @@ dialog button, dialog input { margin: 4px 0; }
 #compose { position: relative; box-sizing: border-box; flex: none; display: flex; flex-direction: column; max-height: 60vh; overflow: auto; padding: var(--space-3) var(--space-6); border-top: 1px solid var(--line); }
 .writing-new #compose { flex: 1 1 0; min-height: 0; max-height: none; border-top: 0; }
 #compose > * { box-sizing: border-box; width: 100%; max-width: 760px; }
-#compose > #suggestions { width: auto; }
+#compose > #suggestions { width: auto; max-width: calc(100vw - 16px); }
 .writing-new #back .k-kbd { display: none; }
 .field { flex: none; min-height: 32px; display: flex; align-items: center; border-bottom: 1px solid var(--line); }
 .field label { width: 60px; color: var(--ink-muted); }
@@ -229,8 +231,9 @@ dialog button, dialog input { margin: 4px 0; }
 .buttons { display: flex; gap: 8px; align-items: center; padding-top: 8px; }
 #draft-message { color: var(--ink-muted); }
 #suggestions, #menu-list { list-style: none; margin: 0; padding: 0; }
-#suggestions { position: absolute; z-index: 2; left: 80px; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow-popover); }
-#suggestions li { padding: 5px 12px; }
+#suggestions { position: fixed; z-index: 2; background: var(--surface-raised); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow-popover); }
+#suggestions li { display: flex; align-items: center; gap: var(--space-4); padding: 5px 12px; }
+#suggestions li > :first-child { flex: 1; }
 
 #menu { width: 560px; max-width: calc(100vw - 40px); padding: 0; margin-top: 20vh; overflow: hidden; }
 #menu-search { box-sizing: border-box; width: 100%; height: var(--toolbar); margin: 0; padding: 0 var(--space-4); border: 0; outline: none; border-bottom: 1px solid var(--line); font: var(--type-title); font-weight: 400; background: none; color: inherit; }

@@ -29,8 +29,8 @@ export class Reader {
     setInterval(() => this.watch(), 100);
   }
 
-  /** Shows a page. The same conversation keeps your place; a new one starts at email `start`. */
-  open(html: string, messages: number[], start: number, same: boolean) {
+  /** Shows a page. The same conversation keeps your place; a new one starts at email `start`. `ready` runs once it is in place. */
+  open(html: string, messages: number[], start: number, same: boolean, ready: () => void) {
     const before = this.page;
     const parts = this.parts();
     const reading = this.messages[this.at];
@@ -49,15 +49,16 @@ export class Reader {
       if (part) this.scrollTo(part, kept >= 0 ? offset : INSET, false);
       this.placedAt = this.top;
       this.seenAt = this.top;
+      ready();
     };
     this.frame.srcdoc = html;
     // Don't wait for pictures.
-    const ready = () => {
+    const check = () => {
       if (!this.place || this.placedAt >= 0) return;
       if (this.page !== before && this.page?.getElementById("kite-end")) this.place();
-      else requestAnimationFrame(ready);
+      else requestAnimationFrame(check);
     };
-    requestAnimationFrame(ready);
+    requestAnimationFrame(check);
   }
 
   private get page() {
