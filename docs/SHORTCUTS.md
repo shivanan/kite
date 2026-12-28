@@ -73,6 +73,8 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Remind me | Cmd+Shift+H | works |
 | Send later | Cmd+Shift+L | works |
 | Use snippet inline | ; | works |
+| Name someone in the text | @name or @address | works; it does not add them, but offers to |
+| Add someone to the email | +name or +address | works; adds them to Cc, or to To if that is empty |
 | Insert emoji | : | works |
 | Send | Cmd+Enter | works |
 | Send instantly, without the undo wait | Cmd+Shift+Z | works |

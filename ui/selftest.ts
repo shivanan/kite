@@ -1,5 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
+import { addressOf, nameOf, splitPeople } from "./people";
 
+/** Where each letter is on the keyboard, as macOS numbers them. */
+const CODES: Record<string, number> = {
+  a: 0, s: 1, d: 2, f: 3, h: 4, g: 5, z: 6, x: 7, c: 8, v: 9, b: 11, q: 12, w: 13, e: 14, r: 15, y: 16, t: 17, o: 31, u: 32, i: 34, p: 35, l: 37, j: 38, k: 40, n: 45, m: 46,
+  "@": 19, "+": 24,
+};
+/** Everything with a visible border, apart from quotes, which are part of an email. */
+const bordered = (page: Document) =>
+  [...page.querySelectorAll("body *")].filter((e) => {
+    if (e.closest("blockquote, .kite-mail")) return false;
+    const style = getComputedStyle(e);
+    return (["Top", "Right", "Bottom", "Left"] as const).some((side) => parseFloat(style[`border${side}Width`]) > 0 && style[`border${side}Style`] !== "none" && !/, 0\)$/.test(style[`border${side}Color`]));
+  }).map((e) => `${e.tagName}#${e.id}.${e.className}`);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const painted = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
 
@@ -16,7 +29,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     });
   addEventListener("error", (e) => stop(e.message));
   addEventListener("unhandledrejection", (e) => stop(String(e.reason)));
-  setTimeout(() => stop("timed out"), 115_000);
+  setTimeout(() => stop("timed out"), 135_000);
   let pageKeys = 0;
   let escaped = false;
   addEventListener("keydown", () => pageKeys++);
@@ -141,6 +154,10 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     if (pauseAt.some((p) => what.startsWith(p))) paused = wait(4000);
     if (!ok) notes.push(`${what}: ${detail || `status "${say()}", focus ${document.activeElement?.id}, in front ${document.hasFocus()}`}`);
   };
+  const inOrder = (...ids: string[]) => {
+    const boxes = ids.map($).map((e) => e.getBoundingClientRect());
+    return [boxes.every((b, i) => b.height > 0 && (!i || b.top >= boxes[i - 1].bottom - 1)), boxes.map((b) => `${b.top.toFixed(0)}-${b.bottom.toFixed(0)}`).join(", ")] as const;
+  };
   /** Everything visible is inside the window, one below the other. */
   const laidOut = (...ids: string[]) => {
     const boxes = ids.map($).map((e) => e.getBoundingClientRect());
@@ -195,7 +212,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await refresh();
 
     const rows = [...list.querySelectorAll<HTMLElement>("li[data-id]")];
-    check("rows are 52 points high", rows.slice(0, 5).every((r) => r.getBoundingClientRect().height === 52));
+    check("rows are 56 points high", rows.slice(0, 5).every((r) => r.getBoundingClientRect().height === 56));
     const headings = [...list.querySelectorAll(".k-day")].map((h) => h.textContent);
     check("rows sit under dates, each once", headings.length > 0 && new Set(headings).size === headings.length, headings.join());
     list.scrollTop = 400;
@@ -245,7 +262,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
 
     await type("?", 44, "shift");
     const sheet = $<HTMLDialogElement>("sheet");
-    check("? lists the shortcuts", sheet.open && ["Archive", "Snooze", "Go to starred", "Next conversation"].every((name) => sheet.textContent!.includes(name)));
+    check("? lists the shortcuts", sheet.open && sheet.scrollTop === 0 && ["Archive", "Snooze", "Go to starred", "Next conversation"].every((name) => sheet.textContent!.includes(name)));
     await picture("shortcuts");
     await type("?", 44, "shift");
     check("? closes them again", !sheet.open);
@@ -257,7 +274,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await type("\u001b", 53);
     await wait(200);
     await type("x", 7);
-    check("the toolbar says how many are selected", $("place-about").textContent === "1 selected");
+    check("the title says how many are selected", $("place-about").textContent === "1 selected");
     await type("x", 7);
   };
   /** The design's own conversation, and one with 60 emails. */
@@ -312,7 +329,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("a conversation has a stop for each email", stops().length === 7 && $("strip-count").textContent === "7 emails", $("strip-count").textContent ?? "");
     const clips = stops().map((s) => s.querySelector(".stop-files")!.textContent).join();
     const quiet = getComputedStyle($("do-archive"));
-    check("toolbar icons have no border", quiet.borderTopColor === "rgba(0, 0, 0, 0)" && quiet.width === "24px", `${quiet.borderTopColor} ${quiet.width}`);
+    check("toolbar icons have no border", quiet.borderTopWidth === "0px" && quiet.width === "24px", `${quiet.borderTopWidth} ${quiet.width}`);
     check("stops count their attachments", clips === ",1,1,1,3,2,", clips);
     check("it opens at the first unread email", now() === 6 && top(6) === 16, `stop ${now()}, top ${top(6)}`);
     check("only that one has an unread dot", stops().every((s, i) => !!s.querySelector(".stop-unread") === (i === 6)));
@@ -332,6 +349,10 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("scrolling moves the current stop", now() === 3, `stop ${now()}`);
     await scroll(115_000);
     check("at the bottom, the last email is current", now() === 6, `stop ${now()}`);
+    const lines = bordered(document).concat(bordered(doc()));
+    check("nothing has a border", lines.length === 0, lines.join());
+    const about = $("about").getBoundingClientRect();
+    check("the subject stays above the emails", about.height > 40 && about.bottom <= reader.getBoundingClientRect().top && $("subject").textContent === "Re: HL-2041 Harbour Library" && $("about-counts").textContent!.startsWith("7 emails · 8 attachments · 5 people"), $("about").innerText);
 
     await type("p", 35);
     check("P points out the email before", !!cards()[5].classList.contains("kite-flash") && now() === 5);
@@ -388,10 +409,9 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await wait(300);
     reader.focus();
     await scroll(0);
-    const blocked = doc().querySelector(".kite-blocked");
-    check("hidden pictures are mentioned", !!blocked?.textContent?.includes("Pictures from 3 senders are hidden"), blocked?.textContent ?? "");
-    if (blocked) await at(blocked.querySelector("a")!, true);
-    check("one click shows them from now on", !doc().querySelector(".kite-blocked"));
+    check("hidden pictures are mentioned", $("about-counts").textContent!.endsWith(" · pictures from 3 senders hidden"), $("about-counts").textContent ?? "");
+    await at($("show-pictures"));
+    check("one click shows them from now on", $("show-pictures").hidden && $("about-counts").textContent === "7 emails · 8 attachments · 5 people" && document.activeElement === reader, $("about-counts").textContent ?? "");
     await invoke("act", { targets: [{ thread: showcase, newest }], action: { kind: "archive" }, what: "test" });
     await wait(500);
     check("an email archived elsewhere stays open while you read it", stops().length === 7 && page() === "conversation");
@@ -428,8 +448,28 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await type("z", 6);
   check("undo covers them all", list.querySelectorAll(".k-star").length === 0);
 
+  // Looks at every frame while conversations change.
+  let watching = true;
+  let stale = 0;
+  let opened = 0;
+  /** The subject each email page was first seen with. */
+  const pages = new WeakMap<Document, string>();
+  const look = () => {
+    const subject = $("subject").textContent;
+    const wanted = list.querySelector('li[aria-selected="true"] .k-msg-sub')?.firstChild?.textContent;
+    const page = reader.contentDocument;
+    if (page && document.body.dataset.screen === "conversation" && getComputedStyle(reader).opacity === "1") {
+      if (!pages.has(page)) pages.set(page, wanted ?? "");
+      subject === wanted && pages.get(page) === wanted ? opened++ : stale++;
+    }
+    if (watching) requestAnimationFrame(look);
+  };
   await type("\r", 36);
+  requestAnimationFrame(look);
   check("Enter opens the conversation", document.activeElement === reader);
+  for (const [key, code] of [["j", 38], ["j", 38], ["k", 40], ["k", 40]] as const) await type(key, code);
+  watching = false;
+  check("the last conversation never shows while the next one loads", stale === 0 && opened > 20 && document.activeElement === reader, `${stale} frames of the wrong one, ${opened} of the right one`);
   const open = () => reader.contentDocument!.querySelectorAll("details.k-card[open]").length;
   check("every email starts open", open() === 3, `${open()} open`);
   await type(":", 41, "shift");
@@ -465,6 +505,30 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("Z stops the send and reopens the email", !$("compose").hidden && editor.textContent === "jk");
   await type("<", 43, "cmd+shift");
   check("Cmd+Shift+, discards", $("compose").hidden && say().includes("discarded"));
+
+  await type("r", 15);
+  const line = (name: string) => $<HTMLInputElement>(name).value;
+  const write = async (words: string) => {
+    for (const letter of words) await type(letter, CODES[letter.toLowerCase()] ?? 0, letter === "@" || letter === "+" ? "shift" : "");
+  };
+  const offered = () => ($("suggestions").hidden ? [] : [...$("suggestions").children].map((li) => li.firstChild!.textContent!));
+  const first3 = (person: string) => nameOf(person).slice(0, 3).toLowerCase();
+  const [answered] = splitPeople(line("to"));
+  const other = (await invoke<string[]>("people", { typed: "team.example" })).find((p) => !line("to").includes(addressOf(p)) && first3(p) !== first3(answered))!;
+  const [to, cc] = [line("to"), line("cc")];
+  await write(`@${first3(answered)}`);
+  check("@ offers people on the email first", offered()[0] === answered, offered().join("; "));
+  await picture("mention");
+  await type("\r", 36);
+  check("Enter names them in the text", editor.textContent!.startsWith(`@${nameOf(answered)}`) && editor.querySelector("a")?.getAttribute("href") === `mailto:${addressOf(answered)}`, editor.innerHTML);
+  await write(`+${first3(other)}`);
+  await type("\r", 36);
+  check("+ adds someone to Cc", line("to") === to && line("cc").includes(addressOf(other)) && editor.textContent!.includes(`+${nameOf(other)}`), `${line("cc")}; ${editor.innerHTML}`);
+  const added = line("cc");
+  await write(`+${first3(other)}`);
+  await type("\r", 36);
+  check("+ never adds anyone twice", added !== cc && line("cc") === added && $("draft-message").textContent!.includes("already"), line("cc"));
+  await type("<", 43, "cmd+shift");
 
   await type("c", 8);
   check("C starts an empty email that fills the pane", document.activeElement === $("to") && editor.textContent === "" && laidOut("toolbar", "compose")[0] && reader.getClientRects().length === 0, laidOut("toolbar", "compose")[1]);
@@ -502,7 +566,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("Tab shows the next part", tab().startsWith("Other") && !!row() && !shows(important), tab());
   await type("\u0019", 48, "shift");
   check("Shift+Tab goes back", tab().startsWith("Important") && !!shows(important), tab());
-  check("the parts sit above the list", $("splits").getBoundingClientRect().bottom <= list.getBoundingClientRect().top + 1);
+  check("the parts sit between the title and the first row", ...inOrder("place-name", "splits", "rows"));
 
   const snoozed = row();
   await type("b", 11);

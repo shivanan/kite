@@ -21,12 +21,17 @@ interface Thread {
   html: string;
   subject: string;
   account: string;
+  accountTone: string;
+  /** Such as "7 emails · 8 attachments · 5 people". */
+  counts: string;
+  /** How many senders' pictures are held back. */
+  blocked: number;
   files: Attachment[];
   messages: Message[];
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const list = $<HTMLUListElement>("list");
+const list = $("list");
 const reader = $<HTMLIFrameElement>("reader");
 const strip = new Strip((index) => jumpTo(index));
 const rail = new Rail((index) => jumpTo(index));
@@ -114,9 +119,9 @@ function setRows(next: Row[], keepPlace: boolean, hold = false) {
   const shown = new Set(rows.map((r) => r.id));
   for (const id of elements.keys()) if (!shown.has(id)) elements.delete(id);
   for (const id of picked.keys()) if (!shown.has(id)) picked.delete(id);
-  list.replaceChildren(...drawAll());
+  $("rows").replaceChildren(...drawAll());
   drawPicked();
-  if (searchNote || !rows.length) list.append(el("li", "k-note", searchNote || nothing()));
+  if (searchNote || !rows.length) $("rows").append(el("li", "k-note", searchNote || nothing()));
   const element = mark();
   if (!keepPlace) list.scrollTop = 0;
   // New mail above must not push what you're looking at off the screen.
@@ -276,6 +281,11 @@ let readTimer = 0;
 /** You marked this one unread, so looking at it must not undo that. */
 let leaveUnread = 0;
 
+/** Uncovers a conversation, unless you have moved on to another one. */
+const loaded = (id: number) => () => {
+  if (showing.id === id) delete document.body.dataset.loading;
+};
+
 /** Shows the selected conversation, if a conversation is on screen. */
 async function show() {
   clearTimeout(completeTimer);
@@ -287,6 +297,8 @@ async function show() {
   if (isNew) {
     leaveUnread = 0;
     clearTimeout(readTimer);
+    showing = { id: 0, html: "" };
+    document.body.dataset.loading = "";
   }
   void drawPosition();
   if (row.draft) return showDraft(id, row.draft);
@@ -303,12 +315,14 @@ async function show() {
   delete document.body.dataset.draft;
   strip.show(thread.messages, thread.messages.map((_, i) => thread.files.filter((f) => f.message === i && !f.hidden).length));
   rail.show(id, thread.files);
+  drawSubject(thread);
   // Reloading the same page would be a waste.
-  if (isNew || showing.html !== thread.html) {
+  const same = showing.id === id;
+  if (!same || showing.html !== thread.html) {
     showing = { id, html: thread.html };
     // Start at the first email you haven't read, or else the newest.
     const unread = thread.messages.findIndex((m) => m.unread);
-    conversation.open(thread.html, thread.messages.map((m) => m.id), unread < 0 ? thread.messages.length - 1 : unread, !isNew);
+    conversation.open(thread.html, thread.messages.map((m) => m.id), unread < 0 ? thread.messages.length - 1 : unread, same, loaded(id));
   }
   if (!isNew) return;
   // Wait until J/K settles before using the network.
@@ -321,6 +335,17 @@ async function show() {
   }, 250);
 }
 
+/** What the conversation is about, above its emails. */
+function drawSubject(thread: Thread) {
+  const subject = $("subject");
+  subject.textContent = thread.subject || "(no subject)";
+  subject.title = subject.textContent;
+  $("about-account").textContent = thread.account;
+  $("about-account").className = `k-chip k-tone-${thread.accountTone}`;
+  $("about-counts").textContent = thread.counts + (thread.blocked ? ` · pictures from ${count(thread.blocked, "sender")} hidden` : "");
+  $("show-pictures").hidden = !thread.blocked;
+}
+
 async function showDraft(id: number, draft: Draft) {
   document.body.dataset.draft = "";
   rail.show(id, []);
@@ -328,7 +353,7 @@ async function showDraft(id: number, draft: Draft) {
   if (id !== rows[selected]?.id || (showing.id === id && showing.html === html)) return;
   showing = { id, html };
   strip.show([], []);
-  conversation.open(html, [], 0, false);
+  conversation.open(html, [], 0, false, loaded(id));
   say(draft.note || (draft.state === "scheduled" ? `Will be sent ${describeWhen(draft.sendAt!)}. Press Enter to change it.` : "Press Enter to continue writing."));
 }
 
@@ -382,8 +407,6 @@ function jumpTo(index: number) {
 
 // Kite's own buttons inside the email page
 void listen<string>("page-action", ({ payload }) => {
-  const id = rows[selected]?.id;
-  if (payload === "images") void attempt(async () => (await invoke("allow_images", { id }), await show()));
   const file = rail.files[Number(/^file\/(\d+)$/.exec(payload)?.[1])];
   if (!file) return;
   rail.activate(file);
@@ -820,7 +843,7 @@ const openStatus = () =>
 
 const both: Command["where"] = ["list", "reader"];
 /** A screenful of the list, keeping one row in sight. */
-const page = () => Math.max(1, Math.floor(list.clientHeight / (mark()?.offsetHeight || 52)) - 1);
+const page = () => Math.max(1, Math.floor(list.clientHeight / (mark()?.offsetHeight || 56)) - 1);
 const goTo = (label: string) => () => go({ label });
 
 const group = (name: string, list: Omit<Command, "group">[]): Command[] => list.map((c) => ({ ...c, group: name }));
@@ -990,6 +1013,12 @@ function searchFor(query: string) {
 const answerOrEdit = () => (current()?.draft ? openCurrent() : answer("replyAll")());
 
 $("back").onclick = () => (document.body.classList.contains("writing-new") ? void composer.close() : leave());
+$("show-pictures").onclick = () =>
+  void attempt(async () => {
+    await invoke("allow_images", { id: rows[selected]?.id });
+    await show();
+    reader.focus();
+  });
 $("do-archive").onclick = () => void act({ kind: "archive" }, "Archived");
 $("do-delete").onclick = () => void act({ kind: "trash" }, "Moved to bin");
 $("do-label").onclick = () => void labelPicker();

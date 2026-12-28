@@ -23,9 +23,10 @@ export function showSheet(commands: Command[]) {
     dialog.close();
   };
   dialog.onclick = (e) => e.target === dialog && dialog.close();
-  dialog.onclose = () => focus?.focus();
+  dialog.onclose = () => focus?.focus({ preventScroll: true });
   document.getElementById("sheet-close")!.onclick = () => dialog.close();
   dialog.showModal();
   dialog.scrollTop = 0;
-  document.getElementById("sheet-groups")!.focus();
+  // The dialog scrolls, so the arrow keys and Space work from here. Focusing anything inside would scroll it.
+  dialog.focus();
 }

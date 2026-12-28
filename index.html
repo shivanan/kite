@@ -20,30 +20,26 @@
         </div>
       </aside>
       <header data-tauri-drag-region>
-        <h1 id="place-name" data-tauri-drag-region></h1>
-        <span id="place-about" role="status" data-tauri-drag-region></span>
-        <button id="filter" class="k-btn k-btn-sm" title="Stop filtering · esc" hidden></button>
         <span class="k-grow" data-tauri-drag-region></span>
         <label id="search-box"><i class="icon icon-search"></i><input id="search" placeholder="Search all mail" aria-label="Search all mail" autocomplete="off" spellcheck="false" /><kbd class="k-kbd">/</kbd></label>
       </header>
       <div id="middle">
         <div id="banner" role="alert" hidden><i class="icon icon-warning"></i><span id="banner-words"></span><button type="button" id="banner-action" class="k-btn k-btn-sm"></button></div>
-        <div id="splits" role="tablist" aria-label="Parts of the inbox" hidden></div>
-        <ul id="list" role="listbox" aria-label="Conversations" aria-multiselectable="true" tabindex="0"></ul>
+        <div id="list" role="listbox" aria-label="Conversations" aria-multiselectable="true" tabindex="0">
+          <div id="list-head">
+            <h1 id="place-name"></h1>
+            <span id="place-about" role="status"></span>
+            <button type="button" id="filter" class="k-btn k-btn-sm" title="Stop filtering · esc" hidden></button>
+            <div id="splits" role="tablist" aria-label="Parts of the inbox" hidden></div>
+          </div>
+          <ul id="rows" role="presentation"></ul>
+        </div>
       </div>
-      <footer id="hints">
-        <span><span class="k-kbd-group"><kbd class="k-kbd">J</kbd><kbd class="k-kbd">K</kbd></span>move</span>
-        <span><kbd class="k-kbd">↵</kbd>open</span>
-        <span><kbd class="k-kbd">E</kbd>archive</span>
-        <span><kbd class="k-kbd">X</kbd>select</span>
-        <span><span class="k-kbd-group"><kbd class="k-kbd">⌘</kbd><kbd class="k-kbd">K</kbd></span>commands</span>
-      </footer>
     </section>
     <section id="conversation">
       <div id="toolbar" role="toolbar" aria-label="Conversation" data-tauri-drag-region>
-        <button id="back" class="k-btn k-btn-ghost k-btn-sm"><i class="icon icon-back"></i><span id="back-name"></span><kbd class="k-kbd">U</kbd></button>
+        <button id="back" class="k-btn k-btn-ghost k-btn-sm"><i class="icon icon-back"></i><span id="back-name"></span></button>
         <div class="reading">
-          <i class="divider"></i>
           <button id="do-archive" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Archive · E" aria-label="Archive"><i class="icon icon-archive"></i></button>
           <button id="do-delete" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Delete · #" aria-label="Delete"><i class="icon icon-trash"></i></button>
           <button id="do-label" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Label · L" aria-label="Label"><i class="icon icon-tag"></i></button>
@@ -52,8 +48,8 @@
         <span class="k-grow" data-tauri-drag-region></span>
         <div class="reading">
           <span id="position"></span>
-          <button id="do-reply" class="k-btn k-btn-sm" title="Reply all · A"><i class="icon icon-reply"></i>Reply all<kbd class="k-kbd">A</kbd></button>
-          <button id="do-forward" class="k-btn k-btn-sm" title="Forward · F"><i class="icon icon-forward"></i>Forward<kbd class="k-kbd">F</kbd></button>
+          <button id="do-reply" class="k-btn k-btn-ghost k-btn-sm" title="Reply all · A"><i class="icon icon-reply"></i>Reply all</button>
+          <button id="do-forward" class="k-btn k-btn-ghost k-btn-sm" title="Forward · F"><i class="icon icon-forward"></i>Forward</button>
         </div>
       </div>
       <nav id="strip" aria-label="Emails in this conversation">
@@ -63,11 +59,16 @@
       </nav>
       <main>
         <input id="find" type="search" placeholder="Find in this conversation" aria-label="Find in this conversation" hidden />
+        <!-- Outside the email page, so that it stays in view while the emails scroll. -->
+        <header id="about">
+          <h1 id="subject"></h1>
+          <div><span id="about-account" class="k-chip"></span><span id="about-counts"></span><button type="button" id="show-pictures" title="Always show pictures from these senders" hidden>Show pictures</button></div>
+        </header>
         <!-- No scripts run in here. "allow-same-origin" only lets Kite scroll it and open its messages. -->
         <iframe id="reader" title="Email" sandbox="allow-same-origin allow-top-navigation-by-user-activation"></iframe>
         <form id="compose" hidden autocomplete="off">
           <p id="draft-note" role="alert" hidden></p>
-          <div class="field"><label for="from">From</label><select id="from"></select></div>
+          <div class="field"><label for="from">From</label><select id="from"></select><i class="icon icon-more"></i></div>
           <div class="field"><label for="to">To</label><input id="to" spellcheck="false" /></div>
           <div class="field"><label for="cc">Cc</label><input id="cc" spellcheck="false" /></div>
           <div class="field"><label for="bcc">Bcc</label><input id="bcc" spellcheck="false" /></div>
@@ -110,9 +111,9 @@
       <input id="menu-search" aria-label="Filter" autocomplete="off" spellcheck="false" />
       <ul id="menu-list" role="listbox"></ul>
     </dialog>
-    <dialog id="sheet" aria-labelledby="sheet-title">
+    <dialog id="sheet" tabindex="-1" aria-labelledby="sheet-title">
       <header><h1 id="sheet-title">Keyboard shortcuts</h1><button type="button" id="sheet-close" class="k-icon-btn" title="Close · esc" aria-label="Close"><i class="icon icon-close"></i></button></header>
-      <div id="sheet-groups" tabindex="0"></div>
+      <div id="sheet-groups"></div>
     </dialog>
     <dialog id="confirm">
       <p id="confirm-text"></p>

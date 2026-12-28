@@ -1,19 +1,17 @@
 /* The page holding a conversation's emails. Sizes come from the design system's MessageCard. */
 body { margin: 0; font: var(--type-body); background: var(--surface); color: var(--ink); overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
-header, main { padding: 0 var(--space-6); }
-header { padding-top: var(--space-4); }
-h1 { margin: 0 0 6px; font: var(--type-title-xl); letter-spacing: var(--tracking-title-xl); }
-.kite-about { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); font: var(--type-meta); color: var(--ink-faint); }
-.kite-blocked { display: flex; align-items: center; gap: var(--space-2); max-width: 760px; box-sizing: border-box; margin-bottom: var(--space-3); padding: 6px var(--space-3); border-radius: var(--radius-sm); background: var(--surface-sunken); font: var(--type-snippet); color: var(--ink-muted); }
-.kite-blocked span { flex: 1; }
-.kite-blocked a { color: var(--accent); font-weight: 600; text-decoration: none; }
-.k-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--radius-xs); font: var(--type-meta); font-weight: 600; }
 
-main { display: flex; flex-direction: column; gap: var(--space-3); max-width: 760px; padding-bottom: var(--space-6); }
+/* macOS draws a line beside its scrollbars. */
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: var(--radius-pill); background: var(--line-strong) padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--ink-faint); }
+
+main { display: flex; flex-direction: column; gap: var(--space-6); max-width: 720px; padding: var(--space-3) var(--space-8) var(--space-6); }
 .kite-last { box-sizing: border-box; min-height: calc(100vh - 16px - var(--space-6)); }
-.k-card { flex: none; box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); transition: box-shadow 120ms ease-out; }
-.k-card.kite-flash { box-shadow: 0 0 0 2px var(--accent); }
-.k-card-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); cursor: default; list-style: none; outline: none; -webkit-user-select: none; user-select: none; }
+.k-card { flex: none; box-sizing: border-box; border-radius: var(--radius-md); transition: background-color 400ms ease-out; }
+.k-card.kite-flash { background: var(--accent-soft); }
+.k-card-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2); cursor: default; list-style: none; outline: none; -webkit-user-select: none; user-select: none; }
 .k-card-head::-webkit-details-marker { display: none; }
 .k-card:not([open]) > .k-card-head { padding-block: 6px; }
 .k-avatar { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-pill); font-size: 11px; line-height: 1; font-weight: 600; letter-spacing: .02em; }
@@ -26,18 +24,18 @@ main { display: flex; flex-direction: column; gap: var(--space-3); max-width: 76
 .k-card[open] .k-card-snip, .k-card[open] .k-card-att, .k-card:not([open]) .k-card-to { display: none; }
 .k-card-head time { margin-left: auto; font: var(--type-meta); color: var(--ink-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .kite-clip { width: 12px; height: 12px; background: currentColor; -webkit-mask: var(--clip) center / contain no-repeat; mask: var(--clip) center / contain no-repeat; }
-.kite-head { display: none; padding: 0 var(--space-3) var(--space-2) 48px; font: var(--type-snippet); color: var(--ink-muted); }
+.kite-head { display: none; padding: 0 var(--space-2) var(--space-2) 44px; font: var(--type-snippet); color: var(--ink-muted); }
 .kite-heads .kite-head { display: block; }
-.k-card-body { padding: 0 var(--space-3) var(--space-3) 48px; }
-.k-card-files { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-3) var(--space-3) 48px; }
-.k-file-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 var(--space-2); box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); font: var(--type-snippet); color: var(--ink); text-decoration: none; cursor: default; }
-.k-file-pill:hover { background: var(--surface-sunken); }
+.k-card-body { padding: 0 var(--space-2) var(--space-3) 44px; }
+.k-card-files { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-2) var(--space-3) 44px; }
+.k-file-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 28px; padding: 0 var(--space-2); box-sizing: border-box; border-radius: var(--radius-sm); background: var(--surface-sunken); font: var(--type-snippet); color: var(--ink); text-decoration: none; cursor: default; }
+.k-file-pill:hover { background: var(--line); }
 .k-file-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .k-file-pill small { flex: none; font: var(--type-meta); color: var(--ink-faint); }
 .k-file-dot { flex: none; width: 6px; height: 6px; border-radius: var(--radius-pill); }
 
 .kite-mail { font: var(--type-reading); color: var(--ink); contain: paint; overflow-x: auto; }
-.kite-paper[data-theme="light"] { background: var(--surface-raised); color: var(--ink); }
+.kite-paper[data-theme="light"] { background: var(--surface); color: var(--ink); }
 :where(.kite-mail p) { margin: 0 0 var(--space-2); }
 :where(.kite-mail a) { color: var(--accent); }
 .kite-mail img { max-width: 100%; }
@@ -46,10 +44,10 @@ main { display: flex; flex-direction: column; gap: var(--space-3); max-width: 76
 .kite-quote > summary::-webkit-details-marker { display: none; }
 .kite-quote > summary:hover { color: var(--ink); }
 .kite-link { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 2px; }
-.kite-preview { max-width: 760px; padding: var(--space-4) var(--space-6); }
+.kite-preview { max-width: 720px; padding: var(--space-4) calc(var(--space-8) + var(--space-2)); }
 .kite-print { margin: 0 0 var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 
-/* An email in its own colours keeps white paper around it on a dark card. */
+/* An email in its own colours keeps light paper around it in dark mode. */
 @media (prefers-color-scheme: dark) {
   .kite-paper[data-theme="light"] { padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); }
 }
