@@ -7,37 +7,9 @@
 use kite_core::gmail::{Gmail, API};
 use kite_core::oauth::{self, OAuthClient};
 use kite_core::send::{self, Recovery, SEND_ID_HEADER};
-use kite_core::{keychain, Error};
-use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use kite_core::{keychain, logins, Error};
 
 type Outcome<T = ()> = Result<T, Box<dyn std::error::Error>>;
-
-/// No secrets here: only when each account signed in.
-#[derive(Serialize, Deserialize)]
-struct Login {
-    email: String,
-    signed_in_at: u64,
-}
-
-fn log_path() -> Outcome<PathBuf> {
-    let dir = PathBuf::from(std::env::var("HOME")?).join("Library/Application Support/kite");
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir.join("login-test.json"))
-}
-
-fn read_log() -> Outcome<Vec<Login>> {
-    match std::fs::read(log_path()?) {
-        Ok(data) => Ok(serde_json::from_slice(&data)?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
-        Err(e) => Err(e.into()),
-    }
-}
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
 
 #[tokio::main]
 async fn main() -> Outcome {
@@ -55,12 +27,7 @@ async fn login(file: &str) -> Outcome {
     println!("Opening Google sign-in in your browser...");
     let (credentials, token) = oauth::login(&client, |url| open::that_detached(url)).await?;
     let email = Gmail::new(API, &token.access_token)?.profile().await?.email_address;
-    keychain::save(&email, &credentials)?;
-
-    let mut log = read_log()?;
-    log.retain(|l| l.email != email);
-    log.push(Login { email: email.clone(), signed_in_at: now() });
-    std::fs::write(log_path()?, serde_json::to_vec_pretty(&log)?)?;
+    logins::save(&email, &credentials)?;
 
     println!("Signed in as {email}. The login is in your Keychain.");
     match token.refresh_token_expires_in {
@@ -71,12 +38,12 @@ async fn login(file: &str) -> Outcome {
 }
 
 async fn check() -> Outcome {
-    let log = read_log()?;
+    let log = logins::list()?;
     if log.is_empty() {
         return Err("no accounts yet; run `login` first".into());
     }
     for l in log {
-        let days = now().saturating_sub(l.signed_in_at) as f64 / 86400.0;
+        let days = logins::now().saturating_sub(l.signed_in_at) as f64 / 86400.0;
         match connect(&l.email).await {
             Ok(_) if days > 7.5 => println!("PASS  {}: login still works after {days:.1} days", l.email),
             Ok(_) => println!("WAIT  {}: works after {days:.1} days; needs more than 7.5", l.email),

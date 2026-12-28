@@ -26,6 +26,8 @@ pub enum Error {
     BadResponse(String),
     #[error("Keychain error: {0}")]
     Keychain(String),
+    #[error("Local mail database error: {0}")]
+    Database(#[from] rusqlite::Error),
     #[error("File error: {0}")]
     Io(#[from] std::io::Error),
 }

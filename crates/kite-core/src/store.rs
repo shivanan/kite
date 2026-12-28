@@ -1,0 +1,743 @@
+//! All mail on this computer. One SQLite file for every account.
+//!
+//! Lists come from `threads` and `thread_labels`, which are kept up to date as messages change,
+//! so opening a view reads only the rows it shows.
+
+use crate::gmail::{Label, MessageRef};
+use crate::mail::{File, Mail};
+use crate::Result;
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use serde::Serialize;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
+
+/// Kite's own label for everything outside spam and bin.
+pub const ALL_MAIL: &str = "ALL";
+
+const SCHEMA: &str = "
+CREATE TABLE accounts(id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, history_id TEXT, listed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE labels(account_id INTEGER, id TEXT, name TEXT, kind TEXT, PRIMARY KEY(account_id, id)) WITHOUT ROWID;
+-- id is the date in milliseconds times 1000 plus a tie-breaker, so id order is date order.
+-- Search relies on this to find the newest matches without sorting them all.
+CREATE TABLE messages(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, gmail_id TEXT NOT NULL, thread_id TEXT NOT NULL,
+  date INTEGER NOT NULL, from_name TEXT, from_addr TEXT, recipients TEXT, subject TEXT, snippet TEXT,
+  UNIQUE(account_id, gmail_id));
+CREATE INDEX messages_by_thread ON messages(account_id, thread_id);
+CREATE TABLE bodies(message_id INTEGER PRIMARY KEY, html TEXT, text TEXT);
+CREATE TABLE files(id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL, attachment_id TEXT, name TEXT, mime TEXT, size INTEGER, content_id TEXT);
+CREATE INDEX files_by_message ON files(message_id);
+CREATE TABLE message_labels(message_id INTEGER, label TEXT, PRIMARY KEY(message_id, label)) WITHOUT ROWID;
+CREATE TABLE threads(id INTEGER PRIMARY KEY, account_id INTEGER NOT NULL, gmail_id TEXT NOT NULL, senders TEXT, subject TEXT,
+  snippet TEXT, date INTEGER, unread INTEGER, count INTEGER, UNIQUE(account_id, gmail_id));
+CREATE TABLE thread_labels(thread_id INTEGER, label TEXT, account_id INTEGER, date INTEGER, PRIMARY KEY(thread_id, label)) WITHOUT ROWID;
+CREATE INDEX unified_view ON thread_labels(label, date DESC, thread_id);
+CREATE INDEX account_view ON thread_labels(account_id, label, date DESC, thread_id);
+-- Messages known to exist in Gmail but not downloaded yet. Lowest rank first.
+CREATE TABLE queue(account_id INTEGER, gmail_id TEXT, thread_id TEXT, rank INTEGER, delayed INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account_id, gmail_id)) WITHOUT ROWID;
+CREATE INDEX queue_order ON queue(account_id, delayed, rank);
+CREATE INDEX queue_by_thread ON queue(account_id, thread_id);
+CREATE TABLE image_senders(addr TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE VIRTUAL TABLE search USING fts5(subject, sender, recipients, body, content='', contentless_delete=1, prefix='2 3');
+PRAGMA user_version = 1;
+";
+
+/// Ranks: new mail, then the inbox, then everything else.
+pub const RANK_NEW: i64 = -1;
+pub const RANK_INBOX: i64 = 0;
+pub const RANK_REST: i64 = 1_000_000_000;
+/// After this many refusals Kite stops asking for a message and says so in the status.
+const MAX_FAILURES: i64 = 3;
+
+pub struct Store {
+    writer: Mutex<Connection>,
+    /// Separate, so reading never waits for sync to finish writing.
+    reader: Mutex<Connection>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Account {
+    pub id: i64,
+    pub email: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadRow {
+    pub id: i64,
+    pub account_id: i64,
+    pub senders: String,
+    pub subject: String,
+    pub snippet: String,
+    pub date: i64,
+    pub unread: bool,
+    pub count: i64,
+}
+
+pub struct Thread {
+    pub account_id: i64,
+    pub gmail_id: String,
+    pub messages: Vec<StoredMail>,
+}
+
+pub struct StoredMail {
+    pub id: i64,
+    pub unread: bool,
+    pub mail: Mail,
+    /// Same order as `mail.files`.
+    pub file_ids: Vec<i64>,
+}
+
+pub struct StoredFile {
+    pub account_id: i64,
+    pub message_gmail_id: String,
+    pub file: File,
+}
+
+/// One change reported by Gmail, in the order it happened.
+pub enum Change {
+    Added(MessageRef),
+    Deleted(MessageRef),
+    Labels { message: MessageRef, add: Vec<String>, remove: Vec<String> },
+}
+
+/// What a full comparison with Gmail found.
+pub struct Snapshot {
+    pub messages: Vec<MessageRef>,
+    pub labels: HashMap<String, HashSet<String>>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Queue {
+    pub waiting: i64,
+    pub failed: i64,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let connect = || -> Result<Connection> {
+            let db = Connection::open(path)?;
+            db.busy_timeout(std::time::Duration::from_secs(5))?;
+            db.pragma_update(None, "journal_mode", "WAL")?;
+            db.pragma_update(None, "synchronous", "NORMAL")?;
+            db.pragma_update(None, "cache_size", -32_000)?;
+            db.pragma_update(None, "mmap_size", 1_i64 << 30)?;
+            db.set_prepared_statement_cache_capacity(64);
+            Ok(db)
+        };
+        let mut writer = connect()?;
+        if writer.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 0 {
+            let tx = writer.transaction()?;
+            tx.execute_batch(SCHEMA)?;
+            tx.commit()?;
+        }
+        Ok(Self { reader: Mutex::new(connect()?), writer: Mutex::new(writer) })
+    }
+
+    fn read(&self) -> MutexGuard<'_, Connection> {
+        self.reader.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn write<T>(&self, work: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+        let mut db = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = db.transaction()?;
+        let result = work(&tx)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    // Accounts and labels
+
+    pub fn accounts(&self) -> Result<Vec<Account>> {
+        let db = self.read();
+        let mut query = db.prepare_cached("SELECT id, email FROM accounts ORDER BY id")?;
+        let rows = query.query_map([], |r| Ok(Account { id: r.get(0)?, email: r.get(1)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn add_account(&self, email: &str) -> Result<i64> {
+        self.write(|tx| {
+            tx.execute("INSERT OR IGNORE INTO accounts(email) VALUES(?)", [email])?;
+            Ok(tx.query_row("SELECT id FROM accounts WHERE email=?", [email], |r| r.get(0))?)
+        })
+    }
+
+    pub fn labels(&self, account: i64) -> Result<Vec<(String, String)>> {
+        let db = self.read();
+        let mut query = db.prepare_cached("SELECT id, name FROM labels WHERE account_id=? AND kind='user' ORDER BY name COLLATE NOCASE")?;
+        let rows = query.query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn set_labels(&self, account: i64, labels: &[Label]) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("DELETE FROM labels WHERE account_id=?", [account])?;
+            for l in labels {
+                tx.execute("INSERT INTO labels VALUES(?,?,?,?)", params![account, l.id, l.name, l.kind])?;
+            }
+            Ok(())
+        })
+    }
+
+    // Sync position and download queue
+
+    /// Gmail's history position, or `None` before the first sync.
+    pub fn cursor(&self, account: i64) -> Result<Option<String>> {
+        Ok(self.read().query_row("SELECT history_id FROM accounts WHERE id=?", [account], |r| r.get(0))?)
+    }
+
+    /// Records the first sync: where to resume from, and the inbox to download.
+    pub fn begin(&self, account: i64, cursor: &str, inbox: &[MessageRef]) -> Result<()> {
+        self.write(|tx| {
+            enqueue(tx, account, inbox, RANK_INBOX)?;
+            set_cursor(tx, account, cursor)
+        })
+    }
+
+    /// Whether every message in the mailbox has been queued.
+    pub fn listed(&self, account: i64) -> Result<bool> {
+        Ok(self.read().query_row("SELECT listed FROM accounts WHERE id=?", [account], |r| r.get(0))?)
+    }
+
+    pub fn set_listed(&self, account: i64) -> Result<()> {
+        self.write(|tx| Ok(tx.execute("UPDATE accounts SET listed=1 WHERE id=?", [account]).map(|_| ())?))
+    }
+
+    pub fn enqueue(&self, account: i64, messages: &[MessageRef], rank: i64) -> Result<()> {
+        self.write(|tx| enqueue(tx, account, messages, rank))
+    }
+
+    pub fn next_queued(&self, account: i64, limit: usize) -> Result<Vec<String>> {
+        let db = self.read();
+        let mut query = db.prepare_cached(
+            "SELECT gmail_id FROM queue WHERE account_id=? AND failed<? ORDER BY delayed, rank LIMIT ?")?;
+        let rows = query.query_map(params![account, MAX_FAILURES, limit as i64], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn queued_in_thread(&self, account: i64, thread: &str) -> Result<Vec<String>> {
+        let db = self.read();
+        let mut query = db.prepare_cached("SELECT gmail_id FROM queue WHERE account_id=? AND thread_id=? AND failed<?")?;
+        let rows = query.query_map(params![account, thread, MAX_FAILURES], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn queue(&self, account: i64) -> Result<Queue> {
+        Ok(self.read().query_row(
+            "SELECT COUNT(*) FILTER (WHERE failed<?2), COUNT(*) FILTER (WHERE failed>=?2) FROM queue WHERE account_id=?1",
+            params![account, MAX_FAILURES],
+            |r| Ok(Queue { waiting: r.get(0)?, failed: r.get(1)? }),
+        )?)
+    }
+
+    pub fn unqueue(&self, account: i64, gmail_id: &str) -> Result<()> {
+        self.write(|tx| unqueue(tx, account, gmail_id))
+    }
+
+    /// Lets other messages go first. `refused` also counts towards giving up on it.
+    pub fn delay(&self, account: i64, gmail_id: &str, refused: bool) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("UPDATE queue SET delayed=delayed+1, failed=failed+? WHERE account_id=? AND gmail_id=?",
+                params![refused as i64, account, gmail_id])?;
+            Ok(())
+        })
+    }
+
+    pub fn has(&self, account: i64, gmail_id: &str) -> Result<bool> {
+        Ok(find(&self.read(), account, gmail_id)?.is_some())
+    }
+
+    // Changes to mail
+
+    pub fn save(&self, account: i64, mails: &[Mail]) -> Result<()> {
+        self.write(|tx| {
+            let mut touched = HashSet::new();
+            for mail in mails {
+                insert(tx, account, mail)?;
+                unqueue(tx, account, &mail.gmail_id)?;
+                touched.insert(mail.thread_id.clone());
+            }
+            refresh_threads(tx, account, touched)
+        })
+    }
+
+    /// Applies Gmail's changes and moves the sync position together, so a crash can't separate them.
+    pub fn apply(&self, account: i64, changes: &[Change], cursor: &str) -> Result<()> {
+        self.write(|tx| {
+            let mut touched = HashSet::new();
+            for change in changes {
+                let (Change::Added(message) | Change::Deleted(message) | Change::Labels { message, .. }) = change;
+                let known = find(tx, account, &message.id)?;
+                match (change, known) {
+                    (Change::Deleted(_), Some(id)) => delete(tx, id)?,
+                    (Change::Deleted(_), None) => unqueue(tx, account, &message.id)?,
+                    (Change::Labels { add, remove, .. }, Some(id)) => {
+                        for label in remove {
+                            tx.prepare_cached("DELETE FROM message_labels WHERE message_id=? AND label=?")?.execute(params![id, label])?;
+                        }
+                        for label in add {
+                            add_label(tx, id, label)?;
+                        }
+                    }
+                    // The download brings the current labels with it.
+                    (_, None) => enqueue(tx, account, std::slice::from_ref(message), RANK_NEW)?,
+                    (Change::Added(_), Some(_)) => {}
+                }
+                if known.is_some() {
+                    touched.insert(message.thread_id.clone());
+                }
+            }
+            refresh_threads(tx, account, touched)?;
+            set_cursor(tx, account, cursor)
+        })
+    }
+
+    /// Makes local mail match `snapshot`, after Gmail has forgotten the old sync position.
+    pub fn rebuild(&self, account: i64, snapshot: &Snapshot, cursor: &str) -> Result<()> {
+        self.write(|tx| {
+            let exists: HashSet<&str> = snapshot.messages.iter().map(|m| m.id.as_str()).collect();
+            let local: Vec<(i64, String, String)> = tx
+                .prepare("SELECT id, gmail_id, thread_id FROM messages WHERE account_id=?")?
+                .query_map([account], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut touched = HashSet::new();
+            for (id, gmail_id, thread) in local {
+                if !exists.contains(gmail_id.as_str()) {
+                    delete(tx, id)?;
+                    touched.insert(thread);
+                    continue;
+                }
+                let now: HashSet<String> =
+                    snapshot.labels.iter().filter(|(_, ids)| ids.contains(&gmail_id)).map(|(l, _)| l.clone()).collect();
+                if now != labels_of(tx, id)? {
+                    set_message_labels(tx, id, now.iter())?;
+                    touched.insert(thread);
+                }
+            }
+            tx.execute("DELETE FROM queue WHERE account_id=?", [account])?;
+            enqueue(tx, account, &snapshot.messages, RANK_REST)?;
+            if let Some(inbox) = snapshot.labels.get("INBOX") {
+                let inbox: Vec<_> = snapshot.messages.iter().filter(|m| inbox.contains(&m.id)).cloned().collect();
+                enqueue(tx, account, &inbox, RANK_INBOX)?;
+            }
+            refresh_threads(tx, account, touched)?;
+            tx.execute("UPDATE accounts SET listed=1 WHERE id=?", [account])?;
+            set_cursor(tx, account, cursor)
+        })
+    }
+
+    // Reading
+
+    /// Newest threads with a label, for one account or all of them.
+    pub fn threads(&self, account: Option<i64>, label: &str, limit: usize) -> Result<Vec<ThreadRow>> {
+        let db = self.read();
+        let filter = if account.is_some() { "l.account_id=?3 AND" } else { "?3 IS NULL AND" };
+        let mut query = db.prepare_cached(&format!(
+            "SELECT {ROW} FROM thread_labels l JOIN threads t ON t.id=l.thread_id
+             WHERE {filter} l.label=?1 ORDER BY l.date DESC, l.thread_id LIMIT ?2"))?;
+        let rows = query.query_map(params![label, limit as i64, account], thread_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn thread(&self, id: i64) -> Result<Option<Thread>> {
+        let db = self.read();
+        let Some((account_id, gmail_id)) = db
+            .query_row("SELECT account_id, gmail_id FROM threads WHERE id=?", [id], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut messages: Vec<StoredMail> = db
+            .prepare_cached(
+                "SELECT m.id, m.gmail_id, m.date, m.from_name, m.from_addr, m.recipients, m.subject, m.snippet, b.html, b.text
+                 FROM messages m JOIN bodies b ON b.message_id=m.id WHERE m.account_id=? AND m.thread_id=? ORDER BY m.id")?
+            .query_map(params![account_id, gmail_id], |r| {
+                Ok(StoredMail {
+                    id: r.get(0)?,
+                    unread: false,
+                    file_ids: vec![],
+                    mail: Mail {
+                        gmail_id: r.get(1)?,
+                        thread_id: gmail_id.clone(),
+                        date: r.get(2)?,
+                        from_name: r.get(3)?,
+                        from_addr: r.get(4)?,
+                        to: r.get(5)?,
+                        subject: r.get(6)?,
+                        snippet: r.get(7)?,
+                        html: r.get(8)?,
+                        text: r.get(9)?,
+                        ..Mail::default()
+                    },
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        for m in &mut messages {
+            m.mail.labels = labels_of(&db, m.id)?.into_iter().collect();
+            m.unread = m.mail.labels.iter().any(|l| l == "UNREAD");
+            let mut query = db.prepare_cached("SELECT id, attachment_id, name, mime, size, content_id FROM files WHERE message_id=? ORDER BY id")?;
+            for file in query.query_map([m.id], |r| Ok((r.get(0)?, file_at(r, 1)?)))? {
+                let (id, file) = file?;
+                m.file_ids.push(id);
+                m.mail.files.push(file);
+            }
+        }
+        // Binned and spam replies stay out of sight unless there is nothing else.
+        if messages.iter().any(|m| !hidden(&m.mail.labels)) {
+            messages.retain(|m| !hidden(&m.mail.labels));
+        }
+        Ok(Some(Thread { account_id, gmail_id, messages }))
+    }
+
+    pub fn thread_rows(&self, account: i64, gmail_ids: &[String]) -> Result<Vec<ThreadRow>> {
+        let db = self.read();
+        let mut query = db.prepare_cached(&format!("SELECT {ROW} FROM threads t WHERE t.account_id=? AND t.gmail_id=?"))?;
+        let mut rows = vec![];
+        for id in gmail_ids {
+            rows.extend(query.query_row(params![account, id], thread_row).optional()?);
+        }
+        Ok(rows)
+    }
+
+    pub fn file(&self, id: i64) -> Result<Option<StoredFile>> {
+        Ok(self
+            .read()
+            .query_row(
+                "SELECT m.account_id, m.gmail_id, f.attachment_id, f.name, f.mime, f.size, f.content_id
+                 FROM files f JOIN messages m ON m.id=f.message_id WHERE f.id=?",
+                [id],
+                |r| Ok(StoredFile { account_id: r.get(0)?, message_gmail_id: r.get(1)?, file: file_at(r, 2)? }),
+            )
+            .optional()?)
+    }
+
+    /// Newest matching threads. `None` means the query uses an operator only Gmail understands.
+    pub fn search(&self, account: Option<i64>, query: &str, limit: usize) -> Result<Option<Vec<ThreadRow>>> {
+        let Some(query) = Query::parse(query) else { return Ok(None) };
+        let mut filters = String::new();
+        for label in &query.labels {
+            // Labels come from a fixed list in `Query::parse`, never from typed text.
+            filters += &format!(" AND EXISTS(SELECT 1 FROM message_labels WHERE message_id=m.id AND label='{label}')");
+        }
+        if query.has_file {
+            filters += " AND EXISTS(SELECT 1 FROM files WHERE message_id=m.id AND content_id IS NULL)";
+        }
+        // CROSS JOIN keeps this order, so rows arrive newest first and reading can stop early.
+        let from = if query.words.is_empty() {
+            "messages m CROSS JOIN threads t WHERE ?1=''"
+        } else {
+            "search CROSS JOIN messages m ON m.id=search.rowid CROSS JOIN threads t WHERE search MATCH ?1"
+        };
+        let order = if query.words.is_empty() { "m.id" } else { "search.rowid" };
+        let sql = format!(
+            "SELECT {ROW} FROM {from} AND t.account_id=m.account_id AND t.gmail_id=m.thread_id
+             AND (?2 IS NULL OR m.account_id=?2){filters}
+             AND NOT EXISTS(SELECT 1 FROM message_labels WHERE message_id=m.id AND label IN ('TRASH','SPAM'))
+             ORDER BY {order} DESC");
+        let db = self.read();
+        let mut statement = db.prepare_cached(&sql)?;
+        let (mut seen, mut found) = (HashSet::new(), vec![]);
+        for row in statement.query_map(params![query.words, account], thread_row)? {
+            let row = row?;
+            if seen.insert(row.id) {
+                found.push(row);
+                if found.len() == limit {
+                    break;
+                }
+            }
+        }
+        Ok(Some(found))
+    }
+
+    pub fn allow_images(&self, sender: &str) -> Result<()> {
+        self.write(|tx| Ok(tx.execute("INSERT OR IGNORE INTO image_senders VALUES(?)", [sender]).map(|_| ())?))
+    }
+
+    pub fn images_allowed(&self, sender: &str) -> Result<bool> {
+        Ok(self.read().prepare_cached("SELECT 1 FROM image_senders WHERE addr=?")?.exists([sender])?)
+    }
+}
+
+const ROW: &str = "t.id, t.account_id, t.senders, t.subject, t.snippet, t.date, t.unread, t.count";
+
+fn thread_row(r: &rusqlite::Row) -> rusqlite::Result<ThreadRow> {
+    Ok(ThreadRow {
+        id: r.get(0)?,
+        account_id: r.get(1)?,
+        senders: r.get(2)?,
+        subject: r.get(3)?,
+        snippet: r.get(4)?,
+        date: r.get(5)?,
+        unread: r.get(6)?,
+        count: r.get(7)?,
+    })
+}
+
+fn file_at(r: &rusqlite::Row, at: usize) -> rusqlite::Result<File> {
+    Ok(File { attachment_id: r.get(at)?, name: r.get(at + 1)?, mime: r.get(at + 2)?, size: r.get(at + 3)?, content_id: r.get(at + 4)? })
+}
+
+fn hidden(labels: &[String]) -> bool {
+    labels.iter().any(|l| l == "TRASH" || l == "SPAM")
+}
+
+fn find(db: &Connection, account: i64, gmail_id: &str) -> Result<Option<i64>> {
+    let mut query = db.prepare_cached("SELECT id FROM messages WHERE account_id=? AND gmail_id=?")?;
+    Ok(query.query_row(params![account, gmail_id], |r| r.get(0)).optional()?)
+}
+
+fn set_cursor(tx: &Transaction, account: i64, cursor: &str) -> Result<()> {
+    tx.execute("UPDATE accounts SET history_id=? WHERE id=?", params![cursor, account])?;
+    Ok(())
+}
+
+/// Skips messages already here, and never makes a queued one wait longer.
+fn enqueue(tx: &Transaction, account: i64, messages: &[MessageRef], rank: i64) -> Result<()> {
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO queue(account_id, gmail_id, thread_id, rank) VALUES(?1,?2,?3,?4)
+         ON CONFLICT DO UPDATE SET rank=min(rank, excluded.rank)")?;
+    for (i, m) in messages.iter().enumerate() {
+        if find(tx, account, &m.id)?.is_none() {
+            let rank = if rank < 0 { rank } else { rank + i as i64 };
+            insert.execute(params![account, m.id, m.thread_id, rank])?;
+        }
+    }
+    Ok(())
+}
+
+fn unqueue(tx: &Transaction, account: i64, gmail_id: &str) -> Result<()> {
+    tx.prepare_cached("DELETE FROM queue WHERE account_id=? AND gmail_id=?")?.execute(params![account, gmail_id])?;
+    Ok(())
+}
+
+fn labels_of(db: &Connection, message: i64) -> Result<HashSet<String>> {
+    let mut query = db.prepare_cached("SELECT label FROM message_labels WHERE message_id=?")?;
+    let rows = query.query_map([message], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn add_label(tx: &Transaction, message: i64, label: &str) -> Result<()> {
+    tx.prepare_cached("INSERT OR IGNORE INTO message_labels VALUES(?,?)")?.execute(params![message, label])?;
+    Ok(())
+}
+
+fn set_message_labels<'a>(tx: &Transaction, message: i64, labels: impl Iterator<Item = &'a String>) -> Result<()> {
+    tx.prepare_cached("DELETE FROM message_labels WHERE message_id=?")?.execute([message])?;
+    for label in labels {
+        add_label(tx, message, label)?;
+    }
+    Ok(())
+}
+
+fn insert(tx: &Transaction, account: i64, mail: &Mail) -> Result<()> {
+    if let Some(id) = find(tx, account, &mail.gmail_id)? {
+        // Gmail never changes a message's content, only its labels.
+        return set_message_labels(tx, id, mail.labels.iter());
+    }
+    let mut id = mail.date.clamp(0, 9_000_000_000_000) * 1000;
+    while tx.prepare_cached("SELECT 1 FROM messages WHERE id=?")?.exists([id])? {
+        id += 1;
+    }
+    tx.prepare_cached("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?)")?.execute(params![
+        id, account, mail.gmail_id, mail.thread_id, mail.date, mail.from_name, mail.from_addr, mail.to, mail.subject, mail.snippet
+    ])?;
+    tx.prepare_cached("INSERT INTO bodies VALUES(?,?,?)")?.execute(params![id, mail.html, mail.text])?;
+    tx.prepare_cached("INSERT INTO search(rowid, subject, sender, recipients, body) VALUES(?,?,?,?,?)")?.execute(params![
+        id, mail.subject, format!("{} {}", mail.from_name, mail.from_addr), mail.to, mail.text
+    ])?;
+    for f in &mail.files {
+        tx.prepare_cached("INSERT INTO files(message_id, attachment_id, name, mime, size, content_id) VALUES(?,?,?,?,?,?)")?
+            .execute(params![id, f.attachment_id, f.name, f.mime, f.size, f.content_id])?;
+    }
+    set_message_labels(tx, id, mail.labels.iter())
+}
+
+fn delete(tx: &Transaction, id: i64) -> Result<()> {
+    for sql in [
+        "DELETE FROM messages WHERE id=?",
+        "DELETE FROM bodies WHERE message_id=?",
+        "DELETE FROM files WHERE message_id=?",
+        "DELETE FROM message_labels WHERE message_id=?",
+        "DELETE FROM search WHERE rowid=?",
+    ] {
+        tx.prepare_cached(sql)?.execute([id])?;
+    }
+    Ok(())
+}
+
+/// Recomputes what the lists show for these threads.
+fn refresh_threads(tx: &Transaction, account: i64, threads: HashSet<String>) -> Result<()> {
+    let me: String = tx.prepare_cached("SELECT email FROM accounts WHERE id=?")?.query_row([account], |r| r.get(0))?;
+    for thread in threads {
+        refresh_thread(tx, account, &me, &thread)?;
+    }
+    Ok(())
+}
+
+fn refresh_thread(tx: &Transaction, account: i64, me: &str, gmail_id: &str) -> Result<()> {
+    struct Part {
+        date: i64,
+        name: String,
+        subject: String,
+        snippet: String,
+        labels: HashSet<String>,
+        hidden: bool,
+    }
+    let existing: Option<i64> = tx
+        .prepare_cached("SELECT id FROM threads WHERE account_id=? AND gmail_id=?")?
+        .query_row(params![account, gmail_id], |r| r.get(0))
+        .optional()?;
+    if let Some(id) = existing {
+        tx.prepare_cached("DELETE FROM thread_labels WHERE thread_id=?")?.execute([id])?;
+    }
+    let mut parts: Vec<Part> = vec![];
+    let mut query = tx.prepare_cached(
+        "SELECT id, date, from_name, from_addr, subject, snippet FROM messages WHERE account_id=? AND thread_id=? ORDER BY id")?;
+    let mut rows = query.query(params![account, gmail_id])?;
+    while let Some(r) = rows.next()? {
+        let labels = labels_of(tx, r.get(0)?)?;
+        let from: String = r.get(3)?;
+        parts.push(Part {
+            date: r.get(1)?,
+            name: if from == me { "me".into() } else { r.get(2)? },
+            subject: r.get(4)?,
+            snippet: r.get(5)?,
+            hidden: labels.contains("TRASH") || labels.contains("SPAM"),
+            labels,
+        });
+    }
+    let labels: HashSet<String> = parts
+        .iter()
+        .flat_map(|p| p.labels.iter().cloned().chain((!p.hidden).then(|| ALL_MAIL.to_string())))
+        .collect();
+    if parts.iter().any(|p| !p.hidden) {
+        parts.retain(|p| !p.hidden);
+    }
+    let Some(last) = parts.last() else {
+        if let Some(id) = existing {
+            tx.prepare_cached("DELETE FROM threads WHERE id=?")?.execute([id])?;
+        }
+        return Ok(());
+    };
+    let unread = parts.iter().any(|p| p.labels.contains("UNREAD"));
+    let id: i64 = tx
+        .prepare_cached(
+            "INSERT INTO threads(account_id, gmail_id, senders, subject, snippet, date, unread, count) VALUES(?,?,?,?,?,?,?,?)
+             ON CONFLICT DO UPDATE SET senders=excluded.senders, subject=excluded.subject, snippet=excluded.snippet,
+               date=excluded.date, unread=excluded.unread, count=excluded.count RETURNING id")?
+        .query_row(
+            params![account, gmail_id, senders(parts.iter().map(|p| p.name.as_str())), parts[0].subject, last.snippet,
+                last.date, unread, parts.len() as i64],
+            |r| r.get(0),
+        )?;
+    for label in labels {
+        tx.prepare_cached("INSERT INTO thread_labels VALUES(?,?,?,?)")?.execute(params![id, label, account, last.date])?;
+    }
+    Ok(())
+}
+
+/// Full name for one sender; first names, oldest first, for several.
+fn senders<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let mut unique: Vec<&str> = vec![];
+    for name in names {
+        if !unique.contains(&name) {
+            unique.push(name);
+        }
+    }
+    match unique[..] {
+        [one] => one.into(),
+        _ => unique.iter().map(|n| n.split_whitespace().next().unwrap_or(n)).collect::<Vec<_>>().join(", "),
+    }
+}
+
+/// The part of Gmail's search language that works offline.
+#[derive(Debug, Default, PartialEq)]
+struct Query {
+    /// In FTS5's own syntax, with every typed word quoted.
+    words: String,
+    labels: Vec<&'static str>,
+    has_file: bool,
+}
+
+impl Query {
+    fn parse(typed: &str) -> Option<Self> {
+        let mut query = Query::default();
+        let mut words = vec![];
+        for token in tokens(typed) {
+            let lower = token.to_lowercase();
+            let (operator, value) = lower.split_once(':').unwrap_or(("", &lower));
+            let column = match (operator, value) {
+                ("", _) => "",
+                ("from", _) => "sender : ",
+                ("to" | "cc", _) => "recipients : ",
+                ("subject", _) => "subject : ",
+                ("is", "unread") | ("is", "starred") | ("in", "inbox") | ("in", "sent") => {
+                    query.labels.push(match value {
+                        "unread" => "UNREAD",
+                        "starred" => "STARRED",
+                        "inbox" => "INBOX",
+                        _ => "SENT",
+                    });
+                    continue;
+                }
+                ("has", "attachment") => {
+                    query.has_file = true;
+                    continue;
+                }
+                ("is" | "in" | "has" | "before" | "after" | "older" | "newer" | "older_than" | "newer_than" | "label"
+                    | "category" | "filename" | "larger" | "smaller" | "size" | "bcc" | "list" | "deliveredto" | "rfc822msgid", _) => {
+                    return None
+                }
+                // Something like "10:30" or "re:plan" is just text.
+                _ => {
+                    words.push(quoted(&lower));
+                    continue;
+                }
+            };
+            if value.starts_with('-') || value == "or" || value.starts_with(['{', '(']) {
+                return None;
+            }
+            if value.chars().any(char::is_alphanumeric) {
+                words.push(format!("{column}{}", quoted(value)));
+            }
+        }
+        query.words = words.join(" AND ");
+        Some(query)
+    }
+}
+
+/// Matches words starting with the text, so results appear while typing.
+fn quoted(text: &str) -> String {
+    format!("\"{}\"*", text.replace('"', ""))
+}
+
+/// Splits on spaces, except inside double quotes.
+fn tokens(typed: &str) -> Vec<String> {
+    let (mut all, mut current, mut in_quotes) = (vec![], String::new(), false);
+    for c in typed.chars() {
+        match c {
+            '"' => in_quotes = !in_quotes,
+            c if c.is_whitespace() && !in_quotes => all.push(std::mem::take(&mut current)),
+            c => current.push(c),
+        }
+    }
+    all.push(current);
+    all.retain(|t| !t.is_empty());
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_text_is_never_treated_as_syntax() {
+        let words = |q| Query::parse(q).map(|q| q.words);
+        assert_eq!(words("from:Ann \"two words\"").unwrap(), "sender : \"ann\"* AND \"two words\"*");
+        assert_eq!(words("NEAR( * ^x").unwrap(), "\"near(\"* AND \"^x\"*");
+        assert_eq!(words("before:2020"), None);
+        assert_eq!(words("-spam"), None);
+        assert_eq!(Query::parse("is:unread").unwrap().labels, ["UNREAD"]);
+    }
+}

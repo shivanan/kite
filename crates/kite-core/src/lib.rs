@@ -1,10 +1,16 @@
 //! Kite's engine. Nothing here depends on the user interface.
 
+pub mod demo;
 pub mod email_html;
 pub mod error;
 pub mod gmail;
 pub mod keychain;
+pub mod logins;
+pub mod mail;
 pub mod oauth;
+pub mod quota;
 pub mod send;
+pub mod store;
+pub mod sync;
 
 pub use error::{Error, Result};

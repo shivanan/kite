@@ -1,0 +1,288 @@
+//! Keeps one account's local mail matching Gmail.
+//!
+//! ```text
+//!  first time:  save history position --> queue inbox --> download --> queue the rest --> download
+//!  after that:  ask what changed since the position --> apply --> download new messages
+//!  position too old (404):  list everything again --> fix differences --> download what's missing
+//! ```
+//! Only reads from Gmail. Safe to stop at any point: progress lives in the database.
+
+use crate::gmail::{Gmail, MessageRef};
+use crate::mail::{missing_texts, Mail};
+use crate::store::{Change, Queue, Snapshot, Store, ThreadRow, RANK_REST};
+use crate::{Error, Result};
+use base64::{engine::general_purpose::URL_SAFE, Engine};
+use futures_util::{stream, StreamExt};
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+const PARALLEL: usize = 6;
+const CHUNK: usize = 10;
+const PAGE: u32 = 500;
+/// Gmail searches download at most this many messages that aren't here yet.
+const SEARCH_RESULTS: u32 = 10;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "state")]
+pub enum Status {
+    Syncing,
+    Downloading { waiting: i64 },
+    /// `failed` messages exist in Gmail but could not be downloaded.
+    UpToDate { failed: i64 },
+    /// Will try again by itself.
+    Retrying { reason: String },
+    /// Needs the user.
+    Stopped { reason: String },
+}
+
+pub enum Event {
+    Status(Status),
+    MailChanged,
+}
+
+/// Lets the app hurry or slow the sync.
+#[derive(Default)]
+pub struct Control {
+    pub in_use: AtomicBool,
+    pub wake: Notify,
+}
+
+impl Control {
+    fn poll_every(&self) -> Duration {
+        Duration::from_secs(if self.in_use.load(Ordering::Relaxed) { 15 } else { 60 })
+    }
+
+    async fn pause(&self, time: Duration) {
+        let _ = tokio::time::timeout(time, self.wake.notified()).await;
+    }
+}
+
+#[derive(Clone)]
+pub struct Syncer {
+    store: Arc<Store>,
+    account: i64,
+    gmail: Gmail,
+}
+
+impl Syncer {
+    pub fn new(store: Arc<Store>, account: i64, gmail: Gmail) -> Self {
+        Self { store, account, gmail }
+    }
+
+    /// Runs until dropped, or until the login stops working.
+    pub async fn run(self, control: Arc<Control>, report: impl Fn(Event)) {
+        const FIRST_RETRY: Duration = Duration::from_secs(5);
+        let mut retry = FIRST_RETRY;
+        report(Event::Status(Status::Syncing));
+        loop {
+            let started = Instant::now();
+            match self.round(&control, &report).await {
+                Ok(queue) => {
+                    retry = FIRST_RETRY;
+                    report(Event::Status(Status::UpToDate { failed: queue.failed }));
+                    control.pause(control.poll_every()).await;
+                }
+                Err(e @ (Error::LoginExpired(_) | Error::BlockedByAdmin | Error::Login(_))) => {
+                    report(Event::Status(Status::Stopped { reason: e.to_string() }));
+                    return;
+                }
+                Err(e) => {
+                    // A long run that worked until now is not a repeat of the last failure.
+                    if started.elapsed() > Duration::from_secs(60) {
+                        retry = FIRST_RETRY;
+                    }
+                    report(Event::Status(Status::Retrying { reason: e.to_string() }));
+                    control.pause(retry).await;
+                    retry = (retry * 2).min(Duration::from_secs(300));
+                }
+            }
+        }
+    }
+
+    /// Catches up, then downloads everything queued, checking for new mail along the way.
+    async fn round(&self, control: &Control, report: &impl Fn(Event)) -> Result<Queue> {
+        loop {
+            if self.catch_up().await? {
+                report(Event::MailChanged);
+            }
+            let next_poll = Instant::now() + control.poll_every();
+            loop {
+                let more = self.download().await?;
+                let queue = self.store.queue(self.account)?;
+                if !more {
+                    return Ok(queue);
+                }
+                report(Event::MailChanged);
+                report(Event::Status(Status::Downloading { waiting: queue.waiting }));
+                if Instant::now() >= next_poll {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Applies everything that changed in Gmail. Returns whether anything did.
+    pub async fn catch_up(&self) -> Result<bool> {
+        let gmail = self.gmail.in_background();
+        let Some(cursor) = self.store.cursor(self.account)? else {
+            // The position comes first: changes made while listing are then replayed, not lost.
+            let cursor = gmail.profile().await?.history_id;
+            self.store.set_labels(self.account, &gmail.labels().await?)?;
+            let inbox = self.list(&gmail, Some(("labelIds", "INBOX"))).await?;
+            self.store.begin(self.account, &cursor, &inbox)?;
+            return Ok(true);
+        };
+        match self.changes_since(&gmail, &cursor).await {
+            Ok((changes, latest)) => {
+                if !changes.is_empty() {
+                    self.store.set_labels(self.account, &gmail.labels().await?)?;
+                }
+                if !changes.is_empty() || latest != cursor {
+                    self.store.apply(self.account, &changes, &latest)?;
+                }
+                Ok(!changes.is_empty())
+            }
+            Err(Error::NotFound) => self.rebuild(&gmail).await.map(|()| true),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn changes_since(&self, gmail: &Gmail, cursor: &str) -> Result<(Vec<Change>, String)> {
+        let (mut changes, mut page) = (vec![], None);
+        loop {
+            let batch = gmail.history(cursor, page.as_deref()).await?;
+            for record in batch.history {
+                changes.extend(record.messages_added.into_iter().map(|i| Change::Added(i.message)));
+                changes.extend(record.labels_added.into_iter().map(|i| Change::Labels { message: i.message, add: i.label_ids, remove: vec![] }));
+                changes.extend(record.labels_removed.into_iter().map(|i| Change::Labels { message: i.message, add: vec![], remove: i.label_ids }));
+                changes.extend(record.messages_deleted.into_iter().map(|i| Change::Deleted(i.message)));
+            }
+            page = batch.next_page_token;
+            if page.is_none() {
+                return Ok((changes, batch.history_id));
+            }
+        }
+    }
+
+    async fn rebuild(&self, gmail: &Gmail) -> Result<()> {
+        let cursor = gmail.profile().await?.history_id;
+        let labels = gmail.labels().await?;
+        self.store.set_labels(self.account, &labels)?;
+        let messages = self.list(gmail, None).await?;
+        let mut members = HashMap::new();
+        for label in labels {
+            let ids = self.list(gmail, Some(("labelIds", &label.id))).await?.into_iter().map(|m| m.id).collect();
+            members.insert(label.id, ids);
+        }
+        self.store.rebuild(self.account, &Snapshot { messages, labels: members }, &cursor)
+    }
+
+    async fn list(&self, gmail: &Gmail, filter: Option<(&str, &str)>) -> Result<Vec<MessageRef>> {
+        let (mut all, mut token) = (vec![], None);
+        loop {
+            let page = gmail.messages(filter, token.as_deref(), PAGE).await?;
+            all.extend(page.messages);
+            token = page.next_page_token;
+            if token.is_none() {
+                return Ok(all);
+            }
+        }
+    }
+
+    /// Downloads the next few queued messages. Returns `false` when there is nothing left to do.
+    pub async fn download(&self) -> Result<bool> {
+        let ids = self.store.next_queued(self.account, CHUNK)?;
+        if ids.is_empty() {
+            if self.store.listed(self.account)? {
+                return Ok(false);
+            }
+            // The inbox is here. Now queue the rest of the mailbox, newest first.
+            let all = self.list(&self.gmail.in_background(), None).await?;
+            self.store.enqueue(self.account, &all, RANK_REST)?;
+            self.store.set_listed(self.account)?;
+            return Ok(true);
+        }
+        self.fetch(&self.gmail.in_background(), ids).await?;
+        Ok(true)
+    }
+
+    /// Downloads and saves messages. One that Gmail refuses doesn't hold up the others.
+    async fn fetch(&self, gmail: &Gmail, ids: Vec<String>) -> Result<()> {
+        let mut results = stream::iter(ids)
+            .map(|id| async move {
+                let mail = fetch_one(gmail, &id).await;
+                (id, mail)
+            })
+            .buffer_unordered(PARALLEL);
+        let (mut mails, mut problem) = (vec![], None);
+        while let Some((id, result)) = results.next().await {
+            match result {
+                Ok(mail) => mails.push(mail),
+                // Deleted since it was queued.
+                Err(Error::NotFound) => self.store.unqueue(self.account, &id)?,
+                Err(e @ (Error::BadResponse(_) | Error::Api { status: 400..=499, .. })) => {
+                    eprintln!("could not download a message: {e}");
+                    self.store.delay(self.account, &id, true)?;
+                }
+                Err(e) => {
+                    if matches!(e, Error::Network(_) | Error::Api { .. }) {
+                        self.store.delay(self.account, &id, false)?;
+                    }
+                    problem = Some(e);
+                }
+            }
+        }
+        self.store.save(self.account, &mails)?;
+        problem.map_or(Ok(()), Err)
+    }
+
+    /// Fetches this thread's missing messages ahead of the queue. Returns whether any were missing.
+    pub async fn complete_thread(&self, thread: &str) -> Result<bool> {
+        let missing = self.store.queued_in_thread(self.account, thread)?;
+        if missing.is_empty() {
+            return Ok(false);
+        }
+        self.fetch(&self.gmail, missing).await?;
+        Ok(true)
+    }
+
+    /// Asks Gmail, which can also find mail that isn't here yet.
+    pub async fn search(&self, query: &str) -> Result<Vec<ThreadRow>> {
+        let found = self.gmail.messages(Some(("q", query)), None, SEARCH_RESULTS).await?.messages;
+        let mut missing = vec![];
+        for m in &found {
+            if !self.store.has(self.account, &m.id)? {
+                missing.push(m.id.clone());
+            }
+        }
+        self.fetch(&self.gmail, missing).await?;
+        let mut threads: Vec<String> = vec![];
+        for m in found {
+            if !threads.contains(&m.thread_id) {
+                threads.push(m.thread_id);
+            }
+        }
+        self.store.thread_rows(self.account, &threads)
+    }
+
+    pub async fn attachment(&self, message: &str, attachment: &str) -> Result<Vec<u8>> {
+        self.gmail.attachment(message, attachment).await
+    }
+}
+
+async fn fetch_one(gmail: &Gmail, id: &str) -> Result<Mail> {
+    let mut message = gmail.message(id).await?;
+    if let Some(payload) = &mut message.payload {
+        for part in missing_texts(payload) {
+            if let Some(attachment) = part.body.attachment_id.take() {
+                part.body.data = Some(URL_SAFE.encode(gmail.attachment(id, &attachment).await?));
+            }
+        }
+    }
+    Ok(message.into())
+}
