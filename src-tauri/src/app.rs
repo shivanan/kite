@@ -1,7 +1,7 @@
 //! Commands the interface can call, and the syncs behind them.
 
 use kite_core::attachments::{self, Listed};
-use kite_core::email_html::{has_remote_images, is_image, thread_page, View};
+use kite_core::email_html::{counts, has_remote_images, is_image, thread_page, View};
 use kite_core::gmail::{Gmail, API};
 use kite_core::oauth::{self, OAuthClient};
 use crate::act::{now, Undo};
@@ -326,6 +326,10 @@ pub struct ThreadView {
     html: String,
     subject: String,
     account: String,
+    /// The colour the account has in the sidebar.
+    account_tone: &'static str,
+    /// Such as "7 emails · 8 attachments · 5 people".
+    counts: String,
     /// In the order the page shows them.
     messages: Vec<MessageView>,
     /// Oldest first.
@@ -387,7 +391,7 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
     let subject = thread.messages.first().map(|m| m.mail.subject.clone()).unwrap_or_default();
     let (files, now) = (attachments::list(&thread.messages), now());
     let view = View {
-        subject: &subject, account: &account, account_tone: people::account_tone(at), me: &me, files: &files, show_images: blocked == 0, blocked, now,
+        me: &me, files: &files, show_images: blocked == 0, blocked, now,
         actions: &app.actions, clip: app.symbols.get("clip").map_or("", String::as_str),
     };
     let html = thread_page(&thread.messages, &view);
@@ -400,6 +404,7 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
         full: dates::full(m.mail.date),
         unread: m.unread,
     }).collect();
+    let counts = counts(&thread.messages, &files);
     let files = files.into_iter().map(|file| {
         let mail = &thread.messages[file.message].mail;
         FileView {
@@ -411,7 +416,7 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
             file,
         }
     }).collect();
-    Ok(ThreadView { html, subject, account, messages, files })
+    Ok(ThreadView { html, subject, account, account_tone: people::account_tone(at), counts, messages, files })
 }
 
 /// How many conversations are in the list on screen.

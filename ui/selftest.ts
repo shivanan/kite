@@ -338,6 +338,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("scrolling moves the current stop", now() === 3, `stop ${now()}`);
     await scroll(115_000);
     check("at the bottom, the last email is current", now() === 6, `stop ${now()}`);
+    const about = $("about").getBoundingClientRect();
+    check("the subject stays above the emails", about.height > 40 && about.bottom <= reader.getBoundingClientRect().top && $("subject").textContent === "Re: HL-2041 Harbour Library" && $("about-counts").textContent === "7 emails · 8 attachments · 5 people", `${$("about").innerText}`);
 
     await type("p", 35);
     check("P points out the email before", !!cards()[5].classList.contains("kite-flash") && now() === 5);
@@ -438,10 +440,16 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   let watching = true;
   let stale = 0;
   let opened = 0;
+  /** The subject each email page was first seen with. */
+  const pages = new WeakMap<Document, string>();
   const look = () => {
-    const subject = reader.contentDocument?.querySelector("h1")?.textContent;
+    const subject = $("subject").textContent;
     const wanted = list.querySelector('li[aria-selected="true"] .k-msg-sub')?.firstChild?.textContent;
-    if (document.body.dataset.screen === "conversation" && getComputedStyle(reader).opacity === "1") subject === wanted ? opened++ : stale++;
+    const page = reader.contentDocument;
+    if (page && document.body.dataset.screen === "conversation" && getComputedStyle(reader).opacity === "1") {
+      if (!pages.has(page)) pages.set(page, wanted ?? "");
+      subject === wanted && pages.get(page) === wanted ? opened++ : stale++;
+    }
     if (watching) requestAnimationFrame(look);
   };
   await type("\r", 36);

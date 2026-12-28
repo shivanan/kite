@@ -44,9 +44,14 @@ button:is(.k-btn-primary, #send, #confirm-yes):hover { background: var(--accent-
 #do-forward { margin-left: var(--space-1); }
 main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 /* The last conversation must not show while the next one loads. Unlike `visibility`, this keeps the focus. */
-[data-loading] #reader, [data-loading] #strip > *, [data-loading] #rail > * { opacity: 0; }
+[data-loading] #reader, [data-loading] #about > *, [data-loading] #strip > *, [data-loading] #rail > * { opacity: 0; }
+#about { flex: none; padding: var(--space-4) var(--space-6) var(--space-3); border-bottom: 1px solid var(--line); }
+/* A very long subject must not push the emails away. Its tooltip has all of it. */
+#subject { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 760px; margin: 0 0 6px; font: var(--type-title-xl); letter-spacing: var(--tracking-title-xl); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+#about > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font: var(--type-meta); color: var(--ink-faint); }
+#about .k-chip { height: 18px; max-width: 100%; }
 #reader { flex: 1 1 0; min-height: 0; width: 100%; border: 0; outline: none; background: var(--surface); }
-.writing-new #strip, .writing-new #rail, .writing-new #reader, .writing-new #find, .writing-new #toolbar .reading { display: none; }
+.writing-new #strip, .writing-new #rail, .writing-new #about, [data-draft] #about, .writing-new #reader, .writing-new #find, .writing-new #toolbar .reading { display: none; }
 .writing-new main { grid-column: 1 / 4; }
 .writing-new #toolbar { grid-column: 1 / 4; }
 [data-draft] #strip, [data-draft] #toolbar .reading { visibility: hidden; }

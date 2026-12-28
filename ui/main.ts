@@ -21,6 +21,9 @@ interface Thread {
   html: string;
   subject: string;
   account: string;
+  accountTone: string;
+  /** Such as "7 emails · 8 attachments · 5 people". */
+  counts: string;
   files: Attachment[];
   messages: Message[];
 }
@@ -310,6 +313,7 @@ async function show() {
   delete document.body.dataset.draft;
   strip.show(thread.messages, thread.messages.map((_, i) => thread.files.filter((f) => f.message === i && !f.hidden).length));
   rail.show(id, thread.files);
+  drawSubject(thread);
   // Reloading the same page would be a waste.
   const same = showing.id === id;
   if (!same || showing.html !== thread.html) {
@@ -327,6 +331,16 @@ async function show() {
       if (id === rows[selected]?.id) say(`Part of this conversation couldn't be loaded: ${e}`);
     }
   }, 250);
+}
+
+/** What the conversation is about, above its emails. */
+function drawSubject(thread: Thread) {
+  const subject = $("subject");
+  subject.textContent = thread.subject || "(no subject)";
+  subject.title = subject.textContent;
+  $("about-account").textContent = thread.account;
+  $("about-account").className = `k-chip k-tone-${thread.accountTone}`;
+  $("about-counts").textContent = thread.counts;
 }
 
 async function showDraft(id: number, draft: Draft) {

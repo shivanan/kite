@@ -63,6 +63,11 @@
       </nav>
       <main>
         <input id="find" type="search" placeholder="Find in this conversation" aria-label="Find in this conversation" hidden />
+        <!-- Outside the email page, so that it stays in view while the emails scroll. -->
+        <header id="about">
+          <h1 id="subject"></h1>
+          <div><span id="about-account" class="k-chip"></span><span id="about-counts"></span></div>
+        </header>
         <!-- No scripts run in here. "allow-same-origin" only lets Kite scroll it and open its messages. -->
         <iframe id="reader" title="Email" sandbox="allow-same-origin allow-top-navigation-by-user-activation"></iframe>
         <form id="compose" hidden autocomplete="off">

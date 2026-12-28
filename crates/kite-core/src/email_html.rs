@@ -15,10 +15,6 @@ const STYLE: &str = concat!(include_str!("../../../ui/tokens.css"), include_str!
 /// What a conversation's page shows besides its emails.
 #[derive(Default)]
 pub struct View<'a> {
-    pub subject: &'a str,
-    pub account: &'a str,
-    /// The colour it has in the sidebar.
-    pub account_tone: &'a str,
     /// Your own addresses.
     pub me: &'a [String],
     pub files: &'a [Listed],
@@ -76,22 +72,27 @@ pub fn thread_page(messages: &[StoredMail], view: &View) -> String {
     if let Some(last) = cards.last_mut().filter(|_| messages.len() > 1) {
         *last = format!("<div class=\"kite-last\">{last}</div>");
     }
-    let plural = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-    let files = view.files.iter().filter(|f| !f.hidden).count();
-    let mut counts = vec![plural(messages.len(), "email", "emails")];
-    if files > 0 {
-        counts.push(plural(files, "attachment", "attachments"));
-    }
-    counts.push(plural(people::count(messages), "person", "people"));
     let blocked = match view.blocked {
         0 => String::new(),
         n => format!("<div class=\"kite-blocked\"><span>Pictures from {} are hidden.</span><a target=\"_top\" href=\"{}images\">Always show from {}</a></div>",
             plural(n, "sender", "senders"), view.actions, if n == 1 { "this sender" } else { "these senders" }),
     };
-    let head = format!(
-        "<header><h1>{}</h1><div class=\"kite-about\"><span class=\"k-chip k-tone-{}\">{}</span><span>{}</span></div>{blocked}</header>",
-        text(if view.subject.is_empty() { "(no subject)" } else { view.subject }), view.account_tone, text(view.account), counts.join(" · "));
-    page(&format!("{head}<main>{}</main><i id=\"kite-end\"></i>", cards.concat()), view.show_images, view.clip, "")
+    page(&format!("<main>{blocked}{}</main><i id=\"kite-end\"></i>", cards.concat()), view.show_images, view.clip, "")
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// Such as "7 emails · 8 attachments · 5 people".
+pub fn counts(messages: &[StoredMail], files: &[Listed]) -> String {
+    let files = files.iter().filter(|f| !f.hidden).count();
+    let mut counts = vec![plural(messages.len(), "email", "emails")];
+    if files > 0 {
+        counts.push(plural(files, "attachment", "attachments"));
+    }
+    counts.push(plural(people::count(messages), "person", "people"));
+    counts.join(" · ")
 }
 
 /// The same emails for paper: always light, with nothing folded.
@@ -329,10 +330,10 @@ mod tests {
         let messages = [StoredMail { id: 1, unread: false, mail, file_ids: vec![] }];
         let file = |name: &str, hidden| Listed { id: Some(1), url: None, name: name.into(), kind: "pdf", size: Some(1500), version: 1, message: 0, hidden };
         let files = [file("logo.png", true), file("a&b.pdf", false)];
-        let view = View { subject: "Hi <i>", files: &files, actions: "https://kite.invalid/secret/", blocked: 1, ..View::default() };
+        let view = View { files: &files, actions: "https://kite.invalid/secret/", blocked: 1, ..View::default() };
         let page = thread_page(&messages, &view);
         assert!(page.contains("secret/file/1\"") && page.contains("a&amp;b.pdf</span><small>2 KB") && !page.contains("logo.png"));
-        assert!(page.contains("1 email · 1 attachment") && page.contains("Pictures from 1 sender are hidden") && !page.contains("<b>Lee"));
+        assert!(counts(&messages, &files).starts_with("1 email · 1 attachment · ") && page.contains("Pictures from 1 sender are hidden") && !page.contains("<b>Lee"));
         assert!(page.contains("<div class=\"kite-mail kite-paper\" id=\"kite-0\"><p>new</p><details"), "only the quote needs white paper");
         assert!(page.contains("<div class=\"kite-paper\" data-theme=\"light\"><div class=\"gmail_quote\">"));
         assert!(!print_page(&messages, false).contains("<details"));

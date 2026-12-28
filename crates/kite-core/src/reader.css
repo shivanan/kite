@@ -1,15 +1,10 @@
 /* The page holding a conversation's emails. Sizes come from the design system's MessageCard. */
 body { margin: 0; font: var(--type-body); background: var(--surface); color: var(--ink); overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
-header, main { padding: 0 var(--space-6); }
-header { padding-top: var(--space-4); }
-h1 { margin: 0 0 6px; font: var(--type-title-xl); letter-spacing: var(--tracking-title-xl); }
-.kite-about { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); font: var(--type-meta); color: var(--ink-faint); }
-.kite-blocked { display: flex; align-items: center; gap: var(--space-2); max-width: 760px; box-sizing: border-box; margin-bottom: var(--space-3); padding: 6px var(--space-3); border-radius: var(--radius-sm); background: var(--surface-sunken); font: var(--type-snippet); color: var(--ink-muted); }
+.kite-blocked { display: flex; align-items: center; gap: var(--space-2); max-width: 760px; box-sizing: border-box; padding: 6px var(--space-3); border-radius: var(--radius-sm); background: var(--surface-sunken); font: var(--type-snippet); color: var(--ink-muted); }
 .kite-blocked span { flex: 1; }
 .kite-blocked a { color: var(--accent); font-weight: 600; text-decoration: none; }
-.k-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: var(--radius-xs); font: var(--type-meta); font-weight: 600; }
 
-main { display: flex; flex-direction: column; gap: var(--space-3); max-width: 760px; padding-bottom: var(--space-6); }
+main { display: flex; flex-direction: column; gap: var(--space-3); max-width: 760px; padding: var(--space-3) var(--space-6) var(--space-6); }
 .kite-last { box-sizing: border-box; min-height: calc(100vh - 16px - var(--space-6)); }
 .k-card { flex: none; box-sizing: border-box; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); transition: box-shadow 120ms ease-out; }
 .k-card.kite-flash { box-shadow: 0 0 0 2px var(--accent); }
