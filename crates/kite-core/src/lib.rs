@@ -1,12 +1,14 @@
 //! Kite's engine. Nothing here depends on the user interface.
 
 pub mod actions;
+pub mod backup;
 pub mod compose;
 pub mod demo;
 pub mod email_html;
 pub mod error;
 pub mod gmail;
 pub mod keychain;
+pub mod log;
 pub mod logins;
 pub mod mail;
 pub mod oauth;

@@ -31,7 +31,13 @@ pub struct App {
     pub undo: Mutex<Vec<Undo>>,
     in_use: AtomicBool,
     running: Mutex<HashMap<i64, Running>>,
-    status: Mutex<HashMap<i64, Status>>,
+    pub status: Mutex<HashMap<i64, Status>>,
+    /// When each account last matched Gmail.
+    pub checked: Mutex<HashMap<i64, i64>>,
+    /// The sync problem already in the activity list, so each is listed once.
+    noted: Mutex<HashMap<i64, String>>,
+    /// Something to say once the window is ready.
+    pub note: Mutex<Option<String>>,
     /// Embedded images by file ID. In memory only, because attachments are never kept.
     images: Mutex<HashMap<i64, Vec<u8>>>,
 }
@@ -57,6 +63,9 @@ impl App {
             in_use: AtomicBool::new(true),
             running: Mutex::default(),
             status: Mutex::default(),
+            checked: Mutex::default(),
+            noted: Mutex::default(),
+            note: Mutex::default(),
             images: Mutex::default(),
         }
     }
@@ -87,6 +96,19 @@ impl App {
     }
 
     fn set_status(&self, handle: &AppHandle, account: i64, status: Status) {
+        match &status {
+            Status::UpToDate { .. } => {
+                self.checked.lock().unwrap().insert(account, now());
+                self.noted.lock().unwrap().remove(&account);
+            }
+            Status::Retrying { reason } | Status::Stopped { reason } => {
+                let last = self.noted.lock().unwrap().insert(account, reason.clone());
+                if last.as_ref() != Some(reason) {
+                    let _ = self.store.log(Some(account), "kite", "Could not sync", Some(reason));
+                }
+            }
+            _ => {}
+        }
         self.status.lock().unwrap().insert(account, status);
         let _ = handle.emit("status", ());
     }
@@ -132,6 +154,23 @@ impl App {
         if let Some(old) = self.running.lock().unwrap().insert(id, Running { syncer, control, outbox_wake, tasks }) {
             old.tasks.iter().for_each(|t| t.abort());
         }
+    }
+}
+
+impl App {
+    /// Stops an account's sync and outbox, and waits until neither can write any more.
+    pub async fn stop(&self, account: i64) {
+        let running = self.running.lock().unwrap().remove(&account);
+        for task in running.into_iter().flat_map(|r| r.tasks) {
+            task.abort();
+            let _ = task.await;
+        }
+        self.status.lock().unwrap().remove(&account);
+        self.checked.lock().unwrap().remove(&account);
+        self.noted.lock().unwrap().remove(&account);
+        // These refer to its mail by number, and the numbers can be used again.
+        self.undo.lock().unwrap().clear();
+        self.images.lock().unwrap().clear();
     }
 }
 
@@ -209,6 +248,7 @@ pub fn connect(handle: AppHandle, app: State<App>, email: String) -> Answer<()> 
     }
     keychain::load(&email).map_err(text)?;
     let id = app.store.add_account(&email).map_err(text)?;
+    let _ = app.store.log(Some(id), "user", "Connected the account", None);
     app.start(&handle, &Account { id, email });
     Ok(())
 }

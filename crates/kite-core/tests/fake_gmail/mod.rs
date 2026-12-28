@@ -272,8 +272,8 @@ pub struct World {
     pub syncer: Syncer,
     pub account: i64,
     pub api: Gmail,
-    _server: MockServer,
-    _dir: tempfile::TempDir,
+    pub _server: MockServer,
+    pub _dir: tempfile::TempDir,
 }
 
 impl World {
@@ -293,6 +293,10 @@ impl World {
 
     pub fn gmail(&self) -> std::sync::MutexGuard<'_, Mailbox> {
         self.mailbox.lock().unwrap()
+    }
+
+    pub fn gmail_writes(&self) -> usize {
+        self.gmail().writes.len()
     }
 
     pub async fn sync(&self) -> kite_core::Result<()> {

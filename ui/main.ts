@@ -7,6 +7,7 @@ import { Composer, size, type Draft, type Target } from "./compose";
 import { confirm, pick, pickTime, type Item } from "./menu";
 import { Reader } from "./reader";
 import { manageSnippets } from "./snippets";
+import { showStatus } from "./status";
 import { describeWhen } from "./when";
 
 interface Row {
@@ -801,6 +802,15 @@ const print = () =>
     if (row && !row.draft) await invoke("print", { thread: row.id });
   });
 
+const openStatus = () =>
+  attempt(() => showStatus(() => composer.close(), async () => {
+    await loadAccounts();
+    await loadSplits();
+    // The list may have been showing the account that is gone.
+    go({ account: null });
+    await draftsChanged();
+  }));
+
 // Every command, for both the keyboard and the command menu
 
 const both: Command["where"] = ["list", "reader"];
@@ -890,6 +900,8 @@ const commands: Command[] = [
   { name: "Normal text size", keys: ["cmd+0"], where: ["list", "reader", "compose"], run: () => setZoom(1) },
   { name: "Find in conversation", keys: ["cmd+f"], where: both, run: openFind },
   { name: "Add account", keys: [], where: both, run: () => $("add").click() },
+  { name: "Status and activity", keys: [], where: both, run: openStatus },
+  { name: "Remove an account", keys: [], where: both, run: openStatus },
 
   { name: "Close draft", keys: ["escape"], where: ["compose"], run: () => composer.close() },
   { name: "Send", keys: ["cmd+enter"], where: ["compose"], run: () => composer.send(false, false) },
@@ -927,6 +939,7 @@ async function openMenu() {
 }
 
 $("write").onclick = () => void compose();
+$("open-health").onclick = () => void openStatus();
 
 await onKey(reader, (chord) => {
   if (document.querySelector("dialog[open]")) return false;
@@ -981,6 +994,8 @@ await refresh(false);
 await draftsChanged();
 if (zoom !== 1) setZoom(zoom);
 list.focus();
+const startupNote = await invoke<string | null>("startup_note");
+if (startupNote) await confirm(startupNote, "OK", false);
 
 if (import.meta.env.VITE_SELFTEST) {
   const { run } = await import("./selftest");

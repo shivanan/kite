@@ -21,5 +21,9 @@ pub fn load(email: &str) -> Result<Credentials> {
 }
 
 pub fn delete(email: &str) -> Result<()> {
-    passwords::delete_generic_password(SERVICE, email).map_err(fail)
+    const NOT_FOUND: i32 = -25300;
+    match passwords::delete_generic_password(SERVICE, email) {
+        Err(e) if e.code() == NOT_FOUND => Ok(()),
+        result => result.map_err(fail),
+    }
 }

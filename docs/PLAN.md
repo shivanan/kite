@@ -47,7 +47,7 @@ macOS Keychain (login tokens)
 - **Workspace admin blocks Kite:** say so plainly and name the admin setting.
 - **Rate limited or offline:** back off and retry, with a small sync status.
 - **Action rejected by Gmail:** undo it on screen and explain why.
-- **Disk full or database damaged:** stop writing and warn. Mail can be downloaded again; snippets, splits, timers and queued actions are backed up daily and before upgrades. After a restore, nothing sends or replays without your confirmation.
+- **Disk full or database damaged:** stop writing and warn. Mail can be downloaded again; unsent emails, snippets, splits and timers are backed up hourly, kept daily, and backed up before upgrades. Label changes still waiting for Gmail are not, because repeating them later could undo something newer. After a restore, nothing sends or replays without your confirmation.
 
 ## Security
 - Email HTML is sanitised and shown in a sandboxed frame with no scripts and no access to Kite's commands. Shortcuts must still work after you click inside an email.

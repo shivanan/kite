@@ -88,7 +88,8 @@ export function pick<T>(title: string, items: Item<T>[], create?: (typed: string
   });
 }
 
-export function confirm(question: string, yes: string): Promise<boolean> {
+/** `yes` is the only button when there is nothing to decide. */
+export function confirm(question: string, yes: string, canCancel = true): Promise<boolean> {
   return new Promise((resolve) => {
     const dialog = $<HTMLDialogElement>("confirm");
     const focus = document.activeElement as HTMLElement | null;
@@ -99,6 +100,7 @@ export function confirm(question: string, yes: string): Promise<boolean> {
       answer = true;
       dialog.close();
     };
+    $("confirm-no").hidden = !canCancel;
     $("confirm-no").onclick = () => dialog.close();
     dialog.onkeydown = (e) => e.stopPropagation();
     dialog.onclose = () => {

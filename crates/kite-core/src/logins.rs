@@ -41,7 +41,19 @@ pub fn save(email: &str, credentials: &Credentials) -> Result<()> {
     let mut all = list()?;
     all.retain(|l| l.email != email);
     all.push(Login { email: email.into(), signed_in_at: now() });
-    let json = serde_json::to_vec_pretty(&all).map_err(|e| Error::Login(e.to_string()))?;
+    write(&all)
+}
+
+/// Deletes a login from the Keychain and the list.
+pub fn forget(email: &str) -> Result<()> {
+    keychain::delete(email)?;
+    let mut all = list()?;
+    all.retain(|l| l.email != email);
+    write(&all)
+}
+
+fn write(all: &[Login]) -> Result<()> {
+    let json = serde_json::to_vec_pretty(all).map_err(|e| Error::Login(e.to_string()))?;
     Ok(std::fs::write(path()?, json)?)
 }
 

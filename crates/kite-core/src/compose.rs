@@ -335,10 +335,14 @@ impl Store {
     /// A new ID each time keeps an earlier attempt from being mistaken for this one.
     fn promise(&self, id: i64, state: State, send_at: i64, requested_by: &str) -> Result<bool> {
         self.write(|tx| {
-            Ok(tx.execute(
+            let promised = tx.execute(
                 "UPDATE drafts SET state=?, note='', pending=NULL, send_id=?, send_at=?, requested_by=?
                  WHERE id=? AND state IN ('editing','failed','unconfirmed')",
-                params![state.name(), crate::send::new_send_id(), send_at, requested_by, id])? == 1)
+                params![state.name(), crate::send::new_send_id(), send_at, requested_by, id])? == 1;
+            if promised && state == State::Scheduled {
+                note_draft(tx, id, requested_by, &format!("Scheduled an email for {}", when(send_at)), None)?;
+            }
+            Ok(promised)
         })
     }
 
@@ -348,6 +352,9 @@ impl Store {
             // The copy waiting in Gmail's drafts has to go.
             tx.execute("INSERT OR REPLACE INTO leftovers SELECT account_id, json_extract(pending,'$.draft_id'), json_extract(pending,'$.draft_message_id')
                 FROM drafts WHERE id=? AND state='scheduled' AND pending IS NOT NULL", [id])?;
+            if tx.prepare("SELECT 1 FROM drafts WHERE id=? AND state='scheduled'")?.exists([id])? {
+                note_draft(tx, id, "user", "Took back a scheduled email", None)?;
+            }
             Ok(tx.execute("UPDATE drafts SET state='editing', send_at=NULL, pending=NULL WHERE id=? AND state IN ('queued','scheduled')", [id])? == 1)
         })
     }
@@ -430,6 +437,7 @@ impl Store {
 
     pub(crate) fn stop_draft(&self, id: i64, state: State, note: &str) -> Result<()> {
         self.write(|tx| {
+            note_draft(tx, id, "kite", "Held back an email", Some(note))?;
             tx.execute("UPDATE drafts SET state=?, note=?, send_at=NULL, pending=NULL WHERE id=?", params![state.name(), note, id])?;
             Ok(())
         })
@@ -452,7 +460,15 @@ impl Store {
     }
 }
 
+fn note_draft(tx: &rusqlite::Transaction, id: i64, who: &str, what: &str, problem: Option<&str>) -> Result<()> {
+    let of = tx.query_row("SELECT account_id, json_extract(content, '$.thread') FROM drafts WHERE id=?", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let Some((account, thread)): Option<(i64, Option<String>)> = of else { return Ok(()) };
+    crate::log::note(tx, Some(account), who, what, thread.as_deref(), problem)
+}
+
 fn sent(tx: &rusqlite::Transaction, draft: &LocalDraft, thread: Option<&str>, now: i64) -> Result<()> {
+    let who: Option<String> = tx.query_row("SELECT requested_by FROM drafts WHERE id=?", [draft.id], |r| r.get(0)).optional()?.flatten();
+    crate::log::note(tx, Some(draft.account_id), who.as_deref().unwrap_or("user"), "Sent an email", thread, None)?;
     tx.execute("DELETE FROM drafts WHERE id=?", [draft.id])?;
     if let (Some(due), Some(thread)) = (draft.content.remind, thread) {
         crate::timers::remind(tx, draft.account_id, thread, due, now)?;

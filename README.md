@@ -2,7 +2,7 @@
 
 A fast, local, keyboard-driven Gmail client. See [the plan](docs/PLAN.md).
 
-**Status:** build step 4, extras. You can read, search, archive, label, bin, write, send, snooze, schedule emails, set reminders, use snippets and split the inbox. With accounts connected, all of this changes your real mail: even looking at an email for a second marks it read in Gmail.
+**Status:** build step 5, ready for everyday use on one Mac. You can read, search, archive, label, bin, write, send, snooze, schedule emails, set reminders, use snippets and split the inbox. With accounts connected, all of this changes your real mail: even looking at an email for a second marks it read in Gmail.
 
 ## Run it
 ```
@@ -11,6 +11,12 @@ bunx tauri dev                    # your accounts
 KITE_DEMO=2000 bunx tauri dev     # 2,000 made-up emails, no network
 ```
 Accounts you signed in to with `risk_check` appear under **Add account**. Connect them there; don't sign in again, or the 8-day login test starts over. macOS will ask to let Kite read the Keychain, and asks again after each rebuild.
+
+For everyday use, build the app and drag it to Applications:
+```
+./scripts/build-app.sh
+```
+It is signed with your own Apple Development certificate, so it only runs on this Mac, and the Keychain asks once instead of after every build. To start it when you log in, add it in System Settings > General > Login Items. Quit it before running `tauri dev`: only one copy can be open.
 
 Keys: `Cmd+K` lists every command. `Z` undoes the last action, including a send within 10 seconds. See [all shortcuts](docs/SHORTCUTS.md).
 
@@ -22,11 +28,18 @@ The inbox starts split into Important and Other. Use `Cmd+K` to add a part, such
 
 Search understands `from:`, `to:`, `subject:`, `is:unread`, `is:starred`, `in:inbox`, `in:sent`, `has:attachment` and quotes offline. Gmail answers everything else.
 
-Mail is kept in `~/Library/Application Support/kite`.
+## Looking after it
+**Status**, at the top right, shows how each account is doing, the last backup and what Kite did to your mail. It lists actions, not every email you opened.
+
+Mail is kept in `~/Library/Application Support/kite`. Gmail has a copy of it, but not of your drafts, snooze times, snippets, inbox parts and settings, so Kite copies those to `backups` there every hour. It keeps one copy a day for two weeks, and one from before each upgrade. Attachments on unsent emails are not in the backups.
+
+If the mail file is damaged, Kite moves it to a `damaged-…` folder, restores the newest backup and downloads your mail again. Scheduled emails come back as drafts, so nothing is sent twice. Delete the `damaged-…` folder yourself once all is well. Kite stops downloading when less than 1 GB is free.
+
+Removing an account, also in **Status**, deletes its mail, login and backups from this Mac. Gmail keeps everything. To withdraw Kite's access completely, remove it at [your Google Account](https://myaccount.google.com/connections).
 
 ## Test it
 ```
-cargo test --workspace      # login, sync, search, actions, sending, snooze, email sanitising
+cargo test --workspace      # login, sync, search, actions, sending, snooze, backups, email sanitising
 bun test ui                 # understanding times such as "3pm friday"
 ./scripts/window-test.sh    # real key presses in a real window; needs an unlocked screen
 KITE_DEMO=20000 ./scripts/window-test.sh
@@ -50,5 +63,5 @@ Sign in with one personal Gmail and one Workspace account. Logins are kept in th
 
 ## Layout
 - `crates/kite-core`: everything without a user interface. `sync.rs` keeps `store.rs` (SQLite) matching `gmail.rs`; `quota.rs` paces it.
-- `src-tauri`: the Mac app. `app.rs` holds the commands the interface calls; `act.rs` holds those that change mail; `reader_keys.rs` handles key presses inside emails.
+- `src-tauri`: the Mac app. `app.rs` holds the commands the interface calls; `act.rs` holds those that change mail; `health.rs` holds status, backups and removing accounts; `reader_keys.rs` handles key presses inside emails.
 - `ui`: the interface. Every shortcut is in the table in `main.ts`.

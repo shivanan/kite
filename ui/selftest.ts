@@ -287,6 +287,25 @@ export async function run(reader: HTMLIFrameElement, selected: () => number) {
   check("Shift+U shows only unread", unread > 0 && unread === list.querySelectorAll("li.unread").length, `${unread} rows`);
   await type("U", 32, "shift");
 
+  await type("k", 40, "cmd");
+  await choose("status and act");
+  await wait(200);
+  const health = $<HTMLDialogElement>("health");
+  const removes = () => [...$("health-accounts").querySelectorAll("button")];
+  check("the status window shows both accounts and what was done", health.open && removes().length === 2
+    && ["Undo: Moved to inbox", "Snoozed: ", "Scheduled an email"].every((what) => $("health-activity").textContent?.includes(what)), $("health-activity").textContent?.slice(0, 300));
+  check("the status window fits", health.getBoundingClientRect().bottom <= innerHeight && health.scrollHeight <= health.clientHeight + 1);
+  await invoke("back_up");
+  const gone = removes()[1].parentElement!.querySelector("strong")!.textContent!;
+  removes()[1].click();
+  await wait(100);
+  check("removing an account asks first", $<HTMLDialogElement>("confirm").open && !!$("confirm-text").textContent?.includes(gone));
+  $("confirm-yes").click();
+  for (let i = 0; i < 200 && (removes().length > 1 || $("health-message").textContent); i++) await wait(100);
+  check("the account is gone from the lists", removes().length === 1 && !$("view").textContent?.includes(gone) && !!row(), $("health-message").textContent ?? "");
+  await type("\u001b", 53);
+  check("Escape closes the status window", !health.open);
+
   // Add hostile content after the sanitiser: the sandbox and policy must hold without it.
   const remote = `http://127.0.0.1:${port}`;
   const render = (html: string, images: boolean) => invoke<string>("selftest_render", { html, images });

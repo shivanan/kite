@@ -221,6 +221,7 @@ impl Syncer {
 
     /// Downloads the next few queued messages. Returns `false` when there is nothing left to do.
     pub async fn download(&self) -> Result<bool> {
+        self.store.room()?;
         let ids = self.store.next_queued(self.account, CHUNK)?;
         if ids.is_empty() {
             if self.store.listed(self.account)? {

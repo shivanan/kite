@@ -30,9 +30,24 @@ pub enum Error {
     #[error("Keychain error: {0}")]
     Keychain(String),
     #[error("Local mail database error: {0}")]
-    Database(#[from] rusqlite::Error),
+    Database(rusqlite::Error),
+    #[error("Your disk is almost full, so Kite has stopped saving mail. Free some space and it will carry on.")]
+    DiskFull,
+    #[error("Kite's mail file is damaged. Quit Kite and open it again to repair it.")]
+    Damaged,
     #[error("File error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+impl From<rusqlite::Error> for Error {
+    fn from(e: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::{DatabaseCorrupt, DiskFull, NotADatabase};
+        match e.sqlite_error_code() {
+            Some(DiskFull) => Error::DiskFull,
+            Some(DatabaseCorrupt | NotADatabase) => Error::Damaged,
+            _ => Error::Database(e),
+        }
+    }
 }
 
 impl From<reqwest::Error> for Error {

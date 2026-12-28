@@ -6,11 +6,12 @@
 use crate::gmail::{Label, MessageRef};
 use crate::gmail::Alias;
 use crate::mail::{addresses, File, Headers, Mail};
-use crate::Result;
+use crate::{Error, Result};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 /// Kite's own label for everything outside spam and bin.
@@ -76,6 +77,17 @@ CREATE VIEW scheduled_copies AS SELECT json_extract(pending, '$.draft_message_id
 PRAGMA user_version = 3;
 ";
 
+const SCHEMA_4: &str = "
+-- What Kite did, without subjects or text. `first_change` to `last_change` are its rows in `changes` until Gmail has them.
+CREATE TABLE log(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, account_id INTEGER, who TEXT NOT NULL, what TEXT NOT NULL, thread_id TEXT,
+  count INTEGER NOT NULL DEFAULT 1, first_change INTEGER, last_change INTEGER, problem TEXT);
+PRAGMA user_version = 4;
+";
+const UPGRADES: [&str; 4] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4];
+
+/// Sync stops when less than this is free, in bytes, so the Mac itself doesn't run out.
+const KEEP_FREE: u64 = 1_000_000_000;
+
 /// Kite's own label for muted conversations, kept in Gmail so every device agrees.
 pub const MUTED: &str = "Kite/Muted";
 /// The same, for conversations that will come back.
@@ -89,7 +101,10 @@ pub const RANK_REST: i64 = 1_000_000_000;
 pub(crate) const MAX_FAILURES: i64 = 3;
 
 pub struct Store {
-    writer: Mutex<Connection>,
+    path: PathBuf,
+    pub(crate) damaged: AtomicBool,
+    keep_free: AtomicU64,
+    pub(crate) writer: Mutex<Connection>,
     /// Separate, so reading never waits for sync to finish writing.
     reader: Mutex<Connection>,
 }
@@ -172,6 +187,21 @@ pub struct Snapshot {
     pub labels: HashMap<String, HashSet<String>>,
 }
 
+/// What one account has on this computer.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Counts {
+    pub messages: i64,
+    pub downloading: i64,
+    /// Gmail refused to hand these over.
+    pub failed: i64,
+    /// Actions Gmail hasn't confirmed.
+    pub changes: i64,
+    /// Unsent emails, including the scheduled ones.
+    pub drafts: i64,
+    pub scheduled: i64,
+    pub snoozed: i64,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct Queue {
     pub waiting: i64,
@@ -192,7 +222,13 @@ impl Store {
         };
         let mut writer = connect()?;
         let version: i64 = writer.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        for upgrade in [SCHEMA, SCHEMA_2, SCHEMA_3].iter().skip(version as usize) {
+        if version > UPGRADES.len() as i64 {
+            return Err(Error::Unusable("Your mail was last opened by a newer version of Kite. Use that one."));
+        }
+        if version > 0 && version < UPGRADES.len() as i64 {
+            crate::backup::copy(path.parent().unwrap_or(Path::new(".")), &format!("before-version-{}.sqlite3", UPGRADES.len()))?;
+        }
+        for upgrade in UPGRADES.iter().skip(version as usize) {
             // Each upgrade happens completely or not at all.
             let tx = writer.transaction()?;
             tx.execute_batch(upgrade)?;
@@ -201,7 +237,34 @@ impl Store {
             }
             tx.commit()?;
         }
-        Ok(Self { reader: Mutex::new(connect()?), writer: Mutex::new(writer) })
+        Ok(Self {
+            path: path.into(),
+            damaged: AtomicBool::new(false),
+            keep_free: AtomicU64::new(KEEP_FREE),
+            reader: Mutex::new(connect()?),
+            writer: Mutex::new(writer),
+        })
+    }
+
+    pub fn folder(&self) -> &Path {
+        self.path.parent().unwrap_or(Path::new("."))
+    }
+
+    pub fn keep_free(&self, bytes: u64) {
+        self.keep_free.store(bytes, Ordering::Relaxed);
+    }
+
+    /// An error once the disk is almost full.
+    pub fn room(&self) -> Result<()> {
+        if crate::backup::free_space(self.folder())? < self.keep_free.load(Ordering::Relaxed) {
+            return Err(Error::DiskFull);
+        }
+        Ok(())
+    }
+
+    /// An error once damage was found. Writing more could make it worse.
+    pub(crate) fn usable(&self) -> Result<()> {
+        if self.damaged.load(Ordering::Relaxed) { Err(Error::Damaged) } else { Ok(()) }
     }
 
     pub(crate) fn read(&self) -> MutexGuard<'_, Connection> {
@@ -209,11 +272,18 @@ impl Store {
     }
 
     pub(crate) fn write<T>(&self, work: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+        self.usable()?;
         let mut db = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        let tx = db.transaction()?;
-        let result = work(&tx)?;
-        tx.commit()?;
-        Ok(result)
+        let result = (|| {
+            let tx = db.transaction()?;
+            let result = work(&tx)?;
+            tx.commit()?;
+            Ok(result)
+        })();
+        if matches!(result, Err(Error::Damaged)) {
+            self.set_damaged();
+        }
+        result
     }
 
     // Accounts and labels
@@ -230,6 +300,25 @@ impl Store {
             tx.execute("INSERT OR IGNORE INTO accounts(email) VALUES(?)", [email])?;
             Ok(tx.query_row("SELECT id FROM accounts WHERE email=?", [email], |r| r.get(0))?)
         })
+    }
+
+    pub fn counts(&self, account: i64) -> Result<Counts> {
+        Ok(self.read().query_row(
+            "SELECT (SELECT count(*) FROM messages WHERE account_id=?1),
+               (SELECT count(*) FROM queue WHERE account_id=?1 AND failed<?2),
+               (SELECT count(*) FROM queue WHERE account_id=?1 AND failed>=?2),
+               (SELECT count(*) FROM changes WHERE account_id=?1),
+               (SELECT count(*) FROM drafts WHERE account_id=?1),
+               (SELECT count(*) FROM drafts WHERE account_id=?1 AND state='scheduled'),
+               (SELECT count(*) FROM timers WHERE account_id=?1 AND kind='snooze' AND fired IS NULL)",
+            params![account, MAX_FAILURES],
+            |r| Ok(Counts { messages: r.get(0)?, downloading: r.get(1)?, failed: r.get(2)?, changes: r.get(3)?, drafts: r.get(4)?, scheduled: r.get(5)?, snoozed: r.get(6)? }),
+        )?)
+    }
+
+    /// Asks again for messages Gmail refused.
+    pub fn retry_failed(&self) -> Result<()> {
+        self.write(|tx| Ok(tx.execute("UPDATE queue SET failed=0, delayed=0 WHERE failed>0", []).map(|_| ())?))
     }
 
     pub fn labels(&self, account: i64) -> Result<Vec<(String, String)>> {
@@ -322,6 +411,10 @@ impl Store {
 
     pub fn save(&self, account: i64, mails: &[Mail]) -> Result<()> {
         self.write(|tx| {
+            // A download can finish just after its account was removed.
+            if !tx.prepare_cached("SELECT 1 FROM accounts WHERE id=?")?.exists([account])? {
+                return Ok(());
+            }
             let mut touched = HashSet::new();
             let muted = label_id(tx, account, MUTED)?;
             for mail in mails {
@@ -733,6 +826,19 @@ pub fn format_address(name: &str, addr: &str) -> String {
 }
 
 /// Remembers who writes to you and whom you write to.
+/// Counts everyone again from the mail that is left.
+pub(crate) fn recount_people(tx: &Transaction) -> Result<()> {
+    tx.execute("DELETE FROM people", [])?;
+    let mut query = tx.prepare(
+        "SELECT from_name, from_addr, recipients, (SELECT group_concat(label) FROM message_labels l WHERE l.message_id=m.id) FROM messages m")?;
+    let mut rows = query.query([])?;
+    while let Some(r) = rows.next()? {
+        let labels = r.get::<_, Option<String>>(3)?.unwrap_or_default().split(',').map(String::from).collect();
+        remember_people(tx, &Mail { from_name: r.get(0)?, from_addr: r.get(1)?, to: r.get(2)?, labels, ..Mail::default() })?;
+    }
+    Ok(())
+}
+
 fn remember_people(tx: &Transaction, mail: &Mail) -> Result<()> {
     let sent = mail.labels.iter().any(|l| l == "SENT");
     if mail.labels.iter().any(|l| l == "SPAM" || l == "DRAFT") {
@@ -1028,6 +1134,37 @@ fn tokens(typed: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_older_version_upgrades_and_is_backed_up_first() {
+        for version in 1..UPGRADES.len() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = crate::backup::database(dir.path());
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(&UPGRADES[..version].concat()).unwrap();
+            db.execute("INSERT INTO accounts(email, history_id) VALUES('me@x.test', '7')", []).unwrap();
+            if version >= 2 {
+                db.execute("INSERT INTO drafts(account_id, state, content, updated) VALUES(1, 'editing', '{}', 0)", []).unwrap();
+            }
+            drop(db);
+            let store = Store::open(&path).unwrap();
+            assert_eq!(store.cursor(1).unwrap().as_deref(), Some("7"));
+            assert_eq!(store.drafts(None).unwrap().len(), (version >= 2) as usize);
+            assert!(store.activity(5).unwrap().is_empty());
+            let (saved, made) = crate::backup::list(dir.path()).remove(0);
+            assert!(saved.ends_with("before-version-4.sqlite3"));
+            let fresh = tempfile::tempdir().unwrap();
+            let restored = Store::open(&crate::backup::database(fresh.path())).unwrap();
+            restored.restore(&saved, made).unwrap();
+            assert_eq!(restored.drafts(None).unwrap().len(), (version >= 2) as usize);
+            assert_eq!(restored.cursor(1).unwrap(), None, "mail starts afresh");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::backup::database(dir.path());
+        drop(Store::open(&path).unwrap());
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
+        assert!(matches!(Store::open(&path), Err(Error::Unusable(_))), "never guess at a newer version");
+    }
 
     #[test]
     fn search_text_is_never_treated_as_syntax() {

@@ -156,8 +156,12 @@ impl Store {
     }
 
     /// Gmail refused the change, so take it back here too. Later changes to the same messages still count.
-    pub fn change_refused(&self, waiting: &Waiting) -> Result<()> {
+    pub fn change_refused(&self, waiting: &Waiting, why: &str) -> Result<()> {
         self.write(|tx| {
+            for id in &waiting.changes {
+                tx.execute("UPDATE log SET problem=? WHERE ? BETWEEN first_change AND last_change AND account_id=?",
+                    params![format!("Undone, because Gmail refused it: {why}"), id, waiting.edit.account])?;
+            }
             forget(tx, waiting)?;
             apply(tx, &[waiting.edit.reversed()], None)?;
             let ids: HashSet<_> = waiting.edit.ids.iter().cloned().collect();
@@ -232,15 +236,20 @@ pub(crate) fn parts(tx: &Transaction, target: &Target) -> Result<Option<(i64, Ve
 /// Changes labels here and, when someone requested it, queues the change for Gmail.
 pub(crate) fn apply(tx: &Transaction, edits: &[Edit], requested_by: Option<&str>) -> Result<()> {
     let mut touched: HashMap<i64, Vec<String>> = HashMap::new();
+    let mut queued = vec![];
     for edit in edits {
         if let Some(by) = requested_by {
             tx.prepare_cached("INSERT INTO changes(account_id, ids, add_labels, remove_labels, requested_by) VALUES(?,?,?,?,?)")?
                 .execute(params![edit.account, pack(&edit.ids), pack(&edit.add), pack(&edit.remove), by])?;
+            queued.push((tx.last_insert_rowid(), edit));
         }
         for id in &edit.ids {
             relabel(tx, edit.account, id, &edit.add, &edit.remove)?;
         }
         touched.entry(edit.account).or_default().extend(edit.ids.iter().cloned());
+    }
+    if let Some(by) = requested_by {
+        crate::log::note_edits(tx, &queued, by)?;
     }
     for (account, ids) in touched {
         refresh(tx, account, &ids)?;

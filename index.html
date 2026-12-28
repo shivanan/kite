@@ -14,6 +14,7 @@
       <span id="status" role="status"></span>
       <button id="write" title="Compose (C)">Compose</button>
       <button id="add">Add account</button>
+      <button id="open-health" title="Sync, backups, activity and accounts">Status</button>
     </header>
     <section id="left">
       <div id="splits" role="tablist" aria-label="Parts of the inbox" hidden></div>
@@ -70,6 +71,18 @@
         <button type="button" id="snippet-cancel">Cancel</button>
         <button type="button" id="snippet-delete">Delete</button>
       </form>
+    </dialog>
+    <dialog id="health" aria-labelledby="health-title">
+      <h1 id="health-title">Status</h1>
+      <ul id="health-accounts"></ul>
+      <p id="health-file"></p>
+      <button id="health-check">Check for mail now</button>
+      <button id="health-backup">Back up now</button>
+      <button id="health-retry" hidden>Try failed downloads again</button>
+      <p id="health-message" role="status"></p>
+      <h1>Activity</h1>
+      <ul id="health-activity" tabindex="0" aria-label="Activity"></ul>
+      <button id="health-close">Close</button>
     </dialog>
     <dialog id="setup">
       <h1>Add a Gmail account</h1>

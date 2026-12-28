@@ -94,7 +94,7 @@ impl Outbox {
                 // The message is gone, so there is nothing left to label.
                 Err(Error::NotFound) if edit.ids.len() == 1 => self.store.change_done(&waiting)?,
                 Err(e) if is_refusal(&e) => {
-                    self.store.change_refused(&waiting)?;
+                    self.store.change_refused(&waiting, &e.to_string())?;
                     report(Event::Problem(format!("Gmail refused a change, so it was undone here: {e}")));
                 }
                 Err(e) => return Err(e),

@@ -2,6 +2,7 @@
 
 mod act;
 mod app;
+mod health;
 mod later;
 mod reader_keys;
 #[cfg(debug_assertions)]
@@ -9,7 +10,7 @@ mod selftest;
 
 use app::App;
 use kite_core::email_html::IMAGE_SCHEME;
-use kite_core::{demo, logins};
+use kite_core::{backup, demo, logins};
 use std::path::PathBuf;
 use tauri::{Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -62,7 +63,9 @@ fn set_up() -> Setup {
         return Err("Kite is already running.".into());
     }
     std::mem::forget(lock);
-    let app = App::new(app::open_store(&folder)?, folder, false);
+    let (store, note) = backup::open(&folder)?;
+    let app = App::new(store, folder, false);
+    *app.note.lock().unwrap() = note;
     app.store.reopen_queued()?;
     act::tidy_outgoing(&app);
     Ok((app, None))
@@ -72,7 +75,7 @@ fn main() {
     let (app, sample_folder) = match set_up() {
         Ok(ready) => ready,
         Err(e) => {
-            eprintln!("Kite could not start: {e}");
+            health::complain(&format!("Kite could not start: {e}"));
             std::process::exit(1);
         }
     };
@@ -88,7 +91,8 @@ fn main() {
                 act::send_draft, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,
                 act::print, act::set_zoom, act::zoom, act::set_reading, act::open_url, act::check_now, act::unschedule,
                 later::snooze, later::cancel_timers, later::splits, later::add_split, later::remove_split,
-                later::snippets, later::save_snippet, later::delete_snippet, later::quit, $($extra),*
+                later::snippets, later::save_snippet, later::delete_snippet, later::quit,
+                health::overview, health::startup_note, health::back_up, health::retry_downloads, health::remove_account, $($extra),*
             ]
         };
     }
@@ -137,6 +141,7 @@ fn main() {
             }
             if !app.state::<App>().sample {
                 app::start_all(app.handle().clone());
+                health::tend(app.handle().clone());
             } else {
                 app::pretend(app.handle().clone());
             }

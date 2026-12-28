@@ -14,6 +14,7 @@ Needed during version 1:
 - Emails you are writing are only on this computer. Gmail's own drafts are listed but can't be edited in Kite.
 - Quitting from the Dock or by logging out skips the warning about scheduled emails. They go out when Kite next runs.
 - If the connection drops just as Kite saves a scheduled email to Gmail's drafts, a spare draft can be left there. It is never sent.
-- Kite does not start by itself when you log in.
+- Kite does not start by itself when you log in. Add it to Login Items.
+- A backup can only be restored by Kite itself, when the mail file is damaged. There is no button for it.
+- The signed app only runs on this Mac. Sharing it needs a paid Developer ID and notarisation.
 - The first sync of a large inbox is slow: about 80 messages a minute. If it annoys, fetch headers first at a third of the cost.
-- There is no way to remove an account yet.

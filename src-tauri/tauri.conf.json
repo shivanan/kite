@@ -15,5 +15,5 @@
       "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' kite-image: data: https: http:; connect-src ipc: http://ipc.localhost; frame-src 'self'"
     }
   },
-  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.icns", "icons/icon.png"] }
+  "bundle": { "active": true, "targets": ["app"], "category": "Productivity", "icon": ["icons/icon.icns", "icons/icon.png"] }
 }

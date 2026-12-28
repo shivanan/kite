@@ -158,7 +158,10 @@ impl Store {
             let due: Vec<(String, String)> = tx
                 .prepare_cached(
                     "SELECT thread_id, kind FROM timers r WHERE account_id=?1 AND fired IS NULL AND due<=?2
-                     AND NOT EXISTS(SELECT 1 FROM queue q WHERE q.account_id=?1 AND q.thread_id=r.thread_id AND q.failed<?3)")?
+                     AND NOT EXISTS(SELECT 1 FROM queue q WHERE q.account_id=?1 AND q.thread_id=r.thread_id AND q.failed<?3)
+                     -- After a restore, timers are here before the mail they are about.
+                     AND (EXISTS(SELECT 1 FROM threads t WHERE t.account_id=?1 AND t.gmail_id=r.thread_id)
+                       OR EXISTS(SELECT 1 FROM accounts a WHERE a.id=?1 AND a.listed))")?
                 .query_map(params![account, now, MAX_FAILURES], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
             let mut count = 0;
