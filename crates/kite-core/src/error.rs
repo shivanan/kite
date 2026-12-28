@@ -1,0 +1,44 @@
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// Every failure has a name so the UI can say what happened and what to do next.
+/// Messages must never contain tokens or email content.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("Google login expired or was revoked ({0}). Sign in again.")]
+    LoginExpired(String),
+    #[error("Your Workspace admin blocks this app. Ask them to allow it under Security > API controls > App access control.")]
+    BlockedByAdmin,
+    #[error("Google login failed: {0}")]
+    Login(String),
+    #[error("Google login timed out waiting for the browser.")]
+    LoginTimedOut,
+    #[error("Gmail rate limit reached.")]
+    RateLimited,
+    #[error("Not found in Gmail.")]
+    NotFound,
+    #[error("Gmail rejected the access token.")]
+    Unauthorized,
+    #[error("Gmail returned {status}: {reason}")]
+    Api { status: u16, reason: String },
+    #[error("Could not reach Google: {0}")]
+    Network(String),
+    #[error("Google sent a reply Kite could not read: {0}")]
+    BadResponse(String),
+    #[error("Keychain error: {0}")]
+    Keychain(String),
+    #[error("File error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+impl From<reqwest::Error> for Error {
+    fn from(e: reqwest::Error) -> Self {
+        // URLs can carry search text, so strip them.
+        let decode = e.is_decode();
+        let text = e.without_url().to_string();
+        if decode {
+            Error::BadResponse(text)
+        } else {
+            Error::Network(text)
+        }
+    }
+}

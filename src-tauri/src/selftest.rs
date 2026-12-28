@@ -1,0 +1,95 @@
+//! Debug builds only: drives the real window with real key and mouse events.
+//! Run with KITE_SELFTEST=1.
+
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
+use objc2_foundation::{NSPoint, NSProcessInfo, NSString};
+use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+use tauri::{AppHandle, Manager, Url, WebviewWindow};
+
+static LINKS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static REMOTE_LOADS: AtomicUsize = AtomicUsize::new(0);
+
+pub fn enabled() -> bool {
+    std::env::var_os("KITE_SELFTEST").is_some()
+}
+
+pub fn record_link(url: &Url) {
+    LINKS.lock().unwrap().push(url.to_string());
+}
+
+/// Returns the port of a local server that counts every request, or `None` outside a self-test.
+#[tauri::command]
+pub fn selftest_start(window: WebviewWindow) -> Option<u16> {
+    if !enabled() {
+        return None;
+    }
+    // macOS stops drawing covered windows, which would stall the timing checks.
+    window.set_always_on_top(true).unwrap();
+    window.set_focus().unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            REMOTE_LOADS.fetch_add(1, Ordering::SeqCst);
+            let _ = (&stream).write_all(b"HTTP/1.1 204 No Content\r\n\r\n");
+        }
+    });
+    Some(port)
+}
+
+fn post(window: &WebviewWindow, make: impl Fn(&NSWindow, f64) -> Option<objc2::rc::Retained<NSEvent>> + Send + 'static) {
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let main = MainThreadMarker::new().unwrap();
+            let ns = unsafe { &*(target.ns_window().unwrap() as *const NSWindow) };
+            let now = NSProcessInfo::processInfo().systemUptime();
+            NSApplication::sharedApplication(main).postEvent_atStart(&make(ns, now).unwrap(), false);
+        })
+        .unwrap();
+}
+
+#[tauri::command]
+pub fn selftest_key(window: WebviewWindow, key: String, code: u16) {
+    assert!(enabled());
+    for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+        let text = key.clone();
+        post(&window, move |ns, now| {
+            let text = NSString::from_str(&text);
+            NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                kind, NSPoint::new(0.0, 0.0), NSEventModifierFlags::empty(), now, ns.windowNumber(), None, &text, &text, false, code,
+            )
+        });
+    }
+}
+
+/// `x` and `y` are page coordinates from the top left.
+#[tauri::command]
+pub fn selftest_click(window: WebviewWindow, x: f64, y: f64) {
+    assert!(enabled());
+    for (kind, pressure) in [(NSEventType::LeftMouseDown, 1.0), (NSEventType::LeftMouseUp, 0.0)] {
+        post(&window, move |ns, now| {
+            let height = ns.contentView().unwrap().frame().size.height;
+            NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind, NSPoint::new(x, height - y), NSEventModifierFlags::empty(), now, ns.windowNumber(), None, 0, 1, pressure,
+            )
+        });
+    }
+}
+
+#[tauri::command]
+pub fn selftest_finish(app: AppHandle, mut results: Vec<(String, bool)>, info: String) {
+    assert!(enabled());
+    let links = LINKS.lock().unwrap().clone();
+    results.push(("links open outside Kite, once".into(), links == ["https://example.com/kite"]));
+    results.push(("blocked images are never requested".into(), REMOTE_LOADS.load(Ordering::SeqCst) == 0));
+    for (what, ok) in &results {
+        println!("{}  {what}", if *ok { "PASS" } else { "FAIL" });
+    }
+    println!("INFO  {info}; links: {links:?}");
+    app.get_webview_window("main").unwrap().hide().unwrap();
+    app.exit(if results.iter().all(|r| r.1) { 0 } else { 1 });
+}
