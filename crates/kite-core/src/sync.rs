@@ -8,7 +8,7 @@
 //! Only reads from Gmail. Safe to stop at any point: progress lives in the database.
 
 use crate::gmail::{Gmail, MessageRef};
-use crate::mail::{missing_texts, Mail};
+use crate::mail::{missing_texts, Headers, Mail};
 use crate::store::{Change, Queue, Snapshot, Store, ThreadRow, RANK_REST};
 use crate::{Error, Result};
 use base64::{engine::general_purpose::URL_SAFE, Engine};
@@ -79,8 +79,15 @@ impl Syncer {
         const FIRST_RETRY: Duration = Duration::from_secs(5);
         let mut retry = FIRST_RETRY;
         report(Event::Status(Status::Syncing));
+        let mut know_aliases = false;
         loop {
             let started = Instant::now();
+            if !know_aliases {
+                // Only composing needs these, so a failure here must not stop mail.
+                if let Ok(aliases) = self.gmail.in_background().aliases().await {
+                    know_aliases = self.store.set_aliases(self.account, &aliases).is_ok();
+                }
+            }
             match self.round(&control, &report).await {
                 Ok(queue) => {
                     retry = FIRST_RETRY;
@@ -249,6 +256,32 @@ impl Syncer {
         }
         self.fetch(&self.gmail, missing).await?;
         Ok(true)
+    }
+
+    /// The headers for answering a message, asking Gmail if they aren't stored yet.
+    pub async fn headers(&self, message: i64) -> Result<Option<Headers>> {
+        if let Some(headers) = self.store.headers(message)? {
+            return Ok(Some(headers));
+        }
+        let Some(gmail_id) = self.store.gmail_id(message)? else { return Ok(None) };
+        let headers = Headers::from(&self.gmail.message_headers(&gmail_id).await?);
+        self.store.set_headers(message, &headers)?;
+        Ok(Some(headers))
+    }
+
+    /// Finds a label by name, creating it in Gmail if needed.
+    pub async fn ensure_label(&self, name: &str) -> Result<String> {
+        if let Some(id) = self.store.label_named(self.account, name)? {
+            return Ok(id);
+        }
+        // Another device may have made it already.
+        let existing = self.gmail.labels().await?.into_iter().find(|l| l.name.eq_ignore_ascii_case(name));
+        let label = match existing {
+            Some(label) => label,
+            None => self.gmail.create_label(name).await?,
+        };
+        self.store.add_label(self.account, &label)?;
+        Ok(label.id)
     }
 
     /// Asks Gmail, which can also find mail that isn't here yet.

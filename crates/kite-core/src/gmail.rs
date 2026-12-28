@@ -15,6 +15,9 @@ use tokio::sync::Mutex;
 
 pub const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 
+/// Emails from this size use the upload address, which is made for them.
+const LARGE_EMAIL: usize = 2_000_000;
+
 #[derive(Clone)]
 pub struct Gmail {
     http: reqwest::Client,
@@ -40,6 +43,11 @@ mod cost {
     pub const ATTACHMENT: u32 = 20;
     pub const THREAD: u32 = 40;
     pub const DRAFT: u32 = 20;
+    pub const DRAFT_WRITE: u32 = 10;
+    pub const MODIFY: u32 = 5;
+    pub const MODIFY_MANY: u32 = 50;
+    pub const LABEL_CREATE: u32 = 5;
+    pub const ALIASES: u32 = 1;
     pub const SEND: u32 = 100;
 }
 
@@ -118,6 +126,18 @@ pub struct Label {
     pub name: String,
     #[serde(rename = "type", default)]
     pub kind: String,
+}
+
+/// An address the account may send from.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Alias {
+    pub send_as_email: String,
+    pub display_name: String,
+    pub signature: String,
+    pub is_primary: bool,
+    pub is_default: bool,
+    pub verification_status: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -252,9 +272,62 @@ impl Gmail {
         self.call(cost::PROFILE, self.http.get(self.url("profile"))).await
     }
 
-    pub async fn create_draft(&self, raw_email: &[u8]) -> Result<Draft> {
-        let body = json!({ "message": { "raw": URL_SAFE.encode(raw_email) } });
-        self.call(cost::DRAFT, self.http.post(self.url("drafts")).json(&body)).await
+    /// `thread` puts a reply in its conversation.
+    pub async fn create_draft(&self, raw_email: &[u8], thread: Option<&str>) -> Result<Draft> {
+        let request = if raw_email.len() < LARGE_EMAIL {
+            let mut message = json!({ "raw": URL_SAFE.encode(raw_email) });
+            if let Some(thread) = thread {
+                message["threadId"] = thread.into();
+            }
+            self.http.post(self.url("drafts")).json(&json!({ "message": message }))
+        } else {
+            // Bigger emails go through Gmail's upload address, as two parts: details, then the email itself.
+            let details = match thread {
+                Some(thread) => json!({ "message": { "threadId": thread } }),
+                None => json!({ "message": {} }),
+            };
+            let boundary = format!("kite{:032x}", rand::random::<u128>());
+            let mut body = format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{details}\r\n--{boundary}\r\nContent-Type: message/rfc822\r\n\r\n").into_bytes();
+            body.extend_from_slice(raw_email);
+            body.extend_from_slice(format!("\r\n--{boundary}--").as_bytes());
+            self.http
+                .post(self.upload_url("drafts"))
+                .query(&[("uploadType", "multipart")])
+                .header("Content-Type", format!("multipart/related; boundary={boundary}"))
+                .timeout(Duration::from_secs(600))
+                .body(body)
+        };
+        self.call(cost::DRAFT_WRITE, request).await
+    }
+
+    pub async fn delete_draft(&self, id: &str) -> Result<()> {
+        self.request(cost::DRAFT_WRITE, self.http.delete(self.url(&format!("drafts/{id}")))).await.map(drop)
+    }
+
+    /// Adds and removes labels on up to 1,000 messages. Doing it twice is harmless.
+    pub async fn modify(&self, ids: &[String], add: &[String], remove: &[String]) -> Result<()> {
+        let mut body = json!({ "addLabelIds": add, "removeLabelIds": remove });
+        if let [id] = ids {
+            let request = self.http.post(self.url(&format!("messages/{id}/modify"))).json(&body);
+            return self.request(cost::MODIFY, request).await.map(drop);
+        }
+        body["ids"] = ids.into();
+        let request = self.http.post(self.url("messages/batchModify")).json(&body);
+        self.request(cost::MODIFY_MANY, request).await.map(drop)
+    }
+
+    pub async fn create_label(&self, name: &str) -> Result<Label> {
+        self.call(cost::LABEL_CREATE, self.http.post(self.url("labels")).json(&json!({ "name": name }))).await
+    }
+
+    pub async fn aliases(&self) -> Result<Vec<Alias>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Aliases {
+            #[serde(default)]
+            send_as: Vec<Alias>,
+        }
+        Ok(self.call::<Aliases>(cost::ALIASES, self.http.get(self.url("settings/sendAs"))).await?.send_as)
     }
 
     pub async fn draft(&self, id: &str) -> Result<Draft> {
@@ -284,7 +357,15 @@ impl Gmail {
         format!("{}/{path}", self.base)
     }
 
+    fn upload_url(&self, path: &str) -> String {
+        self.url(path).replacen("/gmail/v1/", "/upload/gmail/v1/", 1)
+    }
+
     async fn call<T: DeserializeOwned>(&self, units: u32, request: reqwest::RequestBuilder) -> Result<T> {
+        Ok(self.request(units, request).await?.json().await?)
+    }
+
+    async fn request(&self, units: u32, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
         let mut rejected = None;
         loop {
             // Refused calls count against the quota too.
@@ -294,7 +375,7 @@ impl Gmail {
             let response = attempt.bearer_auth(&token).send().await?;
             let status = response.status().as_u16();
             if response.status().is_success() {
-                return Ok(response.json().await?);
+                return Ok(response);
             }
             // Gmail did nothing with a 401, so one retry with a new token is safe even for sending.
             if status == 401 && rejected.is_none() && matches!(*self.auth, Auth::Login { .. }) {

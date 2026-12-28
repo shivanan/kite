@@ -9,6 +9,7 @@ base64 = "0.23.1"
 libc = "0.2"
 open = "5.4.5"
 futures-util = "0.3.34"
+mail-builder = { version = "2.1.0", default-features = false }
 rand = "0.10.5"
 reqwest = { version = "0.13.5", features = ["json", "form", "query"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }

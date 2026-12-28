@@ -1,190 +1,13 @@
-//! Sync against a fake Gmail mailbox that behaves like the real one: labels, history and failures.
+//! Sync against a fake Gmail mailbox.
 
-use kite_core::gmail::Gmail;
-use kite_core::quota::Quota;
+mod fake_gmail;
+
+use fake_gmail::{Mailbox, World};
 use kite_core::store::{Store, ALL_MAIL};
-use kite_core::sync::{Control, Event, Status, Syncer};
+use kite_core::sync::{Control, Event, Status};
 use kite_core::Error;
-use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::{Arc, Mutex};
-use wiremock::matchers::any;
-use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
-
-#[derive(Default)]
-struct Mailbox {
-    /// Number to (thread, labels, text). A higher number is newer.
-    messages: BTreeMap<u32, (String, BTreeSet<String>, String)>,
-    history: Vec<Value>,
-    /// History before this is forgotten.
-    oldest: usize,
-    /// Message downloads left before every call fails with this status.
-    fail_after: Option<(usize, u16)>,
-    /// Messages Gmail always refuses to hand over.
-    broken: BTreeSet<u32>,
-    downloads: Vec<u32>,
-    /// Runs just after the next history position is handed out.
-    surprise: Option<fn(&mut Mailbox)>,
-    page: usize,
-}
-
-impl Mailbox {
-    fn add(&mut self, n: u32, thread: &str, labels: &[&str], text: &str) {
-        self.messages.insert(n, (thread.into(), labels.iter().map(|l| l.to_string()).collect(), text.into()));
-        self.history.push(json!({"messagesAdded": [{"message": reference(n, thread)}]}));
-    }
-
-    fn label(&mut self, n: u32, add: &[&str], remove: &[&str]) {
-        let m = self.messages.get_mut(&n).unwrap();
-        for l in add {
-            m.1.insert(l.to_string());
-        }
-        for l in remove {
-            m.1.remove(*l);
-        }
-        let message = reference(n, &m.0);
-        if !add.is_empty() {
-            self.history.push(json!({"labelsAdded": [{"message": message, "labelIds": add}]}));
-        }
-        if !remove.is_empty() {
-            self.history.push(json!({"labelsRemoved": [{"message": message, "labelIds": remove}]}));
-        }
-    }
-
-    fn delete(&mut self, n: u32) {
-        let (thread, ..) = self.messages.remove(&n).unwrap();
-        self.history.push(json!({"messagesDeleted": [{"message": reference(n, &thread)}]}));
-    }
-
-    fn answer(&mut self, path: &str, query: &HashMap<String, String>) -> (u16, Value) {
-        let start: usize = query.get("pageToken").map_or(0, |t| t.parse().unwrap());
-        let next = |total: usize, page: usize| (start + page < total).then(|| (start + page).to_string());
-        if let Some((0, status)) = self.fail_after {
-            return (status, json!({}));
-        }
-        match path.split('/').collect::<Vec<_>>()[1..] {
-            ["profile"] => {
-                let position = self.history.len();
-                if let Some(surprise) = self.surprise.take() {
-                    surprise(self);
-                }
-                (200, json!({"emailAddress": "me@x.test", "messagesTotal": 0, "historyId": position.to_string()}))
-            }
-            ["labels"] => {
-                let ids: BTreeSet<_> = self.messages.values().flat_map(|m| &m.1).collect();
-                (200, json!({"labels": ids.iter().map(|l| json!({"id": l, "name": l, "type": "system"})).collect::<Vec<_>>()}))
-            }
-            ["messages"] => {
-                let trash = query.contains_key("includeSpamTrash");
-                let all: Vec<Value> = self.messages.iter().rev()
-                    .filter(|(_, m)| query.get("labelIds").is_none_or(|l| m.1.contains(l)))
-                    .filter(|(_, m)| query.get("q").is_none_or(|q| m.2.contains(q.as_str())))
-                    .filter(|(_, m)| trash || !m.1.contains("TRASH"))
-                    .map(|(n, m)| reference(*n, &m.0)).collect();
-                let page: Vec<_> = all.iter().skip(start).take(self.page).cloned().collect();
-                (200, json!({"messages": page, "nextPageToken": next(all.len(), self.page)}))
-            }
-            ["messages", id] => {
-                let n: u32 = id[1..].parse().unwrap();
-                if self.broken.contains(&n) {
-                    return (400, json!({}));
-                }
-                let Some((thread, labels, text)) = self.messages.get(&n) else { return (404, json!({})) };
-                if let Some((left, _)) = &mut self.fail_after {
-                    *left -= 1;
-                }
-                self.downloads.push(n);
-                (200, json!({"id": id, "threadId": thread, "labelIds": labels, "snippet": text,
-                    "internalDate": (1_700_000_000_000_u64 + n as u64 * 1000).to_string(),
-                    "payload": {"mimeType": "text/plain", "body": {"data": base64(text)},
-                        "headers": [{"name": "Subject", "value": text}, {"name": "From", "value": "Ann <ann@x.test>"}]}}))
-            }
-            ["history"] => {
-                let from: usize = query["startHistoryId"].parse().unwrap();
-                if from < self.oldest {
-                    return (404, json!({}));
-                }
-                let all = &self.history[from..];
-                let page: Vec<_> = all.iter().skip(start).take(self.page).cloned().collect();
-                (200, json!({"history": page, "historyId": self.history.len().to_string(), "nextPageToken": next(all.len(), self.page)}))
-            }
-            _ => (500, json!({})),
-        }
-    }
-}
-
-fn reference(n: u32, thread: &str) -> Value {
-    json!({"id": format!("m{n}"), "threadId": thread})
-}
-
-fn base64(text: &str) -> String {
-    use ::base64::{engine::general_purpose::URL_SAFE, Engine};
-    URL_SAFE.encode(text)
-}
-
-struct Server(Arc<Mutex<Mailbox>>);
-
-impl Respond for Server {
-    fn respond(&self, request: &Request) -> ResponseTemplate {
-        assert_eq!(request.method.as_str(), "GET", "sync must never change anything in Gmail");
-        let query = request.url.query_pairs().into_owned().collect();
-        let (status, body) = self.0.lock().unwrap().answer(request.url.path(), &query);
-        ResponseTemplate::new(status).set_body_json(body)
-    }
-}
-
-struct World {
-    mailbox: Arc<Mutex<Mailbox>>,
-    store: Arc<Store>,
-    syncer: Syncer,
-    account: i64,
-    _server: MockServer,
-    _dir: tempfile::TempDir,
-}
-
-impl World {
-    async fn new(fill: impl FnOnce(&mut Mailbox)) -> Self {
-        let mut mailbox = Mailbox { page: 3, ..Mailbox::default() };
-        fill(&mut mailbox);
-        let mailbox = Arc::new(Mutex::new(mailbox));
-        let server = MockServer::start().await;
-        Mock::given(any()).respond_with(Server(mailbox.clone())).mount(&server).await;
-        let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(Store::open(&dir.path().join("kite.sqlite3")).unwrap());
-        let account = store.add_account("me@x.test").unwrap();
-        let gmail = Gmail::new(&server.uri(), "token").unwrap().with_quota(Quota::new(1e9, 1e9));
-        let syncer = Syncer::new(store.clone(), account, gmail);
-        Self { mailbox, store, syncer, account, _server: server, _dir: dir }
-    }
-
-    fn gmail(&self) -> std::sync::MutexGuard<'_, Mailbox> {
-        self.mailbox.lock().unwrap()
-    }
-
-    async fn sync(&self) -> kite_core::Result<()> {
-        self.syncer.catch_up().await?;
-        while self.syncer.download().await? {}
-        Ok(())
-    }
-
-    fn subjects(&self, label: &str) -> Vec<String> {
-        self.store.threads(None, label, 1000).unwrap().into_iter().map(|t| t.subject).collect()
-    }
-
-    /// Every label's threads must match what Gmail holds.
-    fn assert_matches_gmail(&self) {
-        let gmail = self.gmail();
-        for label in ["INBOX", "UNREAD", "STARRED", "TRASH", "SENT"] {
-            let expected: BTreeSet<_> = gmail.messages.values().filter(|m| m.1.contains(label)).map(|m| m.0.clone()).collect();
-            let rows = self.store.threads(Some(self.account), label, 1000).unwrap();
-            let actual: BTreeSet<_> = rows.iter().map(|r| self.store.thread(r.id).unwrap().unwrap().gmail_id).collect();
-            assert_eq!(actual, expected, "{label}");
-        }
-        for n in gmail.messages.keys() {
-            assert!(self.store.has(self.account, &format!("m{n}")).unwrap(), "m{n} is missing");
-        }
-    }
-}
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 fn ten(m: &mut Mailbox) {
     for n in 1..=10 {
@@ -200,6 +23,7 @@ async fn inbox_arrives_first_then_everything_else() {
     assert_eq!(w.gmail().downloads.len(), 10, "nothing is downloaded twice");
     assert_eq!(w.subjects("INBOX"), ["mail 10", "mail 5"]);
     assert_eq!(w.subjects(ALL_MAIL).len(), 10);
+    assert!(w.gmail().writes.is_empty(), "sync only reads");
     w.assert_matches_gmail();
 }
 
@@ -335,4 +159,24 @@ async fn the_running_sync_reports_problems_and_recovers() {
     while events.recv().await != Some(Status::UpToDate { failed: 0 }) {}
     assert_eq!(w.subjects("INBOX")[0], "new");
     task.abort();
+}
+
+/// The database your copy of Kite has today must open in the new version with nothing lost.
+#[test]
+fn mail_from_the_previous_version_survives_the_upgrade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("kite.sqlite3");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("version_1.sql")).unwrap();
+    drop(old);
+    for _ in 0..2 {
+        let store = Store::open(&path).unwrap();
+        let rows = store.threads(None, "INBOX", 10).unwrap();
+        assert_eq!((rows.len(), rows[0].subject.as_str()), (1, "Old mail"));
+        assert_eq!(store.cursor(1).unwrap().as_deref(), Some("77"));
+        assert_eq!(store.people("ann").unwrap(), ["Ann <ann@x.test>"]);
+        let message = store.thread(rows[0].id).unwrap().unwrap().messages.remove(0);
+        assert_eq!(store.headers(message.id).unwrap(), None, "asked for again when needed");
+        assert_eq!(store.search(None, "hello", 5).unwrap().unwrap().len(), 1);
+    }
 }

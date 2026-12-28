@@ -1,7 +1,7 @@
 //! Made-up mail, for trying Kite without an account and for speed tests.
 
 use crate::gmail::Label;
-use crate::mail::{File, Mail};
+use crate::mail::{File, Headers, Mail};
 use crate::store::Store;
 use crate::Result;
 
@@ -62,7 +62,13 @@ fn mail(i: usize, me: &str) -> Mail {
     } else {
         ""
     };
+    let headers = Headers {
+        message_id: format!("<m{i}@team.example>"),
+        unsubscribe: if topic == "Weekly report" { "<https://team.example/unsubscribe>".into() } else { String::new() },
+        ..Headers::default()
+    };
     Mail {
+        headers,
         gmail_id: format!("m{i}"),
         thread_id: format!("t{thread}"),
         date: 1_798_000_000_000 - i as i64 * 1_140_000,

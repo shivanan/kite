@@ -40,8 +40,8 @@ pub fn new_send_id() -> String {
 }
 
 /// `email` must already contain the `SEND_ID_HEADER` header with this `send_id`.
-pub async fn prepare(gmail: &Gmail, email: &[u8], send_id: &str) -> Result<PendingSend> {
-    let draft = gmail.create_draft(email).await?;
+pub async fn prepare(gmail: &Gmail, email: &[u8], send_id: &str, thread: Option<&str>) -> Result<PendingSend> {
+    let draft = gmail.create_draft(email, thread).await?;
     Ok(PendingSend {
         send_id: send_id.into(),
         draft_id: draft.id,

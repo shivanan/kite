@@ -1,0 +1,196 @@
+//! Carries your actions and emails to Gmail, one account at a time.
+
+use crate::compose::{self, LocalDraft, Source, State};
+use crate::gmail::Gmail;
+use crate::mail::Headers;
+use crate::send::{self, Recovery};
+use crate::store::Store;
+use crate::{Error, Result};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Notify;
+
+pub enum Event {
+    /// Something changed in Gmail that sync should pick up now.
+    Delivered,
+    Sent,
+    /// Needs telling: a refused action, or an email that wasn't sent.
+    Problem(String),
+    /// Waiting to try again.
+    Waiting(String),
+}
+
+pub struct Outbox {
+    store: Arc<Store>,
+    account: i64,
+    gmail: Gmail,
+    /// Between looks for an email that may have been sent.
+    recheck: Duration,
+}
+
+/// Gmail understood the request and said no. Asking again won't help.
+fn is_refusal(e: &Error) -> bool {
+    matches!(e, Error::Api { status: 400..=499, .. } | Error::NotFound)
+}
+
+impl Outbox {
+    pub fn new(store: Arc<Store>, account: i64, gmail: Gmail) -> Self {
+        Self { store, account, gmail, recheck: Duration::from_secs(2) }
+    }
+
+    pub fn recheck_every(self, recheck: Duration) -> Self {
+        Self { recheck, ..self }
+    }
+
+    /// Runs until dropped, or until the login stops working. Whatever is left stays queued.
+    pub async fn run(self, wake: Arc<Notify>, now: impl Fn() -> i64, report: impl Fn(Event)) {
+        const FIRST_RETRY: Duration = Duration::from_secs(2);
+        let mut retry = FIRST_RETRY;
+        loop {
+            // Emails must not wait behind a stuck label change, or the other way round.
+            let changes = self.send_changes(&report).await;
+            let emails = self.send_due(now(), &report).await;
+            let wait = match changes.and(emails) {
+                Ok(()) => {
+                    retry = FIRST_RETRY;
+                    match self.store.next_send_at(self.account) {
+                        Ok(Some(at)) => Duration::from_millis((at - now()).max(0) as u64),
+                        _ => Duration::from_secs(3600),
+                    }
+                }
+                Err(Error::LoginExpired(_) | Error::BlockedByAdmin | Error::Login(_)) => return,
+                Err(e) => {
+                    report(Event::Waiting(e.to_string()));
+                    let wait = retry;
+                    retry = (retry * 2).min(Duration::from_secs(120));
+                    wait
+                }
+            };
+            let _ = tokio::time::timeout(wait, wake.notified()).await;
+        }
+    }
+
+    pub async fn send_changes(&self, report: &impl Fn(Event)) -> Result<()> {
+        while let Some(waiting) = self.store.next_change(self.account)? {
+            let edit = &waiting.edit;
+            match self.gmail.modify(&edit.ids, &edit.add, &edit.remove).await {
+                Ok(()) => self.store.change_done(&waiting)?,
+                // The message is gone, so there is nothing left to label.
+                Err(Error::NotFound) if edit.ids.len() == 1 => self.store.change_done(&waiting)?,
+                Err(e) if is_refusal(&e) => {
+                    self.store.change_refused(&waiting)?;
+                    report(Event::Problem(format!("Gmail refused a change, so it was undone here: {e}")));
+                }
+                Err(e) => return Err(e),
+            }
+            report(Event::Delivered);
+        }
+        Ok(())
+    }
+
+    pub async fn send_due(&self, now: i64, report: &impl Fn(Event)) -> Result<()> {
+        while let Some(draft) = self.store.claim_due(self.account, now)? {
+            self.deliver(&draft, report).await?;
+        }
+        Ok(())
+    }
+
+    /// Sends one email. An error means "try again later", which is safe at any point:
+    /// the Gmail draft's ID is saved before sending, so a repeat checks what happened first.
+    async fn deliver(&self, draft: &LocalDraft, report: &impl Fn(Event)) -> Result<()> {
+        let name = if draft.content.subject.is_empty() { "(no subject)" } else { &draft.content.subject };
+        let stop = |state, note: String| {
+            self.store.stop_draft(draft.id, state, &note)?;
+            report(Event::Problem(format!("\"{name}\" needs attention in Drafts: {note}")));
+            Ok(())
+        };
+        let pending = match &draft.pending {
+            None => match self.prepare(draft).await {
+                Ok(pending) => {
+                    self.store.set_pending(draft.id, &pending)?;
+                    pending
+                }
+                Err(e @ (Error::Io(_) | Error::BadResponse(_))) => return stop(State::Failed, format!("Not sent. {e}")),
+                Err(e) if is_refusal(&e) => return stop(State::Failed, format!("Not sent. {e}")),
+                Err(e) => return Err(e),
+            },
+            Some(pending) => match self.what_happened(pending).await? {
+                Recovery::Retry => pending.clone(),
+                Recovery::Sent { .. } => return self.finish(draft, report),
+                Recovery::EditedElsewhere => {
+                    return stop(State::Unconfirmed, "Not sent. Its copy in Gmail's drafts was edited on another device, so check that one first.".into())
+                }
+                Recovery::Unconfirmed => {
+                    return stop(State::Unconfirmed, "Kite can't tell whether this was sent. Check Sent before sending it again.".into())
+                }
+            },
+        };
+        match self.gmail.send_draft(&pending.draft_id).await {
+            Ok(_) => self.finish(draft, report),
+            // Gone since it was created. The next try looks for the sent copy.
+            Err(e @ Error::NotFound) => Err(e),
+            Err(e) if is_refusal(&e) => {
+                // The words stay here; a leftover copy in Gmail would only confuse.
+                let _ = self.gmail.delete_draft(&pending.draft_id).await;
+                stop(State::Failed, format!("Not sent. {e}"))
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Gmail can take a moment to list a sent email, so "neither found" is checked a few times.
+    async fn what_happened(&self, pending: &send::PendingSend) -> Result<Recovery> {
+        for _ in 0..3 {
+            let answer = send::recover(&self.gmail, pending).await?;
+            if answer != Recovery::Unconfirmed {
+                return Ok(answer);
+            }
+            tokio::time::sleep(self.recheck).await;
+        }
+        Ok(Recovery::Unconfirmed)
+    }
+
+    fn finish(&self, draft: &LocalDraft, report: &impl Fn(Event)) -> Result<()> {
+        self.store.remove_draft(draft.id)?;
+        report(Event::Sent);
+        report(Event::Delivered);
+        Ok(())
+    }
+
+    async fn prepare(&self, draft: &LocalDraft) -> Result<send::PendingSend> {
+        let content = &draft.content;
+        let send_id = draft.send_id.clone().unwrap_or_else(send::new_send_id);
+        let original = match content.answers {
+            Some(id) => self.original_headers(id).await?,
+            None => None,
+        };
+        let mut files = vec![];
+        for file in &content.files {
+            files.push(match &file.source {
+                Source::Copy { path } => std::fs::read(path)?,
+                Source::Gmail { message, attachment } => self.gmail.attachment(message, attachment).await?,
+            });
+        }
+        let senders = self.store.aliases(self.account)?;
+        let name = senders.iter().find(|s| s.email.eq_ignore_ascii_case(&content.from)).map(|s| s.name.as_str()).unwrap_or_default();
+        let email = compose::build(content, name, &send_id, original.as_ref(), files)?;
+        send::prepare(&self.gmail, &email, &send_id, content.thread.as_deref()).await
+    }
+
+    async fn original_headers(&self, id: i64) -> Result<Option<Headers>> {
+        if let Some(headers) = self.store.headers(id)? {
+            return Ok(Some(headers));
+        }
+        let Some(gmail_id) = self.store.gmail_id(id)? else { return Ok(None) };
+        match self.gmail.message_headers(&gmail_id).await {
+            Ok(message) => {
+                let headers = Headers::from(&message);
+                self.store.set_headers(id, &headers)?;
+                Ok(Some(headers))
+            }
+            // Deleted meanwhile: Gmail still files the reply by its conversation.
+            Err(Error::NotFound) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}

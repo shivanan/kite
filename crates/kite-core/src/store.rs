@@ -4,7 +4,8 @@
 //! so opening a view reads only the rows it shows.
 
 use crate::gmail::{Label, MessageRef};
-use crate::mail::{File, Mail};
+use crate::gmail::Alias;
+use crate::mail::{addresses, File, Headers, Mail};
 use crate::Result;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Serialize;
@@ -43,6 +44,28 @@ CREATE VIRTUAL TABLE search USING fts5(subject, sender, recipients, body, conten
 PRAGMA user_version = 1;
 ";
 
+const SCHEMA_2: &str = "
+ALTER TABLE messages ADD COLUMN reply_to TEXT;
+-- NULL on mail downloaded before Kite kept these; fetched again when needed.
+ALTER TABLE messages ADD COLUMN message_id TEXT;
+ALTER TABLE messages ADD COLUMN refs TEXT;
+ALTER TABLE messages ADD COLUMN unsubscribe TEXT;
+ALTER TABLE messages ADD COLUMN one_click INTEGER NOT NULL DEFAULT 0;
+-- Label changes already shown here but not yet confirmed by Gmail, oldest first. Lists are JSON.
+CREATE TABLE changes(id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL, ids TEXT NOT NULL,
+  add_labels TEXT NOT NULL, remove_labels TEXT NOT NULL, requested_by TEXT NOT NULL);
+CREATE TABLE drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, account_id INTEGER NOT NULL, state TEXT NOT NULL, content TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '', send_id TEXT, pending TEXT, send_at INTEGER, requested_by TEXT, updated INTEGER NOT NULL);
+CREATE TABLE aliases(account_id INTEGER, email TEXT, name TEXT, signature TEXT, is_default INTEGER, PRIMARY KEY(account_id, email)) WITHOUT ROWID;
+CREATE TABLE people(addr TEXT PRIMARY KEY, name TEXT, received INTEGER NOT NULL DEFAULT 0, written INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+INSERT INTO people(addr, name, received) SELECT from_addr, max(from_name), count(*) FROM messages WHERE from_addr LIKE '%@%' GROUP BY from_addr;
+CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID;
+PRAGMA user_version = 2;
+";
+
+/// Kite's own label for muted conversations, kept in Gmail so every device agrees.
+pub const MUTED: &str = "Kite/Muted";
+
 /// Ranks: new mail, then the inbox, then everything else.
 pub const RANK_NEW: i64 = -1;
 pub const RANK_INBOX: i64 = 0;
@@ -73,6 +96,18 @@ pub struct ThreadRow {
     pub date: i64,
     pub unread: bool,
     pub count: i64,
+    pub starred: bool,
+    /// The last message this row knew about. Actions leave anything newer alone.
+    pub newest: i64,
+}
+
+/// Narrows a list.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Filter {
+    Unread,
+    Starred,
+    Important,
 }
 
 pub struct Thread {
@@ -93,6 +128,14 @@ pub struct StoredFile {
     pub account_id: i64,
     pub message_gmail_id: String,
     pub file: File,
+}
+
+/// An address you can send from.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Sender {
+    pub email: String,
+    pub name: String,
+    pub signature: String,
 }
 
 /// One change reported by Gmail, in the order it happened.
@@ -127,19 +170,21 @@ impl Store {
             Ok(db)
         };
         let mut writer = connect()?;
-        if writer.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 0 {
+        let version: i64 = writer.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        for upgrade in [SCHEMA, SCHEMA_2].iter().skip(version as usize) {
+            // Each upgrade happens completely or not at all.
             let tx = writer.transaction()?;
-            tx.execute_batch(SCHEMA)?;
+            tx.execute_batch(upgrade)?;
             tx.commit()?;
         }
         Ok(Self { reader: Mutex::new(connect()?), writer: Mutex::new(writer) })
     }
 
-    fn read(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn read(&self) -> MutexGuard<'_, Connection> {
         self.reader.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn write<T>(&self, work: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
+    pub(crate) fn write<T>(&self, work: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
         let mut db = self.writer.lock().unwrap_or_else(|e| e.into_inner());
         let tx = db.transaction()?;
         let result = work(&tx)?;
@@ -253,11 +298,18 @@ impl Store {
     pub fn save(&self, account: i64, mails: &[Mail]) -> Result<()> {
         self.write(|tx| {
             let mut touched = HashSet::new();
+            let muted = label_id(tx, account, MUTED)?;
             for mail in mails {
-                insert(tx, account, mail)?;
+                let is_new = find(tx, account, &mail.gmail_id)?.is_none();
+                let id = insert(tx, account, mail)?;
                 unqueue(tx, account, &mail.gmail_id)?;
+                if let Some(muted) = muted.as_ref().filter(|_| is_new) {
+                    crate::actions::keep_muted(tx, account, mail, id, muted)?;
+                }
                 touched.insert(mail.thread_id.clone());
             }
+            let ids = mails.iter().map(|m| m.gmail_id.clone()).collect();
+            crate::actions::overlay(tx, account, &ids)?;
             refresh_threads(tx, account, touched)
         })
     }
@@ -265,7 +317,7 @@ impl Store {
     /// Applies Gmail's changes and moves the sync position together, so a crash can't separate them.
     pub fn apply(&self, account: i64, changes: &[Change], cursor: &str) -> Result<()> {
         self.write(|tx| {
-            let mut touched = HashSet::new();
+            let (mut touched, mut ids) = (HashSet::new(), HashSet::new());
             for change in changes {
                 let (Change::Added(message) | Change::Deleted(message) | Change::Labels { message, .. }) = change;
                 let known = find(tx, account, &message.id)?;
@@ -286,8 +338,10 @@ impl Store {
                 }
                 if known.is_some() {
                     touched.insert(message.thread_id.clone());
+                    ids.insert(message.id.clone());
                 }
             }
+            crate::actions::overlay(tx, account, &ids)?;
             refresh_threads(tx, account, touched)?;
             set_cursor(tx, account, cursor)
         })
@@ -301,7 +355,7 @@ impl Store {
                 .prepare("SELECT id, gmail_id, thread_id FROM messages WHERE account_id=?")?
                 .query_map([account], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                 .collect::<rusqlite::Result<_>>()?;
-            let mut touched = HashSet::new();
+            let (mut touched, mut ids) = (HashSet::new(), HashSet::new());
             for (id, gmail_id, thread) in local {
                 if !exists.contains(gmail_id.as_str()) {
                     delete(tx, id)?;
@@ -313,8 +367,10 @@ impl Store {
                 if now != labels_of(tx, id)? {
                     set_message_labels(tx, id, now.iter())?;
                     touched.insert(thread);
+                    ids.insert(gmail_id);
                 }
             }
+            crate::actions::overlay(tx, account, &ids)?;
             tx.execute("DELETE FROM queue WHERE account_id=?", [account])?;
             enqueue(tx, account, &snapshot.messages, RANK_REST)?;
             if let Some(inbox) = snapshot.labels.get("INBOX") {
@@ -338,6 +394,131 @@ impl Store {
              WHERE {filter} l.label=?1 ORDER BY l.date DESC, l.thread_id LIMIT ?2"))?;
         let rows = query.query_map(params![label, limit as i64, account], thread_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Lists a place in the app: a label, or one of Kite's own views.
+    /// `keep` stays listed even if it no longer passes the filter, so reading an email doesn't make it vanish.
+    pub fn place(&self, account: Option<i64>, label: &str, filter: Option<Filter>, keep: Option<i64>, limit: usize) -> Result<Vec<ThreadRow>> {
+        if filter.is_none() && !matches!(label, "DONE" | "MUTED") {
+            return self.threads(account, label, limit);
+        }
+        let has = |l: &str| format!("EXISTS(SELECT 1 FROM thread_labels f WHERE f.thread_id=t.id AND f.label='{l}')");
+        let mut conditions = vec!["(?1 IS NULL OR l.account_id=?1)".to_string()];
+        let mut wanted = "?2".to_string();
+        match label {
+            // Archived: everything that isn't in the inbox and isn't only your own writing.
+            "DONE" => conditions.extend([format!("NOT {}", has("INBOX")),
+                "EXISTS(SELECT 1 FROM messages m WHERE m.account_id=t.account_id AND m.thread_id=t.gmail_id
+                 AND NOT EXISTS(SELECT 1 FROM message_labels o WHERE o.message_id=m.id AND o.label IN ('SENT','DRAFT','TRASH','SPAM')))".into()]),
+            "MUTED" => wanted = format!("(SELECT id FROM labels WHERE account_id=a.id AND name='{MUTED}')"),
+            _ => {}
+        }
+        if let Some(filter) = filter {
+            let label = match filter {
+                Filter::Unread => "UNREAD",
+                Filter::Starred => "STARRED",
+                Filter::Important => "IMPORTANT",
+            };
+            conditions.push(format!("({} OR t.id IS ?3)", has(label)));
+        } else {
+            conditions.push("(1 OR ?3)".into());
+        }
+        let source = if label == "MUTED" { "accounts a CROSS JOIN thread_labels l ON l.account_id=a.id" } else { "thread_labels l" };
+        let sql = format!("SELECT {ROW} FROM {source} CROSS JOIN threads t ON t.id=l.thread_id
+            WHERE l.label={wanted} AND {} AND ?2=?2 ORDER BY l.date DESC, l.thread_id LIMIT ?4", conditions.join(" AND "));
+        let label = if label == "DONE" { ALL_MAIL } else { label };
+        let db = self.read();
+        let mut query = db.prepare_cached(&sql)?;
+        let rows = query.query_map(params![account, label, keep, limit as i64], thread_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // People, addresses and settings
+
+    pub fn set_aliases(&self, account: i64, aliases: &[Alias]) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("DELETE FROM aliases WHERE account_id=?", [account])?;
+            // Gmail refuses to send from an address that isn't verified.
+            for a in aliases.iter().filter(|a| a.is_primary || a.verification_status == "accepted") {
+                let signature = crate::email_html::clean_outgoing(&a.signature);
+                tx.execute("INSERT OR REPLACE INTO aliases VALUES(?,?,?,?,?)",
+                    params![account, a.send_as_email.to_lowercase(), a.display_name, signature, a.is_default])?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Default first. Falls back to the account's own address before Gmail has been asked.
+    pub fn aliases(&self, account: i64) -> Result<Vec<Sender>> {
+        let db = self.read();
+        let mut query = db.prepare_cached("SELECT email, name, signature FROM aliases WHERE account_id=? ORDER BY is_default DESC, email")?;
+        let rows = query.query_map([account], |r| Ok(Sender { email: r.get(0)?, name: r.get(1)?, signature: r.get(2)? }))?;
+        let mut all: Vec<Sender> = rows.collect::<rusqlite::Result<_>>()?;
+        if all.is_empty() {
+            let email = db.query_row("SELECT email FROM accounts WHERE id=?", [account], |r| r.get(0))?;
+            all.push(Sender { email, ..Sender::default() });
+        }
+        Ok(all)
+    }
+
+    /// People matching what was typed, those you write to first.
+    pub fn people(&self, typed: &str) -> Result<Vec<String>> {
+        let db = self.read();
+        let pattern = format!("%{}%", typed.replace(['%', '_'], ""));
+        let mut query = db.prepare_cached(
+            "SELECT addr, name FROM people WHERE addr LIKE ?1 OR name LIKE ?1 ORDER BY written DESC, received DESC, addr LIMIT 8")?;
+        let rows = query.query_map([pattern], |r| {
+            let (addr, name): (String, String) = (r.get(0)?, r.get(1)?);
+            Ok(format_address(&name, &addr))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.read().query_row("SELECT value FROM settings WHERE key=?", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.write(|tx| Ok(tx.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", [key, value]).map(|_| ())?))
+    }
+
+    pub fn label_named(&self, account: i64, name: &str) -> Result<Option<String>> {
+        label_id(&self.read(), account, name)
+    }
+
+    pub fn add_label(&self, account: i64, label: &Label) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("INSERT OR REPLACE INTO labels VALUES(?,?,?,'user')", params![account, label.id, label.name])?;
+            Ok(())
+        })
+    }
+
+    pub fn gmail_id(&self, message: i64) -> Result<Option<String>> {
+        Ok(self.read().query_row("SELECT gmail_id FROM messages WHERE id=?", [message], |r| r.get(0)).optional()?)
+    }
+
+    /// `None` for mail downloaded before Kite kept these.
+    pub fn headers(&self, message: i64) -> Result<Option<Headers>> {
+        Ok(self
+            .read()
+            .query_row("SELECT reply_to, message_id, refs, unsubscribe, one_click FROM messages WHERE id=? AND message_id IS NOT NULL", [message], |r| {
+                Ok(Headers { reply_to: r.get(0)?, message_id: r.get(1)?, references: r.get(2)?, unsubscribe: r.get(3)?, one_click: r.get(4)? })
+            })
+            .optional()?)
+    }
+
+    /// Puts a message back to how the previous version stored it, for tests.
+    #[doc(hidden)]
+    pub fn write_headers_unknown(&self, message: i64) {
+        let _ = self.write(|tx| Ok(tx.execute("UPDATE messages SET message_id=NULL WHERE id=?", [message])?));
+    }
+
+    pub fn set_headers(&self, message: i64, h: &Headers) -> Result<()> {
+        self.write(|tx| {
+            tx.execute("UPDATE messages SET reply_to=?, message_id=?, refs=?, unsubscribe=?, one_click=? WHERE id=?",
+                params![h.reply_to, h.message_id, h.references, h.unsubscribe, h.one_click, message])?;
+            Ok(())
+        })
     }
 
     pub fn thread(&self, id: i64) -> Result<Option<Thread>> {
@@ -459,7 +640,9 @@ impl Store {
     }
 }
 
-const ROW: &str = "t.id, t.account_id, t.senders, t.subject, t.snippet, t.date, t.unread, t.count";
+const ROW: &str = "t.id, t.account_id, t.senders, t.subject, t.snippet, t.date, t.unread, t.count,
+    EXISTS(SELECT 1 FROM thread_labels s WHERE s.thread_id=t.id AND s.label='STARRED'),
+    (SELECT max(n.id) FROM messages n WHERE n.account_id=t.account_id AND n.thread_id=t.gmail_id)";
 
 fn thread_row(r: &rusqlite::Row) -> rusqlite::Result<ThreadRow> {
     Ok(ThreadRow {
@@ -471,6 +654,8 @@ fn thread_row(r: &rusqlite::Row) -> rusqlite::Result<ThreadRow> {
         date: r.get(5)?,
         unread: r.get(6)?,
         count: r.get(7)?,
+        starred: r.get(8)?,
+        newest: r.get::<_, Option<i64>>(9)?.unwrap_or(0),
     })
 }
 
@@ -482,7 +667,39 @@ fn hidden(labels: &[String]) -> bool {
     labels.iter().any(|l| l == "TRASH" || l == "SPAM")
 }
 
-fn find(db: &Connection, account: i64, gmail_id: &str) -> Result<Option<i64>> {
+pub(crate) fn label_id(db: &Connection, account: i64, name: &str) -> Result<Option<String>> {
+    let mut query = db.prepare_cached("SELECT id FROM labels WHERE account_id=? AND name=? COLLATE NOCASE")?;
+    Ok(query.query_row(params![account, name], |r| r.get(0)).optional()?)
+}
+
+/// `Ann Lee <ann@x.test>`, with quotes when the name needs them.
+pub fn format_address(name: &str, addr: &str) -> String {
+    if name.is_empty() || name == addr {
+        addr.into()
+    } else if name.chars().all(|c| c.is_alphanumeric() || " -'.".contains(c)) {
+        format!("{name} <{addr}>")
+    } else {
+        format!("\"{}\" <{addr}>", name.replace(['"', '\\'], ""))
+    }
+}
+
+/// Remembers who writes to you and whom you write to.
+fn remember_people(tx: &Transaction, mail: &Mail) -> Result<()> {
+    let sent = mail.labels.iter().any(|l| l == "SENT");
+    if mail.labels.iter().any(|l| l == "SPAM" || l == "DRAFT") {
+        return Ok(());
+    }
+    let people = if sent { addresses(&mail.to) } else { vec![(mail.from_name.clone(), mail.from_addr.clone())] };
+    for (name, addr) in people.iter().filter(|(_, addr)| addr.contains('@')) {
+        tx.prepare_cached(
+            "INSERT INTO people VALUES(?1,?2,?3,?4) ON CONFLICT DO UPDATE SET received=received+?3, written=written+?4,
+             name=CASE WHEN name='' OR name=addr THEN excluded.name ELSE name END")?
+            .execute(params![addr, name, !sent as i64, sent as i64])?;
+    }
+    Ok(())
+}
+
+pub(crate) fn find(db: &Connection, account: i64, gmail_id: &str) -> Result<Option<i64>> {
     let mut query = db.prepare_cached("SELECT id FROM messages WHERE account_id=? AND gmail_id=?")?;
     Ok(query.query_row(params![account, gmail_id], |r| r.get(0)).optional()?)
 }
@@ -511,13 +728,13 @@ fn unqueue(tx: &Transaction, account: i64, gmail_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn labels_of(db: &Connection, message: i64) -> Result<HashSet<String>> {
+pub(crate) fn labels_of(db: &Connection, message: i64) -> Result<HashSet<String>> {
     let mut query = db.prepare_cached("SELECT label FROM message_labels WHERE message_id=?")?;
     let rows = query.query_map([message], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn add_label(tx: &Transaction, message: i64, label: &str) -> Result<()> {
+pub(crate) fn add_label(tx: &Transaction, message: i64, label: &str) -> Result<()> {
     tx.prepare_cached("INSERT OR IGNORE INTO message_labels VALUES(?,?)")?.execute(params![message, label])?;
     Ok(())
 }
@@ -530,17 +747,19 @@ fn set_message_labels<'a>(tx: &Transaction, message: i64, labels: impl Iterator<
     Ok(())
 }
 
-fn insert(tx: &Transaction, account: i64, mail: &Mail) -> Result<()> {
+fn insert(tx: &Transaction, account: i64, mail: &Mail) -> Result<i64> {
     if let Some(id) = find(tx, account, &mail.gmail_id)? {
         // Gmail never changes a message's content, only its labels.
-        return set_message_labels(tx, id, mail.labels.iter());
+        set_message_labels(tx, id, mail.labels.iter())?;
+        return Ok(id);
     }
     let mut id = mail.date.clamp(0, 9_000_000_000_000) * 1000;
     while tx.prepare_cached("SELECT 1 FROM messages WHERE id=?")?.exists([id])? {
         id += 1;
     }
-    tx.prepare_cached("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?)")?.execute(params![
-        id, account, mail.gmail_id, mail.thread_id, mail.date, mail.from_name, mail.from_addr, mail.to, mail.subject, mail.snippet
+    tx.prepare_cached("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![
+        id, account, mail.gmail_id, mail.thread_id, mail.date, mail.from_name, mail.from_addr, mail.to, mail.subject, mail.snippet,
+        mail.headers.reply_to, mail.headers.message_id, mail.headers.references, mail.headers.unsubscribe, mail.headers.one_click
     ])?;
     tx.prepare_cached("INSERT INTO bodies VALUES(?,?,?)")?.execute(params![id, mail.html, mail.text])?;
     tx.prepare_cached("INSERT INTO search(rowid, subject, sender, recipients, body) VALUES(?,?,?,?,?)")?.execute(params![
@@ -550,7 +769,9 @@ fn insert(tx: &Transaction, account: i64, mail: &Mail) -> Result<()> {
         tx.prepare_cached("INSERT INTO files(message_id, attachment_id, name, mime, size, content_id) VALUES(?,?,?,?,?,?)")?
             .execute(params![id, f.attachment_id, f.name, f.mime, f.size, f.content_id])?;
     }
-    set_message_labels(tx, id, mail.labels.iter())
+    set_message_labels(tx, id, mail.labels.iter())?;
+    remember_people(tx, mail)?;
+    Ok(id)
 }
 
 fn delete(tx: &Transaction, id: i64) -> Result<()> {
@@ -567,7 +788,7 @@ fn delete(tx: &Transaction, id: i64) -> Result<()> {
 }
 
 /// Recomputes what the lists show for these threads.
-fn refresh_threads(tx: &Transaction, account: i64, threads: HashSet<String>) -> Result<()> {
+pub(crate) fn refresh_threads(tx: &Transaction, account: i64, threads: HashSet<String>) -> Result<()> {
     let me: String = tx.prepare_cached("SELECT email FROM accounts WHERE id=?")?.query_row([account], |r| r.get(0))?;
     for thread in threads {
         refresh_thread(tx, account, &me, &thread)?;

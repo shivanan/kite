@@ -19,6 +19,31 @@ pub struct Mail {
     /// Plain text: shown when there is no HTML, and always searched.
     pub text: String,
     pub files: Vec<File>,
+    pub headers: Headers,
+}
+
+/// What replying, threading and unsubscribing need.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Headers {
+    pub reply_to: String,
+    pub message_id: String,
+    pub references: String,
+    pub unsubscribe: String,
+    /// The sender accepts a plain web request to unsubscribe (RFC 8058).
+    pub one_click: bool,
+}
+
+impl From<&Message> for Headers {
+    fn from(message: &Message) -> Self {
+        let header = |name| message.header(name).unwrap_or_default().to_string();
+        Headers {
+            reply_to: header("Reply-To"),
+            message_id: header("Message-ID"),
+            references: header("References"),
+            unsubscribe: header("List-Unsubscribe"),
+            one_click: header("List-Unsubscribe-Post").to_lowercase().contains("list-unsubscribe=one-click"),
+        }
+    }
 }
 
 /// An attachment or embedded image. Only described here; the content stays in Gmail.
@@ -48,6 +73,7 @@ impl From<Message> for Mail {
             _ => text.join("\n"),
         };
         Mail {
+            headers: Headers::from(&message),
             date: message.internal_date.parse().unwrap_or(0),
             snippet: unescape(&message.snippet),
             gmail_id: message.id,
@@ -103,6 +129,41 @@ pub fn split_address(from: &str) -> (String, String) {
         }
         None => (from.trim().into(), from.trim().to_lowercase()),
     }
+}
+
+/// Splits `Ann <a@x>, "Lee, Bo" <b@x>` into names and addresses. Entries without an `@` are dropped.
+pub fn addresses(list: &str) -> Vec<(String, String)> {
+    let (mut parts, mut current, mut quoted, mut angle) = (vec![], String::new(), false, false);
+    for c in list.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            '<' if !quoted => angle = true,
+            '>' if !quoted => angle = false,
+            _ => {}
+        }
+        if matches!(c, ',' | ';') && !quoted && !angle {
+            parts.push(std::mem::take(&mut current));
+        } else {
+            current.push(c);
+        }
+    }
+    parts.push(current);
+    parts.iter().map(|p| split_address(p)).filter(|(_, addr)| addr.contains('@')).collect()
+}
+
+/// Readable plain text for the copy of an email that has no formatting.
+pub fn html_to_lines(html: &str) -> String {
+    let mut marked = html.replace(['\r', '\n'], " ");
+    for end in ["<br>", "<br/>", "<br />", "</p>", "</div>", "</li>", "</tr>", "</blockquote>"] {
+        marked = marked.replace(end, &format!("{end}\u{1}"));
+    }
+    let clean = ammonia::Builder::empty().clean_content_tags(["script", "style", "title"].into()).clean(&marked).to_string();
+    let lines: Vec<_> = unescape(&clean).split('\u{1}').map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).collect();
+    let mut text = lines.join("\n");
+    while text.contains("\n\n\n") {
+        text = text.replace("\n\n\n", "\n\n");
+    }
+    text.trim().to_string()
 }
 
 fn html_to_text(html: &str) -> String {
@@ -162,6 +223,18 @@ mod tests {
         let mail = parse(json!({"mimeType": "text/html",
             "body": data("<style>.x{}</style><table><tr><td>Invoice</td><td>42 &amp; more</td></tr></table>")}));
         assert_eq!(mail.text, "Invoice 42 & more");
+    }
+
+    #[test]
+    fn address_lists_split_outside_quotes() {
+        let all = addresses("\"Lee, Ann\" <Ann@X.test>, bo@x.test; undisclosed-recipients:;, Cy <c@x.test>");
+        let expected = [("Lee, Ann", "ann@x.test"), ("bo@x.test", "bo@x.test"), ("Cy", "c@x.test")];
+        assert_eq!(all, expected.map(|(n, a)| (n.to_string(), a.to_string())));
+    }
+
+    #[test]
+    fn plain_copies_keep_their_lines() {
+        assert_eq!(html_to_lines("<div>Hi</div><div><br></div><p>a &amp; b</p><ul><li>x</li><li>y</li></ul>"), "Hi\n\na & b\nx\ny");
     }
 
     #[test]

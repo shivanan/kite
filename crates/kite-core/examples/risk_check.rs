@@ -70,7 +70,7 @@ async fn send_check(email: &str) -> Outcome {
          {SEND_ID_HEADER}: {send_id}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n\
          Kite sent this to check that it can recognise its own sent mail.\r\n"
     );
-    let pending = send::prepare(&gmail, mail.as_bytes(), &send_id).await?;
+    let pending = send::prepare(&gmail, mail.as_bytes(), &send_id, None).await?;
     report("before sending, an unchanged draft is safe to retry", send::recover(&gmail, &pending).await? == Recovery::Retry);
 
     // Drop the reply, as if the connection was lost right after Gmail accepted it.

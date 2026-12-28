@@ -13,6 +13,8 @@ const STYLE: &str = "body{font:14px/1.5 -apple-system,sans-serif;margin:0;overfl
     summary::-webkit-details-marker{display:none}summary b{white-space:nowrap}\
     summary i{flex:1;font-style:normal;color:#777;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}\
     summary time{color:#777;white-space:nowrap}details[open] summary i.s,details:not([open]) summary i.t{display:none}\
+    .kite-head{display:none;padding:0 20px 8px;color:#777}.kite-heads .kite-head{display:block}\
+    .kite-link{outline:3px solid #1f5fd0;outline-offset:2px}summary:focus{outline:none}.kite-now>summary{box-shadow:inset 3px 0 #1f5fd0}\
     .kite-mail{padding:4px 20px 24px;contain:paint;overflow-x:auto}.kite-mail img{max-width:100%}\
     .kite-text{white-space:pre-wrap}";
 
@@ -55,8 +57,22 @@ fn embedded(messages: &[StoredMail]) -> Vec<Vec<(String, String)>> {
 
 /// A page showing a conversation, oldest first. Read messages before the last one start folded.
 pub fn thread_page(messages: &[StoredMail], show_images: bool) -> String {
+    build_page(messages, show_images, false)
+}
+
+/// The same, with every message open, for printing.
+pub fn print_page(messages: &[StoredMail], show_images: bool) -> String {
+    build_page(messages, show_images, true)
+}
+
+/// The signature and quoted email below a draft.
+pub fn preview_page(html: &str) -> String {
+    page(&format!("<div class=\"kite-mail\" id=\"kite-0\">{}</div>", sanitise(html, 0, &[])), false)
+}
+
+fn build_page(messages: &[StoredMail], show_images: bool, all_open: bool) -> String {
     let images = embedded(messages);
-    let part = |i: usize| message_html(i, &messages[i], i + 1 == messages.len(), &images[i]);
+    let part = |i: usize| message_html(i, &messages[i], all_open || i + 1 == messages.len(), &images[i]);
     // Cleaning is slow and long conversations quote themselves over and over, so share it out.
     // Workers take the newest first, because those are the longest.
     let next = AtomicUsize::new(0);
@@ -89,8 +105,9 @@ fn message_html(i: usize, m: &StoredMail, last: bool, images: &[(String, String)
     };
     format!(
         "<details{open}><summary><b title=\"{}\">{}</b><i class=\"s\">{}</i><i class=\"t\">to {}</i><time>{}</time></summary>\
-         <div class=\"kite-mail\" id=\"kite-{i}\">{content}</div></details>",
-        text(&m.mail.from_addr), text(&m.mail.from_name), text(&m.mail.snippet), text(&m.mail.to), when(m.mail.date))
+         <div class=\"kite-head\">From: {} &lt;{}&gt;<br>To: {}</div><div class=\"kite-mail\" id=\"kite-{i}\">{content}</div></details>",
+        text(&m.mail.from_addr), text(&m.mail.from_name), text(&m.mail.snippet), text(&m.mail.to), when(m.mail.date),
+        text(&m.mail.from_name), text(&m.mail.from_addr), text(&m.mail.to))
 }
 
 fn page(body: &str, show_images: bool) -> String {
@@ -105,6 +122,21 @@ fn page(body: &str, show_images: bool) -> String {
 pub fn has_remote_images(html: &str) -> bool {
     let html = html.to_ascii_lowercase();
     ["src=\"http", "src='http", "src=http", "src=\"//", "url(", "background=\"http"].iter().any(|s| html.contains(s))
+}
+
+/// Cleans HTML that will be sent: what you typed or pasted, your signature, or the email you're quoting.
+pub fn clean_outgoing(html: &str) -> String {
+    ammonia::Builder::default()
+        .url_schemes(HashSet::from(["http", "https", "mailto", "cid"]))
+        .add_generic_attributes(["style", "align", "valign", "bgcolor", "width", "height"])
+        .add_tag_attributes("div", ["class"])
+        .add_clean_content_tags(["title"])
+        .add_tags(["font"])
+        .add_tag_attributes("font", ["color", "face", "size"])
+        .add_tag_attributes("table", ["cellpadding", "cellspacing", "border"])
+        .link_rel(None)
+        .clean(html)
+        .to_string()
 }
 
 fn sanitise(untrusted: &str, number: usize, images: &[(String, String)]) -> String {
@@ -129,7 +161,7 @@ fn sanitise(untrusted: &str, number: usize, images: &[(String, String)]) -> Stri
 }
 
 /// `2026-12-28 14:05` in local time.
-fn when(ms: i64) -> String {
+pub(crate) fn when(ms: i64) -> String {
     let seconds: libc::time_t = ms / 1000;
     // SAFETY: both pointers are valid for the call, and an all-zero `tm` is a valid value.
     let t = unsafe {
