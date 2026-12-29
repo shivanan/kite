@@ -62,7 +62,7 @@ impl Control {
         Duration::from_secs(if self.in_use.load(Ordering::Relaxed) { 15 } else { 60 })
     }
 
-    async fn pause(&self, time: Duration) {
+    pub(crate) async fn pause(&self, time: Duration) {
         let _ = tokio::time::timeout(time, self.wake.notified()).await;
     }
 }

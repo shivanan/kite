@@ -12,15 +12,22 @@ pub enum Error {
     Login(String),
     #[error("Google login timed out waiting for the browser.")]
     LoginTimedOut,
-    #[error("Gmail rate limit reached.")]
+    #[error("Google asked Kite to slow down.")]
     RateLimited,
     /// Something you entered can't be used. Says why.
     #[error("{0}")]
     Unusable(&'static str),
     #[error("Not found in Gmail.")]
     NotFound,
-    #[error("Gmail rejected the access token.")]
+    #[error("Google rejected the access token.")]
     Unauthorized,
+    /// Google no longer knows what changed since the last look, so everything has to be read again.
+    #[error("Google has forgotten where Kite had read up to.")]
+    Forgotten,
+    #[error("Kite wasn't given permission for this. Sign in again and leave every box ticked.")]
+    NotAllowed,
+    #[error("The Google Calendar API is turned off for this Google Cloud project. Turn it on at console.cloud.google.com, then wait a few minutes.")]
+    TurnedOff,
     #[error("The server answered {status}: {reason}")]
     Api { status: u16, reason: String },
     #[error("Could not reach Google: {0}")]

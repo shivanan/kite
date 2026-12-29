@@ -1,35 +1,31 @@
 //! The small part of the Gmail API that Kite uses.
 
-use crate::oauth::{self, Credentials};
+use crate::google::Google;
+use crate::oauth::Credentials;
 use crate::quota::Quota;
 use crate::{Error, Result};
 use base64::alphabet;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, URL_SAFE};
 use base64::engine::DecodePaddingMode;
 use base64::Engine;
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::Deserialize;
 use serde_json::json;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
+use std::time::Duration;
 
 pub const API: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 
 /// Emails from this size use the upload address, which is made for them.
 const LARGE_EMAIL: usize = 2_000_000;
 
+/// Asks Google through [`Google`], which signs in, retries and keeps to the limits.
 #[derive(Clone)]
-pub struct Gmail {
-    http: reqwest::Client,
-    base: String,
-    auth: Arc<Auth>,
-    quota: Arc<Quota>,
-    background: bool,
-}
+pub struct Gmail(Google);
 
-enum Auth {
-    Fixed(String),
-    Login { credentials: Credentials, current: Mutex<Option<(String, Instant)>> },
+impl std::ops::Deref for Gmail {
+    type Target = Google;
+    fn deref(&self) -> &Google {
+        &self.0
+    }
 }
 
 /// Units each call costs, from Google's quota page (checked December 2026).
@@ -196,26 +192,21 @@ struct Thread {
 impl Gmail {
     /// Uses one access token until it expires.
     pub fn new(base: &str, access_token: &str) -> Result<Self> {
-        Self::build(base, Auth::Fixed(access_token.into()))
+        Ok(Self(Google::new(base, access_token, Quota::gmail())?))
     }
 
     /// Stays signed in by fetching new access tokens when needed.
     pub fn signed_in(base: &str, credentials: Credentials) -> Result<Self> {
-        Self::build(base, Auth::Login { credentials, current: Mutex::new(None) })
-    }
-
-    fn build(base: &str, auth: Auth) -> Result<Self> {
-        let http = reqwest::Client::builder().timeout(Duration::from_secs(30)).build()?;
-        Ok(Self { http, base: base.into(), auth: Arc::new(auth), quota: Arc::new(Quota::gmail()), background: false })
+        Ok(Self(Google::signed_in(base, credentials, Quota::gmail())?))
     }
 
     pub fn with_quota(self, quota: Quota) -> Self {
-        Self { quota: Arc::new(quota), ..self }
+        Self(self.0.with_quota(quota))
     }
 
     /// The same account and allowance, but gives way to anything the user is waiting for.
     pub fn in_background(&self) -> Self {
-        Self { background: true, ..self.clone() }
+        Self(self.0.in_background())
     }
 
     pub async fn labels(&self) -> Result<Vec<Label>> {
@@ -386,82 +377,7 @@ impl Gmail {
         self.call(cost::MESSAGE, request.query(&[("format", "metadata")])).await
     }
 
-    fn url(&self, path: &str) -> String {
-        format!("{}/{path}", self.base)
-    }
-
     fn upload_url(&self, path: &str) -> String {
         self.url(path).replacen("/gmail/v1/", "/upload/gmail/v1/", 1)
-    }
-
-    async fn call<T: DeserializeOwned>(&self, units: u32, request: reqwest::RequestBuilder) -> Result<T> {
-        Ok(self.request(units, request).await?.json().await?)
-    }
-
-    async fn request(&self, units: u32, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
-        let mut rejected = None;
-        loop {
-            // Refused calls count against the quota too.
-            self.quota.spend(units, self.background).await;
-            let token = self.token(rejected.as_deref()).await?;
-            let attempt = request.try_clone().expect("Kite never streams request bodies");
-            let response = attempt.bearer_auth(&token).send().await?;
-            let status = response.status().as_u16();
-            if response.status().is_success() {
-                return Ok(response);
-            }
-            // Gmail did nothing with a 401, so one retry with a new token is safe even for sending.
-            if status == 401 && rejected.is_none() && matches!(*self.auth, Auth::Login { .. }) {
-                rejected = Some(token);
-                continue;
-            }
-            let body: serde_json::Value = response.json().await.unwrap_or_default();
-            return Err(api_error(status, &body));
-        }
-    }
-
-    async fn token(&self, rejected: Option<&str>) -> Result<String> {
-        let (credentials, current) = match &*self.auth {
-            Auth::Fixed(token) => return Ok(token.clone()),
-            Auth::Login { credentials, current } => (credentials, current),
-        };
-        let mut current = current.lock().await;
-        if let Some((token, expires)) = &*current {
-            if Instant::now() < *expires && rejected != Some(token) {
-                return Ok(token.clone());
-            }
-        }
-        let fresh = oauth::refresh(credentials).await?;
-        let lifetime = Duration::from_secs(fresh.expires_in.saturating_sub(60));
-        *current = Some((fresh.access_token.clone(), Instant::now() + lifetime));
-        Ok(fresh.access_token)
-    }
-}
-
-fn api_error(status: u16, body: &serde_json::Value) -> Error {
-    let reason = body["error"]["errors"][0]["reason"]
-        .as_str()
-        .or_else(|| body["error"]["status"].as_str())
-        .unwrap_or("unknown");
-    match (status, reason) {
-        (401, _) => Error::Unauthorized,
-        (404, _) => Error::NotFound,
-        (429, _) | (403, "rateLimitExceeded" | "userRateLimitExceeded") => Error::RateLimited,
-        (403, "domainPolicy") => Error::BlockedByAdmin,
-        _ => Error::Api { status, reason: reason.to_string() },
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn errors_get_names() {
-        let body = |r: &str| json!({"error": {"errors": [{"reason": r}]}});
-        assert!(matches!(api_error(403, &body("userRateLimitExceeded")), Error::RateLimited));
-        assert!(matches!(api_error(403, &body("domainPolicy")), Error::BlockedByAdmin));
-        assert!(matches!(api_error(403, &body("forbidden")), Error::Api { status: 403, .. }));
-        assert!(matches!(api_error(404, &json!(null)), Error::NotFound));
     }
 }

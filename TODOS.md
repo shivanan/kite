@@ -16,7 +16,10 @@ Redesign (see [the spec](docs/design/HANDOFF.md)):
 - Drive links are named after their text in the email, since Kite can't ask Drive.
 
 Calendar:
-- It shows sample events only (`KITE_DEMO`). Reading Google Calendar, then adding, changing and deleting events, come next.
+- It only reads. Adding, changing and deleting events come next.
+- Reading has only been tested against a made-up Google Calendar. The real one comes after 5 January 2027.
+- Once the login test has passed, delete `test_is_over` in `logins.rs` and what uses it.
+- There is no way to disconnect a calendar except removing the account.
 - Not planned yet: adding Google Meet links, moving events between accounts, making or sharing whole calendars, rooms, tasks, guests' free times, booking pages, calendars that aren't Google's, searching events.
 
 Needed during version 1:

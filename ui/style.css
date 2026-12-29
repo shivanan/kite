@@ -153,7 +153,11 @@ button:is(.k-btn-primary, #send, #confirm-yes):hover { background: var(--accent-
 .cal-card-foot > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-none { padding: var(--space-8) var(--space-6); color: var(--ink-muted); }
 .cal-none h2 { margin: 0 0 var(--space-1); font: var(--type-title); color: var(--ink); }
-.cal-none p { margin: 0; }
+.cal-none p { max-width: 460px; margin: 0; }
+.cal-none .cal-connect { display: flex; margin: var(--space-3) 0 0; }
+.cal-note { margin: 0; padding: var(--space-1) var(--space-2); font: var(--type-meta); font-weight: 400; color: var(--ink-muted); overflow-wrap: anywhere; }
+.cal-note.is-bad { color: var(--danger); }
+#cal-list .cal-connect { margin: var(--space-1) var(--space-2); }
 
 /* Conversation */
 #conversation { display: grid; grid-template: var(--toolbar) minmax(0, 1fr) / 76px minmax(0, 1fr) auto; }

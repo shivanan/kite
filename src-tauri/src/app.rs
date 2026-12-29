@@ -2,7 +2,9 @@
 
 use kite_core::attachments::{self, Listed};
 use kite_core::email_html::{self, counts, has_remote_images, is_image, thread_page, View};
+use kite_core::calendar_sync::{self, CalendarSyncer};
 use kite_core::gmail::{Gmail, API};
+use kite_core::google_calendar::{self, GoogleCalendar};
 use kite_core::oauth::{self, OAuthClient};
 use crate::act::{now, Undo};
 use kite_core::outbox::{self, Outbox};
@@ -35,6 +37,9 @@ pub struct App {
     pub status: Mutex<HashMap<i64, Status>>,
     /// When each account last matched Gmail.
     pub checked: Mutex<HashMap<i64, i64>>,
+    /// The syncs of connected calendars, apart from the mail so that neither can stop the other.
+    calendars: Mutex<HashMap<i64, RunningCalendar>>,
+    pub calendar_status: Mutex<HashMap<i64, Status>>,
     /// The sync problem already in the activity list, so each is listed once.
     noted: Mutex<HashMap<i64, String>>,
     /// Something to say once the window is ready.
@@ -49,6 +54,8 @@ pub struct App {
     pub actions: String,
     pub symbols: HashMap<&'static str, String>,
 }
+
+type RunningCalendar = (Arc<Control>, tauri::async_runtime::JoinHandle<()>);
 
 struct Running {
     syncer: Syncer,
@@ -72,6 +79,8 @@ impl App {
             running: Mutex::default(),
             status: Mutex::default(),
             checked: Mutex::default(),
+            calendars: Mutex::default(),
+            calendar_status: Mutex::default(),
             noted: Mutex::default(),
             note: Mutex::default(),
             images: Mutex::default(),
@@ -92,6 +101,7 @@ impl App {
 
     pub fn wake_syncs(&self) {
         self.running.lock().unwrap().values().for_each(|r| r.control.wake.notify_one());
+        self.calendars.lock().unwrap().values().for_each(|(control, _)| control.wake.notify_one());
     }
 
     /// Checks for mail more often while the window is in front.
@@ -102,6 +112,12 @@ impl App {
             if in_use {
                 r.control.wake.notify_one();
                 r.outbox_wake.notify_one();
+            }
+        }
+        for (control, _) in self.calendars.lock().unwrap().values() {
+            control.in_use.store(in_use, Ordering::Relaxed);
+            if in_use {
+                control.wake.notify_one();
             }
         }
     }
@@ -130,7 +146,7 @@ impl App {
 
     /// Reads the login from the Keychain and starts syncing, replacing any earlier sync.
     pub fn start(&self, handle: &AppHandle, account: &Account) {
-        let gmail = keychain::load(&account.email).and_then(|c| Gmail::signed_in(API, c));
+        let gmail = keychain::load(keychain::MAIL, &account.email).and_then(|c| Gmail::signed_in(API, c));
         let gmail = match gmail {
             Ok(gmail) => gmail,
             Err(e) => return self.set_status(handle, account.id, Status::Stopped { reason: e.to_string() }),
@@ -173,6 +189,44 @@ impl App {
 }
 
 impl App {
+    fn set_calendar_status(&self, handle: &AppHandle, account: i64, status: Status) {
+        let before = self.calendar_status.lock().unwrap().insert(account, status.clone());
+        if before.as_ref() == Some(&status) {
+            return;
+        }
+        if let Status::Retrying { reason } | Status::Stopped { reason } = &status {
+            let _ = self.store.log(Some(account), "kite", "Could not sync the calendar", Some(reason));
+        }
+        let _ = handle.emit("calendar-changed", ());
+    }
+
+    /// Starts syncing an account's calendar if it was connected, replacing any earlier sync.
+    pub fn start_calendar(&self, handle: &AppHandle, account: &Account) {
+        match self.store.calendar_places(account.id) {
+            Ok(places) if !places.is_empty() => {}
+            Ok(_) => return,
+            Err(e) => return self.set_calendar_status(handle, account.id, Status::Stopped { reason: e.to_string() }),
+        }
+        let google = keychain::load(keychain::CALENDAR, &account.email).and_then(|c| GoogleCalendar::signed_in(google_calendar::API, c));
+        let google = match google {
+            Ok(google) => google,
+            Err(e) => return self.set_calendar_status(handle, account.id, Status::Stopped { reason: e.to_string() }),
+        };
+        let control = Arc::new(Control::default());
+        control.in_use.store(self.in_use.load(Ordering::Relaxed), Ordering::Relaxed);
+        let (id, reporter) = (account.id, handle.clone());
+        let syncer = CalendarSyncer::new(self.store.clone(), id, google);
+        let task = tauri::async_runtime::spawn(syncer.run(control.clone(), move |event| match event {
+            calendar_sync::Event::Status(status) => reporter.state::<App>().set_calendar_status(&reporter, id, status),
+            calendar_sync::Event::Changed => {
+                let _ = reporter.emit("calendar-changed", ());
+            }
+        }));
+        if let Some((_, old)) = self.calendars.lock().unwrap().insert(id, (control, task)) {
+            old.abort();
+        }
+    }
+
     /// Stops an account's sync and outbox, and waits until neither can write any more.
     pub async fn stop(&self, account: i64) {
         let running = self.running.lock().unwrap().remove(&account);
@@ -180,6 +234,12 @@ impl App {
             task.abort();
             let _ = task.await;
         }
+        let calendar = self.calendars.lock().unwrap().remove(&account);
+        if let Some((_, task)) = calendar {
+            task.abort();
+            let _ = task.await;
+        }
+        self.calendar_status.lock().unwrap().remove(&account);
         self.status.lock().unwrap().remove(&account);
         self.checked.lock().unwrap().remove(&account);
         self.noted.lock().unwrap().remove(&account);
@@ -194,7 +254,10 @@ pub fn start_all(handle: AppHandle) {
     std::thread::spawn(move || {
         let app = handle.state::<App>();
         match app.store.accounts() {
-            Ok(accounts) => accounts.iter().for_each(|a| app.start(&handle, a)),
+            Ok(accounts) => {
+                accounts.iter().for_each(|a| app.start(&handle, a));
+                accounts.iter().for_each(|a| app.start_calendar(&handle, a));
+            }
             Err(e) => eprintln!("could not read the accounts: {e}"),
         }
     });
@@ -265,7 +328,7 @@ pub fn connect(handle: AppHandle, app: State<App>, email: String) -> Answer<()> 
     if app.sample {
         return Err("Sample mode never connects to Gmail.".into());
     }
-    keychain::load(&email).map_err(text)?;
+    keychain::load(keychain::MAIL, &email).map_err(text)?;
     let id = app.store.add_account(&email).map_err(text)?;
     let _ = app.store.log(Some(id), "user", "Connected the account", None);
     app.start(&handle, &Account { id, email });
@@ -280,10 +343,10 @@ pub async fn sign_in(handle: AppHandle, app: State<'_, App>, client_file: Option
     }
     let client = match (client_file, same_as) {
         (Some(file), _) => OAuthClient::from_google_json(&file).map_err(text)?,
-        (None, Some(email)) => keychain::load(&email).map_err(text)?.client,
+        (None, Some(email)) => keychain::load(keychain::MAIL, &email).map_err(text)?.client,
         (None, None) => return Err("Choose the client file from Google Cloud first.".into()),
     };
-    let (credentials, token) = oauth::login(&client, |url| open::that_detached(url)).await.map_err(text)?;
+    let (credentials, token) = oauth::login(&client, oauth::MAIL, None, |url| open::that_detached(url)).await.map_err(text)?;
     let gmail = Gmail::new(API, &token.access_token).map_err(text)?;
     let email = gmail.profile().await.map_err(text)?.email_address;
     logins::save(&email, &credentials).map_err(text)?;

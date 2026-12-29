@@ -16,6 +16,8 @@ pub struct AccountHealth {
     status: Option<Status>,
     checked: Option<i64>,
     counts: Counts,
+    /// `None` if its calendar isn't connected.
+    calendar: Option<Status>,
 }
 
 #[derive(Serialize)]
@@ -40,6 +42,7 @@ pub fn overview(app: State<App>) -> Answer<Overview> {
             status: app.status.lock().unwrap().get(&a.id).cloned(),
             checked: app.checked.lock().unwrap().get(&a.id).copied(),
             counts: app.store.counts(a.id).map_err(text)?,
+            calendar: app.calendar_status.lock().unwrap().get(&a.id).cloned(),
             id: a.id,
             email: a.email,
         });

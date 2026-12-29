@@ -10,7 +10,9 @@ use tokio::net::{TcpListener, TcpStream};
 use url::Url;
 
 /// Read, label, draft and send. Excludes permanent deletion.
-pub const SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify";
+pub const MAIL: &[&str] = &["https://www.googleapis.com/auth/gmail.modify"];
+/// See which calendars there are, and see and change what is on them. Excludes sharing and deleting whole calendars.
+pub const CALENDAR: &[&str] = &["https://www.googleapis.com/auth/calendar.calendarlist.readonly", "https://www.googleapis.com/auth/calendar.events"];
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -49,6 +51,15 @@ pub struct AccessToken {
     pub refresh_token: Option<String>,
     /// Present only when Google limits how long the login lasts.
     pub refresh_token_expires_in: Option<u64>,
+    /// What you agreed to, with spaces between.
+    pub scope: Option<String>,
+}
+
+impl AccessToken {
+    /// Google lets you untick permissions while signing in.
+    pub fn allows(&self, scopes: &[&str]) -> bool {
+        self.scope.as_deref().is_none_or(|given| scopes.iter().all(|s| given.split(' ').any(|g| g == *s)))
+    }
 }
 
 fn random_token() -> String {
@@ -59,14 +70,14 @@ fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
-fn auth_url(client: &OAuthClient, redirect: &str, state: &str, verifier: &str) -> Result<Url> {
-    Url::parse_with_params(
+fn auth_url(client: &OAuthClient, scopes: &[&str], hint: Option<&str>, redirect: &str, state: &str, verifier: &str) -> Result<Url> {
+    let mut url = Url::parse_with_params(
         &client.auth_uri,
         &[
             ("client_id", client.client_id.as_str()),
             ("redirect_uri", redirect),
             ("response_type", "code"),
-            ("scope", SCOPE),
+            ("scope", &scopes.join(" ")),
             ("access_type", "offline"),
             ("prompt", "consent"),
             ("state", state),
@@ -74,18 +85,24 @@ fn auth_url(client: &OAuthClient, redirect: &str, state: &str, verifier: &str) -
             ("code_challenge_method", "S256"),
         ],
     )
-    .map_err(|e| Error::Login(format!("bad sign-in address: {e}")))
+    .map_err(|e| Error::Login(format!("bad sign-in address: {e}")))?;
+    if let Some(email) = hint {
+        url.query_pairs_mut().append_pair("login_hint", email);
+    }
+    Ok(url)
 }
 
-/// Opens Google sign-in with `open_browser` and waits for the redirect.
+/// Opens Google sign-in with `open_browser` and waits for the redirect. `hint` is the account to offer first.
 pub async fn login(
     client: &OAuthClient,
+    scopes: &[&str],
+    hint: Option<&str>,
     open_browser: impl FnOnce(&str) -> std::io::Result<()>,
 ) -> Result<(Credentials, AccessToken)> {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let redirect = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
     let (state, verifier) = (random_token(), random_token());
-    open_browser(auth_url(client, &redirect, &state, &verifier)?.as_str())?;
+    open_browser(auth_url(client, scopes, hint, &redirect, &state, &verifier)?.as_str())?;
 
     let code = tokio::time::timeout(LOGIN_TIMEOUT, wait_for_code(&listener, &state))
         .await

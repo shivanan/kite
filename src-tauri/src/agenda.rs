@@ -3,8 +3,12 @@
 use crate::act::now;
 use crate::app::{text, Answer, App};
 use kite_core::agenda::{Calendar, Details, Showing};
+use kite_core::google_calendar::{GoogleCalendar, API};
+use kite_core::sync::Status;
+use kite_core::{keychain, logins, oauth, Error};
+use serde::Serialize;
 use std::collections::BTreeMap;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 fn day<T: std::str::FromStr>(value: &str) -> Answer<T> {
     value.parse().map_err(|_| "That isn't a date.".into())
@@ -45,4 +49,64 @@ pub fn week_start(app: State<App>) -> Answer<Option<u8>> {
 #[tauri::command(async)]
 pub fn set_week_start(app: State<App>, day: u8) -> Answer<()> {
     app.store.set_setting("week_start", &(day % 7).to_string()).map_err(text)
+}
+
+#[derive(Serialize)]
+pub struct CalendarAccount {
+    id: i64,
+    connected: bool,
+    status: Option<Status>,
+}
+
+#[derive(Serialize)]
+pub struct CalendarAccounts {
+    accounts: Vec<CalendarAccount>,
+    /// Why you can't connect one just now.
+    wait: Option<&'static str>,
+}
+
+const WAIT: &str = "You can connect from 5 January. Signing in before then would spoil the test of how long your logins last.";
+
+fn wait() -> Option<&'static str> {
+    (!logins::test_is_over()).then_some(WAIT)
+}
+
+/// Which accounts have their calendar in Kite, and how each is doing.
+#[tauri::command(async)]
+pub fn calendar_accounts(app: State<App>) -> Answer<CalendarAccounts> {
+    let mut accounts = vec![];
+    for account in app.store.accounts().map_err(text)? {
+        let connected = !app.store.calendar_places(account.id).map_err(text)?.is_empty();
+        accounts.push(CalendarAccount { id: account.id, connected, status: app.calendar_status.lock().unwrap().get(&account.id).cloned() });
+    }
+    Ok(CalendarAccounts { accounts, wait: wait() })
+}
+
+/// Signs in to an account's calendar through the browser. The login for its mail stays as it is.
+#[tauri::command]
+pub async fn connect_calendar(handle: AppHandle, app: State<'_, App>, id: i64) -> Answer<()> {
+    if app.sample {
+        return Err("Sample mode never connects to Google.".into());
+    }
+    if let Some(why) = wait() {
+        return Err(why.into());
+    }
+    let account = app.store.accounts().map_err(text)?.into_iter().find(|a| a.id == id).ok_or("That account is gone.")?;
+    let client = keychain::load(keychain::MAIL, &account.email).map_err(text)?.client;
+    let (credentials, token) = oauth::login(&client, oauth::CALENDAR, Some(&account.email), |url| open::that_detached(url)).await.map_err(text)?;
+    if !token.allows(oauth::CALENDAR) {
+        return Err(text(Error::NotAllowed));
+    }
+    let listed = GoogleCalendar::new(API, &token.access_token).map_err(text)?.calendars().await.map_err(text)?;
+    // Google names your main calendar after your address, so this shows who signed in.
+    let signed_in = listed.iter().find(|c| c.primary).map(|c| c.id.clone()).unwrap_or_default();
+    if !signed_in.eq_ignore_ascii_case(&account.email) {
+        return Err(format!("You signed in as {signed_in}, but this is the calendar of {}. Nothing was changed.", account.email));
+    }
+    keychain::save(keychain::CALENDAR, &account.email, &credentials).map_err(text)?;
+    app.store.set_calendars(id, &listed).map_err(text)?;
+    let _ = app.store.log(Some(id), "user", "Connected the calendar", None);
+    app.start_calendar(&handle, &account);
+    let _ = handle.emit("calendar-changed", ());
+    Ok(())
 }

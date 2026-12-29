@@ -1,0 +1,102 @@
+//! The small part of the Google Calendar API that Kite uses.
+
+use crate::agenda::Listed;
+use crate::google::Google;
+use crate::oauth::Credentials;
+use crate::quota::Quota;
+use crate::Result;
+use serde::Deserialize;
+use serde_json::Value;
+
+pub const API: &str = "https://www.googleapis.com/calendar/v3";
+
+/// Google hands out at most 2,500 at a time. Fewer keeps each save short.
+const PAGE: u32 = 1000;
+
+#[derive(Clone)]
+pub struct GoogleCalendar(Google);
+
+/// Some of what is on a calendar, or of what changed there.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct EventPage {
+    /// Just as Google describes them. Ones that are gone say `cancelled`.
+    pub items: Vec<Value>,
+    pub next_page_token: Option<String>,
+    /// Where to go on from next time. Only on the last page.
+    pub next_sync_token: Option<String>,
+}
+
+impl GoogleCalendar {
+    /// Uses one access token until it expires.
+    pub fn new(base: &str, access_token: &str) -> Result<Self> {
+        Ok(Self(Google::new(base, access_token, Quota::calendar())?))
+    }
+
+    /// Stays signed in by fetching new access tokens when needed.
+    pub fn signed_in(base: &str, credentials: Credentials) -> Result<Self> {
+        Ok(Self(Google::signed_in(base, credentials, Quota::calendar())?))
+    }
+
+    pub fn with_quota(self, quota: Quota) -> Self {
+        Self(self.0.with_quota(quota))
+    }
+
+    /// The same account and allowance, but gives way to anything the user is waiting for.
+    pub fn in_background(&self) -> Self {
+        Self(self.0.in_background())
+    }
+
+    /// Every calendar the account has in its list.
+    pub async fn calendars(&self) -> Result<Vec<Listed>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Page {
+            #[serde(default)]
+            items: Vec<Listed>,
+            next_page_token: Option<String>,
+        }
+        let (mut all, mut next) = (vec![], None::<String>);
+        loop {
+            let mut request = self.0.http.get(self.0.url("users/me/calendarList")).query(&[("maxResults", 250)]);
+            if let Some(page) = &next {
+                request = request.query(&[("pageToken", page)]);
+            }
+            let page: Page = self.0.call(1, request).await?;
+            all.extend(page.items);
+            next = page.next_page_token;
+            if next.is_none() {
+                return Ok(all);
+            }
+        }
+    }
+
+    /// Everything on a calendar, or what changed since `since`. Repeating events come once, with their rule.
+    /// Google only goes on from an earlier answer if the rest of the question stays the same, so it always does.
+    pub async fn events(&self, calendar: &str, since: Option<&str>, page: Option<&str>) -> Result<EventPage> {
+        let mut request = self.0.http.get(self.0.url(&format!("calendars/{}/events", name(calendar)))).query(&[("maxResults", PAGE)]);
+        if let Some(since) = since {
+            request = request.query(&[("syncToken", since)]);
+        }
+        if let Some(page) = page {
+            request = request.query(&[("pageToken", page)]);
+        }
+        self.0.call(1, request).await
+    }
+}
+
+/// A calendar's ID inside an address. They look like email addresses, and holidays have a `#`.
+fn name(id: &str) -> String {
+    id.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_names_stay_in_their_place() {
+        assert_eq!(name("en.uk#holiday@group.v.calendar.google.com"), "en.uk%23holiday%40group.v.calendar.google.com");
+        assert_eq!(name("a/../b?c"), "a%2F..%2Fb%3Fc");
+    }
+}

@@ -1,28 +1,30 @@
-//! Login credentials in the macOS Keychain, one entry per account.
+//! Login credentials in the macOS Keychain, one entry per account for mail and one for its calendar.
+//! They are apart so that a problem with one never touches the other.
 
 use crate::oauth::Credentials;
 use crate::{Error, Result};
 use security_framework::passwords;
 
-const SERVICE: &str = "kite.gmail";
+pub const MAIL: &str = "kite.gmail";
+pub const CALENDAR: &str = "kite.calendar";
 
 fn fail(e: impl std::fmt::Display) -> Error {
     Error::Keychain(e.to_string())
 }
 
-pub fn save(email: &str, credentials: &Credentials) -> Result<()> {
+pub fn save(service: &str, email: &str, credentials: &Credentials) -> Result<()> {
     let json = serde_json::to_vec(credentials).map_err(fail)?;
-    passwords::set_generic_password(SERVICE, email, &json).map_err(fail)
+    passwords::set_generic_password(service, email, &json).map_err(fail)
 }
 
-pub fn load(email: &str) -> Result<Credentials> {
-    let json = passwords::get_generic_password(SERVICE, email).map_err(fail)?;
+pub fn load(service: &str, email: &str) -> Result<Credentials> {
+    let json = passwords::get_generic_password(service, email).map_err(fail)?;
     serde_json::from_slice(&json).map_err(fail)
 }
 
-pub fn delete(email: &str) -> Result<()> {
+pub fn delete(service: &str, email: &str) -> Result<()> {
     const NOT_FOUND: i32 = -25300;
-    match passwords::delete_generic_password(SERVICE, email) {
+    match passwords::delete_generic_password(service, email) {
         Err(e) if e.code() == NOT_FOUND => Ok(()),
         result => result.map_err(fail),
     }

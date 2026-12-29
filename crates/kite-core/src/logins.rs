@@ -37,16 +37,17 @@ pub fn list() -> Result<Vec<Login>> {
 /// Saves a new login. It replaces the old one, so its age starts again from now;
 /// otherwise the "lasts beyond 7 days" check would pass on a login that is younger than it says.
 pub fn save(email: &str, credentials: &Credentials) -> Result<()> {
-    keychain::save(email, credentials)?;
+    keychain::save(keychain::MAIL, email, credentials)?;
     let mut all = list()?;
     all.retain(|l| l.email != email);
     all.push(Login { email: email.into(), signed_in_at: now() });
     write(&all)
 }
 
-/// Deletes a login from the Keychain and the list.
+/// Deletes an account's logins from the Keychain and the list.
 pub fn forget(email: &str) -> Result<()> {
-    keychain::delete(email)?;
+    keychain::delete(keychain::CALENDAR, email)?;
+    keychain::delete(keychain::MAIL, email)?;
     let mut all = list()?;
     all.retain(|l| l.email != email);
     write(&all)
@@ -55,6 +56,12 @@ pub fn forget(email: &str) -> Result<()> {
 fn write(all: &[Login]) -> Result<()> {
     let json = serde_json::to_vec_pretty(all).map_err(|e| Error::Login(e.to_string()))?;
     Ok(std::fs::write(path()?, json)?)
+}
+
+/// The first logins are being timed, to see that they last beyond 7 days. Another sign-in could spoil that before this day.
+/// Delete this once the test has passed.
+pub fn test_is_over() -> bool {
+    jiff::ZonedDateTime::now().date() >= jiff::civil::date(2027, 1, 5)
 }
 
 pub fn now() -> u64 {

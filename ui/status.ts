@@ -7,6 +7,7 @@ interface Health {
   email: string;
   status: Account["status"];
   checked: number | null;
+  calendar: Account["status"];
   counts: { messages: number; downloading: number; failed: number; changes: number; drafts: number; scheduled: number; snoozed: number };
 }
 
@@ -62,13 +63,25 @@ function state({ status, checked, counts }: Health) {
   }
 }
 
-function detail({ counts: c }: Health) {
+/** Only for accounts whose calendar is connected. */
+function calendarState(status: Account["status"]) {
+  switch (status?.state) {
+    case undefined: return "";
+    case "stopped": return `Calendar stopped: ${status.reason}`;
+    case "retrying": return `Calendar: ${status.reason} Trying again soon.`;
+    case "upToDate": return status.failed ? "Calendar only partly up to date, see below" : "Calendar up to date";
+    default: return "Checking the calendar";
+  }
+}
+
+function detail({ counts: c, calendar }: Health) {
   return [
     `${some(c.messages, "email")} on this computer`,
     c.changes && `${some(c.changes, "action")} waiting for Gmail`,
     c.scheduled && `${c.scheduled} scheduled`,
     c.snoozed && `${c.snoozed} snoozed`,
     c.failed && `${c.failed} could not be downloaded`,
+    calendarState(calendar),
   ].filter(Boolean).join(" · ");
 }
 

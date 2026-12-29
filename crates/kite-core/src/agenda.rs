@@ -13,7 +13,7 @@ use crate::links::{meeting_in, Link};
 use crate::people::label_tone;
 use crate::repeats::Rule;
 use crate::store::Store;
-use crate::Result;
+use crate::{Error, Result};
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
@@ -72,6 +72,15 @@ pub struct Calendar {
     /// You may change what is on it.
     pub yours: bool,
     pub shown: bool,
+}
+
+/// How far a calendar has been read.
+#[derive(Clone, Debug)]
+pub struct Place {
+    pub id: i64,
+    pub google_id: String,
+    pub name: String,
+    pub since: Option<String>,
 }
 
 /// One date of an event, as the views draw it.
@@ -149,6 +158,7 @@ struct Body {
     organizer: Person,
     hangout_link: Option<String>,
     html_link: Option<String>,
+    event_type: String,
 }
 
 impl When {
@@ -357,8 +367,13 @@ fn zone_named(name: Option<String>) -> TimeZone {
 }
 
 impl Store {
-    /// Replaces the list of an account's calendars. Which ones you show stays as it was.
-    pub fn set_calendars(&self, account: i64, listed: &[Listed]) -> Result<()> {
+    /// Replaces the list of an account's calendars. Which ones you show stays as it was. Returns whether it looks any different.
+    pub fn set_calendars(&self, account: i64, listed: &[Listed]) -> Result<bool> {
+        // Every account has a main one. Without it the list is broken, and following it would delete everything.
+        if !listed.iter().any(|c| c.primary && !c.deleted && !c.id.is_empty()) {
+            return Err(Error::BadResponse("the list of calendars is incomplete".into()));
+        }
+        let before = self.calendars()?;
         self.write(|tx| {
             let mut kept = vec![];
             for c in listed.iter().filter(|c| !c.deleted && !c.id.is_empty()) {
@@ -375,6 +390,31 @@ impl Store {
                 tx.execute("DELETE FROM calendars WHERE id=?", [gone])?;
             }
             Ok(())
+        })?;
+        Ok(self.calendars()? != before)
+    }
+
+    /// An account's calendars, and what to ask Google about each.
+    pub fn calendar_places(&self, account: i64) -> Result<Vec<Place>> {
+        let db = self.read();
+        let mut query = db.prepare_cached("SELECT id, google_id, name, sync_token FROM calendars WHERE account_id=? ORDER BY main DESC, shown DESC, id")?;
+        let rows = query.query_map([account], |r| Ok(Place { id: r.get(0)?, google_id: r.get(1)?, name: r.get(2)?, since: r.get(3)? }))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Remembers how far a calendar was read. After reading all of it, also forgets what wasn't there: returns whether that was anything.
+    pub fn finish_calendar(&self, id: i64, since: &str, everything: Option<&HashSet<String>>) -> Result<bool> {
+        self.write(|tx| {
+            let mut gone = vec![];
+            if let Some(everything) = everything {
+                let known: Vec<(i64, String)> = tx.prepare("SELECT id, google_id FROM events WHERE calendar_id=?")?.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+                gone.extend(known.into_iter().filter(|(_, event)| !everything.contains(event)).map(|(row, _)| row));
+            }
+            for row in &gone {
+                tx.prepare_cached("DELETE FROM events WHERE id=?")?.execute([row])?;
+            }
+            tx.execute("UPDATE calendars SET sync_token=? WHERE id=?", params![since, id])?;
+            Ok(!gone.is_empty())
         })
     }
 
@@ -403,6 +443,10 @@ impl Store {
                     unread += 1;
                     continue;
                 };
+                // Where you work that day isn't something you go to.
+                if body.event_type == "workingLocation" {
+                    continue;
+                }
                 let gone = body.status == "cancelled";
                 if gone && body.recurring_event_id.is_none() {
                     tx.prepare_cached("DELETE FROM events WHERE calendar_id=?1 AND (google_id=?2 OR series=?2)")?.execute(params![calendar, body.id])?;
@@ -750,9 +794,12 @@ mod tests {
         store.show_calendar(1, false).unwrap();
         assert_eq!(on(&store), [(vec![3], "no")]);
         // Listing them again keeps what you hid, and forgets what is gone.
-        store.set_calendars(2, &[]).unwrap();
+        let other = Listed { id: "Other".into(), summary: "Other".into(), access_role: "owner".into(), primary: true, selected: true, ..Listed::default() };
+        assert!(store.set_calendars(2, std::slice::from_ref(&other)).unwrap());
+        assert!(!store.set_calendars(2, &[other]).unwrap(), "the same again changes nothing");
+        assert!(store.set_calendars(2, &[]).is_err(), "an empty list can't be right");
         assert!(on(&store).is_empty());
-        assert_eq!(store.calendars().unwrap().iter().map(|c| (c.name.as_str(), c.yours, c.shown)).collect::<Vec<_>>(), [("Mine", true, false), ("Holidays", false, true)]);
+        assert_eq!(store.calendars().unwrap().iter().map(|c| (c.name.as_str(), c.yours, c.shown)).collect::<Vec<_>>(), [("Mine", true, false), ("Holidays", false, true), ("Other", true, true)]);
     }
 
     #[test]

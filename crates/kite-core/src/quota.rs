@@ -1,4 +1,4 @@
-//! Keeps each account under Gmail's limit of 6,000 units a minute.
+//! Keeps each account under Google's limits: for Gmail, 6,000 units a minute.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -15,6 +15,11 @@ impl Quota {
     /// A full burst plus a minute of refill comes to exactly 6,000.
     pub fn gmail() -> Self {
         Self::new(1000.0, 5000.0 / 60.0)
+    }
+
+    /// Google Calendar allows 600 requests a minute. Every one counts the same.
+    pub fn calendar() -> Self {
+        Self::new(100.0, 500.0 / 60.0)
     }
 
     pub fn new(burst: f64, per_second: f64) -> Self {

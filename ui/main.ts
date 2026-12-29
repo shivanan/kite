@@ -1185,6 +1185,7 @@ await listen("mail-changed", () => {
   void loadAccounts();
 });
 await listen("status", () => void loadAccounts());
+await listen("calendar-changed", () => calendar.refresh());
 await listen("drafts-changed", () => void draftsChanged());
 await listen<{ message: string | null; options: Parameters<typeof say>[1] | null }>("written", ({ payload: { message, options } }) => {
   if (message) say(message, { time: 10_000, ...options });

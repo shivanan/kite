@@ -107,7 +107,7 @@ async fn login_completes_through_the_local_redirect() {
         .and(body_string_contains("code=good"))
         .and(body_string_contains("code_verifier="))
         .respond_with(ResponseTemplate::new(200).set_body_json(
-            json!({"access_token": "a", "expires_in": 3599, "refresh_token": "r"}),
+            json!({"access_token": "a", "expires_in": 3599, "refresh_token": "r", "scope": "https://www.googleapis.com/auth/calendar.events"}),
         ))
         .mount(&s)
         .await;
@@ -115,6 +115,8 @@ async fn login_completes_through_the_local_redirect() {
     let browser = |address: &str| {
         let url = url::Url::parse(address).unwrap();
         let get = |k: &str| url.query_pairs().find(|(q, _)| q == k).unwrap().1.into_owned();
+        assert_eq!(get("scope"), oauth::CALENDAR.join(" "));
+        assert_eq!(get("login_hint"), "me@x.test");
         let (host, state) = (get("redirect_uri").replace("http://", ""), get("state"));
         std::thread::spawn(move || {
             // A forged redirect must be ignored, then the real one accepted.
@@ -127,6 +129,8 @@ async fn login_completes_through_the_local_redirect() {
         });
         Ok(())
     };
-    let (credentials, _) = oauth::login(&client(&s), browser).await.unwrap();
+    let (credentials, token) = oauth::login(&client(&s), oauth::CALENDAR, Some("me@x.test"), browser).await.unwrap();
     assert_eq!(credentials.refresh_token, "r");
+    assert!(!token.allows(oauth::CALENDAR), "one box was left unticked");
+    assert!(token.allows(&oauth::CALENDAR[1..]));
 }

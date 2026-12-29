@@ -15,6 +15,13 @@ interface Calendar {
   shown: boolean;
 }
 
+/** Whether an account's calendar is in Kite, and how it is doing. */
+interface Connection {
+  id: number;
+  connected: boolean;
+  status: Account["status"];
+}
+
 interface Details {
   event: CalendarEvent;
   calendars: string[];
@@ -51,6 +58,13 @@ export class CalendarScreen {
   private calendars: Calendar[] = [];
   private events: Showing[] = [];
   private accounts: Account[] = [];
+  private connections: Connection[] = [];
+  /** Why no calendar can be connected just now. */
+  private wait: string | null = null;
+  /** The account being signed in to in the browser. */
+  private connecting = 0;
+  /** Something changed while an event was open. */
+  private stale = false;
   /** The month in the sidebar, which can be another one than you are looking at. */
   private month = monthOf(today());
   private question = 0;
@@ -104,13 +118,22 @@ export class CalendarScreen {
     this.back();
   }
 
+  /** Something changed at Google. An event you are reading stays open until you close it. */
+  refresh() {
+    if (!this.isOpen) return;
+    if (card.hidden) void this.load();
+    else this.stale = true;
+  }
+
   /** Reads everything again. `settle` scrolls to the time of day that matters. */
   async load(settle = false) {
     const mine = ++this.question;
+    this.stale = false;
     const [from, to] = range(this.view, this.at, this.starts);
     const near = range("month", `${this.month}-01`, this.starts);
     try {
-      const [calendars, events, busy, dots] = await Promise.all([
+      const [{ accounts, wait }, calendars, events, busy, dots] = await Promise.all([
+        invoke<{ accounts: Connection[]; wait: string | null }>("calendar_accounts"),
         invoke<Calendar[]>("calendars"),
         this.view === "year" ? [] : invoke<Showing[]>("agenda", { from, to }),
         this.view === "year" ? invoke<Record<string, number>>("busy_days", { from, to }) : {},
@@ -118,6 +141,8 @@ export class CalendarScreen {
       ]);
       // Fast J/K presses can overtake each other; only the latest may win.
       if (mine !== this.question) return;
+      this.connections = accounts;
+      this.wait = wait;
       this.calendars = calendars;
       this.events = events;
       this.drawSidebar(dots);
@@ -167,7 +192,8 @@ export class CalendarScreen {
     $("cal-mini").replaceChildren(title, this.drawMini(this.month, busy, "dots"));
 
     const several = this.accounts.length > 1;
-    const lists = this.accounts.map((account) => ({ account, own: this.calendars.filter((c) => c.accountId === account.id) })).filter(({ own }) => own.length);
+    // With none at all, the page itself offers to connect them.
+    const lists = this.accounts.map((account) => ({ account, own: this.calendars.filter((c) => c.accountId === account.id) })).filter(() => this.calendars.length);
     // Showing or hiding one must not lose your place among them.
     const list = $("cal-list");
     const place = [...list.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
@@ -186,8 +212,39 @@ export class CalendarScreen {
         };
         return row;
       }),
+      ...this.drawConnection(account, own.length > 0),
     ]));
     if (place >= 0) list.querySelectorAll("button")[place]?.focus({ preventScroll: true });
+  }
+
+  /** What an account needs from you, if anything. */
+  private drawConnection(account: Account, connected: boolean): HTMLElement[] {
+    if (!connected) return this.wait ? [el("p", "cal-note", this.wait)] : [this.connectButton(account, "Connect calendar")];
+    const status = this.connections.find((c) => c.id === account.id)?.status;
+    if (status?.state !== "stopped" && status?.state !== "retrying") return [];
+    const note = el("p", "cal-note is-bad", status.state === "stopped" ? status.reason : `${status.reason} Kite will try again.`);
+    note.role = "status";
+    return status.state === "stopped" && !this.wait ? [note, this.connectButton(account, "Sign in again")] : [note];
+  }
+
+  private connectButton(account: Account, name: string) {
+    const button = el("button", "k-btn k-btn-sm cal-connect", this.connecting === account.id ? "Finish in your browser…" : name);
+    button.type = "button";
+    button.disabled = this.connecting !== 0;
+    button.onclick = async () => {
+      this.connecting = account.id;
+      void this.load();
+      try {
+        await invoke("connect_calendar", { id: account.id });
+        say(`The calendar of ${account.email} is connected.`);
+      } catch (e) {
+        say(String(e), { time: 15_000 });
+      } finally {
+        this.connecting = 0;
+        this.refresh();
+      }
+    };
+    return button;
   }
 
   /** A month in small. The year shades its busy days; the sidebar gives them a dot. */
@@ -243,7 +300,14 @@ export class CalendarScreen {
   }
 
   private drawNone() {
-    return el("div", "cal-none", el("h2", "", "No calendars yet"), el("p", "", "Kite can't read your Google calendars yet. That is the next step."));
+    const page = el("div", "cal-none", el("h2", "", "Your calendars aren't connected yet"));
+    if (!this.accounts.length) page.append(el("p", "", "Add an account first, from the command menu."));
+    else if (this.wait) page.append(el("p", "", this.wait));
+    else {
+      page.append(el("p", "", "Google asks for this separately from your mail. Kite can then see your calendars, and see and change what is on them."));
+      page.append(...this.accounts.map((account) => this.connectButton(account, `Connect ${account.email}`)));
+    }
+    return page;
   }
 
   /** One day, or a week of them, with the hours down the side. */
@@ -427,6 +491,7 @@ export class CalendarScreen {
     if (card.hidden) return false;
     card.hidden = true;
     body.querySelector(".is-open")?.classList.remove("is-open");
+    if (this.stale) void this.load();
     return true;
   }
 

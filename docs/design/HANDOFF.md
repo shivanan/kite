@@ -44,6 +44,7 @@ Added after the first two, in the same style. It covers the mail, which is left 
 
 - **Getting there:** `G C`, or the calendar icon at the top of the sidebar. `G I`, `U` or the mail icon go back to the place you left.
 - **Sidebar** (216pt, `sidebar`): the two icons, a small month, then every account's calendars under its address. A click shows or hides a calendar in Kite only. Hidden ones have a grey swatch and faint name. Days with events have a dot; the days in view are `row-cursor`.
+- **Connecting:** an account without its calendar has a "Connect calendar" button under its address; with none connected, the page offers them all. Trouble is one `danger` line under the address, with "Sign in again" if that would help.
 - **Toolbar** (44pt): Today, earlier, later, the month as `title-xl`, and Day / Week / Month / Year.
 - **Day and week:** 48pt to the hour, 4pt between days. Hours take turns between 4.5% and 2% `ink` over `surface`, so there are no lines (`surface-sunken` is too close to `surface` in the dark). Whole days, and anything of 24 hours or more, run across the top, which stays in place. It opens on the current time, or at 7 AM. Now is a 2pt `danger` line in today's column only.
 - **Month:** a tinted cell for each day. Long events run across the days as bars; the rest are a dot, the time and the title. What doesn't fit is "3 more", which opens the day.

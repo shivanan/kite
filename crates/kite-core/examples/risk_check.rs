@@ -25,7 +25,7 @@ async fn main() -> Outcome {
 async fn login(file: &str) -> Outcome {
     let client = OAuthClient::from_google_json(&std::fs::read_to_string(file)?)?;
     println!("Opening Google sign-in in your browser...");
-    let (credentials, token) = oauth::login(&client, |url| open::that_detached(url)).await?;
+    let (credentials, token) = oauth::login(&client, oauth::MAIL, None, |url| open::that_detached(url)).await?;
     let email = Gmail::new(API, &token.access_token)?.profile().await?.email_address;
     logins::save(&email, &credentials)?;
 
@@ -55,7 +55,7 @@ async fn check() -> Outcome {
 }
 
 async fn connect(email: &str) -> kite_core::Result<Gmail> {
-    let token = oauth::refresh(&keychain::load(email)?).await?;
+    let token = oauth::refresh(&keychain::load(keychain::MAIL, email)?).await?;
     let gmail = Gmail::new(API, &token.access_token)?;
     gmail.profile().await?;
     Ok(gmail)
