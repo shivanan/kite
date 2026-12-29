@@ -103,7 +103,17 @@ ALTER TABLE threads ADD COLUMN files INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE labels ADD COLUMN tone TEXT;
 PRAGMA user_version = 6;
 ";
-const UPGRADES: [&str; 6] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6];
+/// Attachments in the list itself.
+const SCHEMA_7: &str = "
+-- The attachments and shared files to show, as JSON. NULL on mail from before Kite kept this, until `count_files` gets there.
+ALTER TABLE messages ADD COLUMN shown TEXT;
+DROP INDEX uncounted;
+CREATE INDEX unshown ON messages(id) WHERE shown IS NULL;
+-- The same for the conversation, newest first: how many were left out, and the rest.
+ALTER TABLE threads ADD COLUMN shown TEXT NOT NULL DEFAULT '[0,[]]';
+PRAGMA user_version = 7;
+";
+const UPGRADES: [&str; 7] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7];
 
 /// Sync stops when less than this is free, in bytes, so the Mac itself doesn't run out.
 const KEEP_FREE: u64 = 1_000_000_000;
@@ -158,6 +168,10 @@ pub struct ThreadRow {
     pub tone: &'static str,
     /// Attachments, without signature images.
     pub files: i64,
+    /// The newest of them first, each file once.
+    pub shown: Vec<attachments::Chip>,
+    /// How many more there are than `shown`.
+    pub more: usize,
     pub labels: Vec<Chip>,
 }
 
@@ -789,11 +803,11 @@ impl Store {
         })
     }
 
-    /// Counts the attachments of up to `limit` older emails, newest first. Returns how many there were to do.
+    /// Lists the attachments of up to `limit` older emails, newest first. Returns how many there were to do.
     pub fn count_files(&self, limit: usize) -> Result<usize> {
         let messages: Vec<i64> = {
             let db = self.read();
-            let mut query = db.prepare_cached("SELECT id FROM messages WHERE files IS NULL ORDER BY id DESC LIMIT ?")?;
+            let mut query = db.prepare_cached("SELECT id FROM messages WHERE shown IS NULL ORDER BY id DESC LIMIT ?")?;
             let rows = query.query_map([limit as i64], |r| r.get(0))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
@@ -890,15 +904,19 @@ pub(crate) const ROW: &str = "t.id, t.account_id, t.senders, t.subject, t.snippe
     t.files,
     (SELECT json_group_array(json_array(n.id, n.name, coalesce(n.tone,'lilac')) ORDER BY n.name COLLATE NOCASE) FROM thread_labels s
        JOIN labels n ON n.account_id=t.account_id AND n.id=s.label
-       WHERE s.thread_id=t.id AND n.kind='user' AND n.name NOT IN ('Kite/Muted','Kite/Snoozed'))";
+       WHERE s.thread_id=t.id AND n.kind='user' AND n.name NOT IN ('Kite/Muted','Kite/Snoozed')),
+    t.shown";
 
 pub(crate) fn thread_row(r: &rusqlite::Row) -> rusqlite::Result<ThreadRow> {
     let (other, own): (Option<String>, Option<String>) = (r.get(12)?, r.get(13)?);
+    let (more, shown) = serde_json::from_str(&r.get::<_, String>(16)?).unwrap_or_default();
     let labels: Vec<(String, String, String)> = serde_json::from_str(&r.get::<_, String>(15)?).unwrap_or_default();
     Ok(ThreadRow {
         initials: people::initials(other.as_ref().or(own.as_ref()).map_or("", String::as_str)),
         tone: other.as_ref().map_or(people::MINE, |name| people::tone(name)),
         files: r.get(14)?,
+        shown,
+        more,
         labels: labels.into_iter().map(|(id, name, tone)| Chip { id, name, tone }).collect(),
         id: r.get(0)?,
         account_id: r.get(1)?,
@@ -1025,24 +1043,26 @@ fn insert(tx: &Transaction, account: i64, mail: &Mail) -> Result<i64> {
         set_message_labels(tx, id, mail.labels.iter())?;
         return Ok(id);
     }
-    let (files, links) = attachments::count(mail);
     let mut id = mail.date.clamp(0, 9_000_000_000_000) * 1000;
     while tx.prepare_cached("SELECT 1 FROM messages WHERE id=?")?.exists([id])? {
         id += 1;
     }
-    tx.prepare_cached("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![
+    let mut ids = vec![];
+    for f in &mail.files {
+        tx.prepare_cached("INSERT INTO files(message_id, attachment_id, name, mime, size, content_id, inline) VALUES(?,?,?,?,?,?,?)")?
+            .execute(params![id, f.attachment_id, f.name, f.mime, f.size, f.content_id, f.inline])?;
+        ids.push(tx.last_insert_rowid());
+    }
+    let (files, links, shown) = shown(mail, &ids)?;
+    tx.prepare_cached("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![
         id, account, mail.gmail_id, mail.thread_id, mail.date, mail.from_name, mail.from_addr, mail.to, mail.subject, mail.snippet,
         mail.headers.reply_to, mail.headers.message_id, mail.headers.references, mail.headers.unsubscribe, mail.headers.one_click,
-        files as i64, links.join(" ")
+        files, links, shown
     ])?;
     tx.prepare_cached("INSERT INTO bodies VALUES(?,?,?)")?.execute(params![id, mail.html, mail.text])?;
     tx.prepare_cached("INSERT INTO search(rowid, subject, sender, recipients, body) VALUES(?,?,?,?,?)")?.execute(params![
         id, mail.subject, format!("{} {}", mail.from_name, mail.from_addr), mail.to, mail.text
     ])?;
-    for f in &mail.files {
-        tx.prepare_cached("INSERT INTO files(message_id, attachment_id, name, mime, size, content_id, inline) VALUES(?,?,?,?,?,?,?)")?
-            .execute(params![id, f.attachment_id, f.name, f.mime, f.size, f.content_id, f.inline])?;
-    }
     set_message_labels(tx, id, mail.labels.iter())?;
     remember_people(tx, mail)?;
     Ok(id)
@@ -1061,7 +1081,14 @@ fn delete(tx: &Transaction, id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Works out again how many attachments these messages have.
+/// What a message's row keeps about its attachments: how many files, which links, and how to show them.
+fn shown(mail: &Mail, ids: &[i64]) -> Result<(i64, String, String)> {
+    let chips = attachments::chips(mail, ids);
+    let links: Vec<&str> = chips.iter().filter(|c| c.id.is_none()).map(|c| c.key.as_str()).collect();
+    Ok(((chips.len() - links.len()) as i64, links.join(" "), serde_json::to_string(&chips).unwrap_or_default()))
+}
+
+/// Works out again which attachments these messages have.
 fn count_files(tx: &Transaction, messages: &[i64]) -> Result<()> {
     let mut touched: HashMap<i64, HashSet<String>> = HashMap::new();
     for id in messages {
@@ -1071,15 +1098,16 @@ fn count_files(tx: &Transaction, messages: &[i64]) -> Result<()> {
             .optional()?;
         let Some((account, thread, mut mail, before)) = found else {
             // Or it would be tried forever.
-            tx.prepare_cached("UPDATE messages SET files=0 WHERE id=?")?.execute([id])?;
+            tx.prepare_cached("UPDATE messages SET files=0, shown='[]' WHERE id=?")?.execute([id])?;
             continue;
         };
-        let mut query = tx.prepare_cached("SELECT attachment_id, name, mime, size, content_id, inline, hash FROM files WHERE message_id=? ORDER BY id")?;
-        mail.files = query.query_map([id], |r| file_at(r, 0))?.collect::<rusqlite::Result<_>>()?;
-        let (files, links) = attachments::count(&mail);
-        tx.prepare_cached("UPDATE messages SET files=?, links=? WHERE id=?")?.execute(params![files as i64, links.join(" "), id])?;
+        let mut query = tx.prepare_cached("SELECT id, attachment_id, name, mime, size, content_id, inline, hash FROM files WHERE message_id=? ORDER BY id")?;
+        let ids: Vec<i64>;
+        (ids, mail.files) = query.query_map([id], |r| Ok((r.get::<_, i64>(0)?, file_at(r, 1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().unzip();
+        let (files, links, shown) = shown(&mail, &ids)?;
+        tx.prepare_cached("UPDATE messages SET files=?, links=?, shown=? WHERE id=?")?.execute(params![files, links, shown, id])?;
         // Most mail has nothing attached, so its row is right already.
-        if files as i64 != before || !links.is_empty() {
+        if files != before || files > 0 || !links.is_empty() {
             touched.entry(account).or_default().insert(thread);
         }
     }
@@ -1110,6 +1138,7 @@ fn refresh_thread(tx: &Transaction, account: i64, me: &str, rules: &[crate::spli
         hidden: bool,
         files: i64,
         links: String,
+        shown: String,
     }
     let existing: Option<i64> = tx
         .prepare_cached("SELECT id FROM threads WHERE account_id=? AND gmail_id=?")?
@@ -1120,7 +1149,7 @@ fn refresh_thread(tx: &Transaction, account: i64, me: &str, rules: &[crate::spli
     }
     let mut parts: Vec<Part> = vec![];
     let mut query = tx.prepare_cached(
-        "SELECT id, date, from_name, from_addr, subject, snippet, coalesce(files,0), coalesce(links,'') FROM messages WHERE account_id=? AND thread_id=? ORDER BY id")?;
+        "SELECT id, date, from_name, from_addr, subject, snippet, coalesce(files,0), coalesce(links,''), coalesce(shown,'[]') FROM messages WHERE account_id=? AND thread_id=? ORDER BY id")?;
     let mut rows = query.query(params![account, gmail_id])?;
     while let Some(r) = rows.next()? {
         let id = r.get(0)?;
@@ -1136,6 +1165,7 @@ fn refresh_thread(tx: &Transaction, account: i64, me: &str, rules: &[crate::spli
             labels,
             files: r.get(6)?,
             links: r.get(7)?,
+            shown: r.get(8)?,
         });
     }
     let mut labels: HashSet<String> = parts
@@ -1151,6 +1181,8 @@ fn refresh_thread(tx: &Transaction, account: i64, me: &str, rules: &[crate::spli
     }
     let links: HashSet<&str> = parts.iter().flat_map(|p| p.links.split_whitespace()).collect();
     let files = parts.iter().map(|p| p.files).sum::<i64>() + links.len() as i64;
+    let chips = parts.iter().flat_map(|p| serde_json::from_str::<Vec<attachments::Chip>>(&p.shown).unwrap_or_default()).collect::<Vec<_>>();
+    let shown = serde_json::to_string(&attachments::newest(chips.into_iter())).unwrap_or_default();
     // An answer you haven't sent doesn't make a conversation newer.
     if parts.iter().any(|p| !p.labels.contains("DRAFT")) {
         parts.retain(|p| !p.labels.contains("DRAFT"));
@@ -1164,12 +1196,12 @@ fn refresh_thread(tx: &Transaction, account: i64, me: &str, rules: &[crate::spli
     let unread = parts.iter().any(|p| p.labels.contains("UNREAD"));
     let id: i64 = tx
         .prepare_cached(
-            "INSERT INTO threads(account_id, gmail_id, senders, subject, snippet, date, unread, count, files) VALUES(?,?,?,?,?,?,?,?,?)
+            "INSERT INTO threads(account_id, gmail_id, senders, subject, snippet, date, unread, count, files, shown) VALUES(?,?,?,?,?,?,?,?,?,?)
              ON CONFLICT DO UPDATE SET senders=excluded.senders, subject=excluded.subject, snippet=excluded.snippet,
-               date=excluded.date, unread=excluded.unread, count=excluded.count, files=excluded.files RETURNING id")?
+               date=excluded.date, unread=excluded.unread, count=excluded.count, files=excluded.files, shown=excluded.shown RETURNING id")?
         .query_row(
             params![account, gmail_id, senders(parts.iter().map(|p| p.name.as_str())), parts[0].subject, last.snippet,
-                last.date, unread, parts.len() as i64, files],
+                last.date, unread, parts.len() as i64, files, shown],
             |r| r.get(0),
         )?;
     // What came back goes on top, until you deal with it.
@@ -1305,7 +1337,7 @@ mod tests {
             assert_eq!(store.drafts(None).unwrap().len(), (version >= 2) as usize);
             assert!(store.activity(5).unwrap().is_empty());
             let (saved, made) = crate::backup::list(dir.path()).remove(0);
-            assert!(saved.ends_with("before-version-6.sqlite3"));
+            assert!(saved.ends_with("before-version-7.sqlite3"));
             let fresh = tempfile::tempdir().unwrap();
             let restored = Store::open(&crate::backup::database(fresh.path())).unwrap();
             restored.restore(&saved, made).unwrap();

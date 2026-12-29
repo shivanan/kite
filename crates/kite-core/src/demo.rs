@@ -92,7 +92,8 @@ fn mail(i: usize, me: &str) -> Mail {
     }
 }
 
-/// Adds two conversations to the first account: one with everything the conversation view can show, and a very long one.
+/// Adds three conversations to the first account: one with everything the conversation view can show, a very long one,
+/// and one with an invitation, meetings and shared files.
 pub fn showcase(store: &Store, now: i64) -> Result<()> {
     const HOUR: i64 = 3_600_000;
     let me = "Alex Morgan <you@home.example>";
@@ -162,8 +163,54 @@ pub fn showcase(store: &Store, now: i64) -> Result<()> {
         });
         history = format!("<p><b>From:</b> someone</p>{words}{}", quoted(&history));
     }
+    let mut history = String::new();
+    for (i, (name, hours, words, files)) in visit(file).into_iter().enumerate() {
+        mails.push(Mail {
+            gmail_id: format!("visit{i}"),
+            thread_id: "visit".into(),
+            date: now - hours * HOUR,
+            labels: vec!["INBOX".into(), "IMPORTANT".into()],
+            from_name: name.into(),
+            from_addr: format!("{}@team.example", name.split(' ').next().unwrap_or(name).to_lowercase()),
+            to: me.into(),
+            subject: "Site visit and handover".into(),
+            snippet: crate::mail::html_to_text(words),
+            text: crate::mail::html_to_text(words),
+            html: Some(format!("{words}{}", quoted(&history))),
+            files,
+            ..Mail::default()
+        });
+        history = format!("<p><b>From:</b> {name}</p>{words}{}", quoted(&history));
+    }
     let account = store.accounts()?[0].id;
     store.save(account, &mails)
+}
+
+/// A conversation with an invitation, meetings and shared files.
+fn visit(file: impl Fn(&str, &str, i64) -> File) -> Vec<(&'static str, i64, &'static str, Vec<File>)> {
+    vec![
+        ("Maya Lindqvist", 24 * 9, "<p>Hi all,</p><p>The floor plans are in <a href=\"https://www.dropbox.com/scl/fo/k3y/h?rlkey=x\">Site drawings</a>, and the costs are on SharePoint:\
+            <a href=\"https://team.sharepoint.com/:x:/r/sites/ops/Shared%20Documents/Handover%20costs.xlsx?d=w1\">https://team.sharepoint.com/:x:/r/sites/ops/…</a></p>\
+            <p>Quick call today? <a href=\"https://team.zoom.us/j/84512345678?pwd=x\">Join on Zoom</a></p>",
+            vec![file("Floor plan level 2.pdf", "application/pdf", 2_400_000), file("Handover checklist.docx", "", 48_000)]),
+        ("Lucas", 24 * 8, "<p>Photos from this morning, and the slides I will show.</p>",
+            vec![file("Lobby.jpg", "image/jpeg", 1_800_000), file("Meeting room 3.jpg", "image/jpeg", 2_100_000), file("Plant room.jpg", "image/jpeg", 1_650_000),
+                file("Handover walkthrough.pptx", "", 5_200_000), file("Sensor serial numbers.csv", "text/csv", 9_000), file("Drawings.zip", "application/zip", 14_000_000)]),
+        ("Ana Silva", 5, "<p>I have booked the visit. The minutes go in <a href=\"https://docs.google.com/document/d/minutes/edit\">Handover minutes</a>.</p>\
+            <p>If you can't be there: <a href=\"https://teams.microsoft.com/l/meetup-join/19%3ameeting_demo%40thread.v2/0?context=x\">Join the meeting now</a></p>",
+            vec![file("invite.ics", "text/calendar", 1_200), file("invite.ics", "application/ics", 1_200), file("Access form.pdf", "application/pdf", 210_000)]),
+    ]
+}
+
+/// The invitation in it, for tomorrow.
+pub fn invitation() -> Vec<u8> {
+    let day = jiff::ZonedDateTime::now().date().tomorrow().map(|d| d.strftime("%Y%m%d").to_string()).unwrap_or_default();
+    format!("BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VEVENT\r\nUID:visit\r\nSUMMARY:Site visit: level 2 handover\r\nDTSTART:{day}T100000\r\nDTEND:{day}T113000\r\n\
+        LOCATION:Harbour Tower\\, Level 2\\, Lisbon\r\nRRULE:FREQ=WEEKLY;COUNT=3\r\nORGANIZER;CN=Ana Silva:mailto:ana@team.example\r\n\
+        ATTENDEE;CN=Alex Morgan;PARTSTAT=NEEDS-ACTION:mailto:you@home.example\r\nATTENDEE;CN=Lucas;PARTSTAT=ACCEPTED:mailto:lucas@team.example\r\n\
+        ATTENDEE;CN=Maya Lindqvist;PARTSTAT=ACCEPTED:mailto:maya@team.example\r\nATTENDEE;CN=Tom Becker;PARTSTAT=DECLINED:mailto:tom@team.example\r\n\
+        DESCRIPTION:Please bring your access card and the signed form. We start in the lobby.\\n\\nMicrosoft Teams meeting\\nhttps://teams.microsoft.com/l/meetup-join/19%3ameeting_demo%40thread.v2/0?context=x\r\n\
+        END:VEVENT\r\nEND:VCALENDAR\r\n").into_bytes()
 }
 
 /// The headers Gmail would give: the first recipient is in To, the others in Cc.

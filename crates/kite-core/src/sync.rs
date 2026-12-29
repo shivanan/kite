@@ -9,7 +9,7 @@
 
 use crate::attachments;
 use crate::gmail::{Gmail, Label, MessageRef};
-use crate::mail::{missing_texts, Headers, Mail};
+use crate::mail::{calendar_text, missing_texts, Headers, Mail};
 use crate::people;
 use crate::store::{Change, Queue, Snapshot, Store, ThreadRow, RANK_REST};
 use crate::{Error, Result};
@@ -366,6 +366,10 @@ impl Syncer {
     }
 
     pub async fn attachment(&self, message: &str, attachment: &str) -> Result<Vec<u8>> {
+        if attachment.is_empty() {
+            let message = self.gmail.message(message).await?;
+            return message.payload.as_ref().and_then(calendar_text).ok_or(Error::NotFound);
+        }
         self.gmail.attachment(message, attachment).await
     }
 }

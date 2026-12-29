@@ -198,7 +198,7 @@ pub async fn selftest_close(app: AppHandle, window: WebviewWindow, label: Option
 pub fn selftest_showcase(app: tauri::State<crate::app::App>) -> Vec<i64> {
     let store = &app.store;
     kite_core::demo::showcase(store, crate::act::now()).unwrap();
-    store.thread_rows(1, &["showcase".into(), "long".into()]).unwrap().iter().map(|t| t.id).collect()
+    store.thread_rows(1, &["showcase".into(), "long".into(), "visit".into()]).unwrap().iter().map(|t| t.id).collect()
 }
 
 /// Makes the accounts look as if they were still downloading, stuck, or done.

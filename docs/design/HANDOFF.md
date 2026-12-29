@@ -26,7 +26,7 @@ Window grid: `sidebar-width` (216) | list (fills the rest). Rows: `toolbar` (44�
 
 - **Sidebar** (`sidebar` colour): traffic lights; primary **Compose** button (C); mailboxes All inboxes (G I), Starred (G S), Snoozed, Sent (G T), Drafts (G D); an **Accounts** section with one row per Gmail account, each with its own tone dot and unread count; at the bottom, a **sync panel** showing per-account "N left" with a 3pt accent progress bar, plus **Add account**. Download progress lives only here, never in the toolbar.
 - **Toolbar**: only a 420pt search field on the right (focus with `/`, Gmail query syntax passes through). The mailbox title and unread count head the list itself.
-- **List**: full width, built from `MessageRow` (52pt, two lines). Compact mode, switched in the command menu, uses one 32pt line without the avatar: name, subject and snippet, date. Rows are grouped under sticky date headings: Today, then each earlier month this year, then "Earlier this year", then one heading per previous year. Unread = accent dot + bold sender/subject. The J/K cursor row uses `row-cursor`; X-selected rows use `row-checked`.
+- **List**: full width, built from `MessageRow` (52pt, two lines). A row with attachments is 86pt: below the two lines, one line of 24pt file chips (type dot and name; an icon for links, invitations and folders), newest first and each file once, which scrolls sideways and fades out at the edge. A click opens Quick Look, or the browser for a link. Compact mode, switched in the command menu, uses one 32pt line without the avatar or the files: name, subject and snippet, date. Rows are grouped under sticky date headings: Today, then each earlier month this year, then "Earlier this year", then one heading per previous year. Unread = accent dot + bold sender/subject. The J/K cursor row uses `row-cursor`; X-selected rows use `row-checked`.
 - **Opening**: click, ↵ or O opens the conversation view, replacing the list. It's not a split view.
 
 ### 2. Conversation view
@@ -68,8 +68,10 @@ The screens are deliberately borderless. Where `bundle.css` or a component READM
 
 1. **Hide signature/inline images from the rail and from the message's attachment pills**: any MIME part that's referenced by `cid:` from the HTML body, or has `Content-Disposition: inline`, or is an image under ~20 KB with no filename (or a generic one such as `noname`, `image`, `mobile`, `email`). Count them for the "N signature images hidden · Show" footer; Show reveals them in a separate group.
 2. **Identical files** (same content hash) sent more than once are listed under each message that sent them. A file with the **same name but different content** later in the thread gets a `v2`, `v3`… badge.
-3. **Drive links** in the body count as attachments, typed by the linked file.
-4. Rail keyboard: ⇧A focus rail · J/K move · Space Quick Look · ↵ jump to the email (expands + flashes + moves the strip) · ⌘S save · esc back to reader.
+3. **Shared files** (links to Google Drive, Dropbox, SharePoint and OneDrive) count as attachments, typed by the linked file. The rail lists them last, under "Shared files", with the name of the service.
+4. **Invitations** (.ics) show the event in the rail: a calendar page as the tile, the title, and below it when, how often, where, who, the notes and a Join button. Times are the reader's own, with the sender's time when it differs. Cancelled events are struck out.
+5. **Meetings** (links to Zoom, Teams and Google Meet) are listed once each under "Meetings", after the attachments, with a Join button. They don't count as attachments.
+6. Rail keyboard: ⇧A focus rail · J/K move · Space Quick Look · ↵ jump to the email (expands + flashes + moves the strip) · ⌘S save · esc back to reader.
 
 ## Non-negotiables (from the design system README)
 

@@ -1,24 +1,27 @@
 //! Which files in a conversation are real attachments, and which are only part of how an email looks.
 
-use crate::mail::{html_to_text, unescape, File, Mail};
+use crate::links::{meetings, shared_files, Link};
+use crate::mail::{File, Mail};
 use crate::store::StoredMail;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 /// Images below this with a meaningless name are signature images.
 const SMALL: i64 = 20_000;
 
-/// A file or Drive link as the attachment list shows it.
+/// A file, a link to one, or a video meeting, as the attachment list shows it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listed {
-    /// `None` for Drive links.
+    /// `None` for links.
     pub id: Option<i64>,
     pub url: Option<String>,
     pub name: String,
-    /// `pdf`, `image`, `doc`, `sheet`, `slides`, `zip` or `other`.
+    /// `pdf`, `image`, `doc`, `sheet`, `slides`, `zip`, `event`, `folder` or `other`; or `zoom`, `teams` or `meet`.
     pub kind: &'static str,
-    /// Unknown for Drive links.
+    /// Where a shared file is, or the number of a meeting.
+    pub note: String,
+    /// Unknown for links.
     pub size: Option<i64>,
     /// 2 or more when an earlier email had a different file with this name.
     pub version: usize,
@@ -35,7 +38,7 @@ pub fn list(messages: &[StoredMail]) -> Vec<Listed> {
     let mut linked = HashSet::new();
     let mut all = vec![];
     for (message, m) in messages.iter().enumerate() {
-        for (file, id) in m.mail.files.iter().zip(&m.file_ids) {
+        for (file, id) in m.mail.files.iter().zip(&m.file_ids).filter(|(f, _)| !is_double(&m.mail, f)) {
             let hidden = is_hidden(&m.mail, file);
             let version = if hidden {
                 1
@@ -46,24 +49,63 @@ pub fn list(messages: &[StoredMail]) -> Vec<Listed> {
                     known.len() - 1
                 }) + 1
             };
-            all.push(Listed { id: Some(*id), url: None, name: file.name.clone(), kind: kind(&file.name, &file.mime), size: Some(file.size), version, message, hidden });
+            all.push(Listed { id: Some(*id), url: None, name: file.name.clone(), kind: kind(&file.name, &file.mime), note: String::new(), size: Some(file.size), version, message, hidden });
         }
         // Replies quote the links of earlier emails, so each is listed where it first appears.
-        for link in drive_links(&m.mail) {
-            if linked.insert(link.id) {
-                all.push(Listed { id: None, url: Some(link.url), name: link.name, kind: link.kind, size: None, version: 1, message, hidden: false });
+        for link in shared_files(&m.mail) {
+            if linked.insert(link.id.clone()) {
+                all.push(listed(link, message));
             }
         }
     }
     all
 }
 
-/// How many real attachments an email has, and the Drive files it links to.
-pub(crate) fn count(mail: &Mail) -> (usize, Vec<String>) {
-    let mut links: Vec<String> = drive_links(mail).into_iter().map(|l| l.id).collect();
-    links.sort();
-    links.dedup();
-    (mail.files.iter().filter(|f| !is_hidden(mail, f)).count(), links)
+/// The video meetings in a conversation, each where it first appears.
+pub fn list_meetings(messages: &[StoredMail]) -> Vec<Listed> {
+    let mut seen = HashSet::new();
+    let all = messages.iter().enumerate().flat_map(|(message, m)| meetings(&m.mail).into_iter().map(move |link| (link, message)));
+    all.filter(|(link, _)| seen.insert(link.id.clone())).map(|(link, message)| listed(link, message)).collect()
+}
+
+fn listed(link: Link, message: usize) -> Listed {
+    Listed { id: None, url: Some(link.url), name: link.name, kind: link.kind, note: link.note, size: None, version: 1, message, hidden: false }
+}
+
+/// An attachment as the list of conversations shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Chip {
+    pub id: Option<i64>,
+    pub url: Option<String>,
+    pub name: String,
+    pub kind: String,
+    /// The same for copies of a file.
+    pub key: String,
+}
+
+/// The most a conversation shows in the list. More would only make the list slower.
+const MOST: usize = 40;
+
+/// What an email's row needs: its real attachments, then the files it links to.
+pub(crate) fn chips(mail: &Mail, ids: &[i64]) -> Vec<Chip> {
+    let real = mail.files.iter().zip(ids).filter(|(f, _)| !is_hidden(mail, f) && !is_double(mail, f));
+    let files = real.map(|(f, id)| Chip {
+        id: Some(*id), url: None, name: f.name.clone(), kind: kind(&f.name, &f.mime).into(), key: format!("{} {}", f.name.to_lowercase(), f.size),
+    });
+    files.chain(shared_files(mail).into_iter().map(|l| Chip { id: None, url: Some(l.url), name: l.name, kind: l.kind.into(), key: l.id })).collect()
+}
+
+/// Newest first, and how many didn't fit. `chips` are oldest first.
+/// A file sent again counts as new, but a link doesn't: every reply quotes it.
+pub(crate) fn newest(chips: impl DoubleEndedIterator<Item = Chip>) -> (usize, Vec<Chip>) {
+    let mut seen = HashSet::new();
+    let mut all: Vec<Chip> = chips.filter(|c| c.id.is_some() || seen.insert(c.key.clone())).collect();
+    all.reverse();
+    seen.clear();
+    all.retain(|c| seen.insert(c.key.clone()));
+    let more = all.len().saturating_sub(MOST);
+    all.truncate(MOST);
+    (more, all)
 }
 
 /// As far as Kite can tell: names and sizes first, and the content once it was needed.
@@ -73,6 +115,11 @@ fn same(a: &File, b: &File) -> bool {
 
 fn is_hidden(mail: &Mail, file: &File) -> bool {
     in_text(mail, file) || (is_picture(file) && (file.inline == Some(true) || is_nameless(file)))
+}
+
+/// Invitations carry the same event twice: for the mail app, and as a file to save.
+fn is_double(mail: &Mail, file: &File) -> bool {
+    file.mime == "text/calendar" && mail.files.iter().any(|f| f.mime != "text/calendar" && kind(&f.name, &f.mime) == "event")
 }
 
 /// The email's own text shows it.
@@ -111,83 +158,21 @@ pub(crate) fn to_compare(messages: &[StoredMail]) -> Vec<i64> {
     ids
 }
 
-fn kind(name: &str, mime: &str) -> &'static str {
+pub(crate) fn kind(name: &str, mime: &str) -> &'static str {
     let extension = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
     match extension.as_str() {
         "pdf" => "pdf",
         "doc" | "docx" | "odt" | "rtf" | "txt" | "md" | "pages" => "doc",
         "xls" | "xlsx" | "xlsm" | "ods" | "csv" | "tsv" | "numbers" => "sheet",
         "ppt" | "pptx" | "odp" | "key" => "slides",
+        "ics" | "ical" | "ifb" => "event",
         "zip" | "gz" | "tgz" | "tar" | "7z" | "rar" => "zip",
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "tif" | "tiff" | "bmp" | "svg" => "image",
         _ if mime.starts_with("image/") => "image",
         _ if mime == "application/pdf" => "pdf",
+        _ if matches!(mime, "text/calendar" | "application/ics") => "event",
         _ => "other",
     }
-}
-
-struct Link {
-    id: String,
-    url: String,
-    name: String,
-    kind: &'static str,
-}
-
-/// Links to files in Google Drive. Kite can't ask Drive about them, so the name is the link's own text.
-fn drive_links(mail: &Mail) -> Vec<Link> {
-    let Some(html) = &mail.html else {
-        return mail.text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | ')')).filter_map(|word| drive_link(word, "")).collect();
-    };
-    if !html.contains("drive.google.com") && !html.contains("docs.google.com") {
-        return vec![];
-    }
-    let lower = html.to_ascii_lowercase();
-    let mut found = vec![];
-    let mut at = 0;
-    while let Some(start) = lower[at..].find("<a ").map(|i| at + i) {
-        let Some(head) = lower[start..].find('>').map(|i| start + i) else { break };
-        let end = lower[head..].find("</a").map_or(html.len(), |i| head + i);
-        let tag = &html[start..head];
-        let href = lower[start..head].find("href=").and_then(|i| {
-            let value = &tag[i + 5..];
-            let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-            value[1..].split(quote).next()
-        });
-        found.extend(href.and_then(|href| drive_link(&unescape(href), &html_to_text(&html[head + 1..end]))));
-        at = end;
-    }
-    found
-}
-
-fn drive_link(address: &str, text: &str) -> Option<Link> {
-    let url = url::Url::parse(address).ok().filter(|u| u.scheme() == "https")?;
-    let parts: Vec<&str> = url.path_segments()?.collect();
-    // Links in Workspace carry "/a/company.com" or "/u/0" first.
-    let after = |word: &str| parts.iter().position(|p| *p == word).and_then(|i| parts.get(i + 1)).map(|id| id.to_string());
-    let has = |word: &str| parts.contains(&word);
-    let (id, kind, plain) = match url.host_str()? {
-        "docs.google.com" => {
-            let (kind, plain) = if has("document") {
-                ("doc", "Google Doc")
-            } else if has("spreadsheets") {
-                ("sheet", "Google Sheet")
-            } else if has("presentation") {
-                ("slides", "Google Slides")
-            } else {
-                return None;
-            };
-            (after("d")?, kind, plain)
-        }
-        "drive.google.com" => {
-            let query = || url.query_pairs().find(|(k, _)| k == "id").map(|(_, v)| v.to_string());
-            (after("d").or_else(|| after("folders")).or_else(query)?, "other", "Drive file")
-        }
-        _ => return None,
-    };
-    let text = text.trim();
-    let name = if text.is_empty() || text.starts_with("http") { plain.to_string() } else { text.chars().take(120).collect() };
-    let kind = if kind == "other" { self::kind(&name, "") } else { kind };
-    Some(Link { id, url: url.into(), name, kind })
 }
 
 #[cfg(test)]
@@ -250,7 +235,34 @@ mod tests {
         assert_eq!(short, [("Costs 2026", "sheet", 0), ("plan.pdf", "pdf", 0), ("Drive file", "other", 0)]);
         assert!(found[0].url.as_ref().unwrap().ends_with("usp=sharing&x=1"));
         let plain = Mail { text: "See https://docs.google.com/document/d/D1/edit now".into(), ..Mail::default() };
-        assert_eq!(drive_links(&plain)[0].name, "Google Doc");
+        assert_eq!(shared_files(&plain)[0].name, "Google Doc");
+    }
+
+    #[test]
+    fn rows_show_the_newest_first_and_each_file_once() {
+        let link = "<a href=\"https://docs.google.com/document/d/D1/edit\">Notes</a>";
+        let messages = [
+            (link, vec![file("po.pdf", "", 10), file("image001.png", "image/png", 900)]),
+            (link, vec![file("po.pdf", "", 10), file("plan.pdf", "", 5)]),
+            (link, vec![file("plan.pdf", "", 6)]),
+        ];
+        let all = messages.into_iter().enumerate().flat_map(|(i, (html, files))| {
+            let m = email(i as i64, html, files);
+            chips(&m.mail, &m.file_ids)
+        });
+        let (more, shown) = newest(all.collect::<Vec<_>>().into_iter());
+        let names: Vec<_> = shown.iter().map(|c| (c.name.as_str(), c.id)).collect();
+        assert_eq!((more, names), (0, vec![("plan.pdf", Some(20)), ("plan.pdf", Some(11)), ("po.pdf", Some(10)), ("Notes", None)]));
+        let many = (0..50).map(|i| Chip { id: Some(i), url: None, name: String::new(), kind: String::new(), key: i.to_string() });
+        let (more, shown) = newest(many);
+        assert_eq!((more, shown.len(), shown[0].id), (10, MOST, Some(49)));
+    }
+
+    #[test]
+    fn an_invitation_is_listed_once() {
+        let twice = || vec![file("invite.ics", "text/calendar", 900), file("invite.ics", "application/ics", 900)];
+        let found = list(&[email(1, "", twice()), email(2, "", vec![file("invite.ics", "text/calendar", 900)])]);
+        assert_eq!(found.iter().map(|f| (f.id, f.kind)).collect::<Vec<_>>(), [(Some(11), "event"), (Some(20), "event")]);
     }
 
     #[test]

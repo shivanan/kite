@@ -110,9 +110,22 @@ fn collect(part: &Payload, html: &mut Vec<String>, text: &mut Vec<String>, files
         let content = String::from_utf8_lossy(&decode(data).unwrap_or_default()).into_owned();
         if mime == "text/html" { html.push(content) } else { text.push(content) }
     } else if let Some(id) = &part.body.attachment_id {
-        let name = if part.filename.is_empty() { "attachment".into() } else { part.filename.clone() };
+        let name = match part.filename.as_str() {
+            "" if mime == "text/calendar" => "invite.ics".into(),
+            "" => "attachment".into(),
+            name => name.into(),
+        };
         files.push(File { attachment_id: id.clone(), name, mime, size: part.body.size, content_id, inline: Some(disposition(part, "inline")), hash: None });
+    } else if mime == "text/calendar" && part.body.data.is_some() {
+        // A short invitation comes with the email. `calendar_text` finds it again.
+        files.push(File { name: "invite.ics".into(), mime, size: part.body.size, inline: Some(false), ..File::default() });
     }
+}
+
+/// The invitation inside an email, for one that isn't an attachment of its own.
+pub fn calendar_text(part: &Payload) -> Option<Vec<u8>> {
+    let own = part.mime_type.eq_ignore_ascii_case("text/calendar").then(|| part.body.data.as_ref().and_then(|d| decode(d).ok())).flatten();
+    own.or_else(|| part.parts.iter().find_map(calendar_text))
 }
 
 fn is_file(part: &Payload) -> bool {
@@ -263,5 +276,17 @@ mod tests {
         let mail = parse(json!({}));
         assert!(mail.html.is_none() && mail.text.is_empty() && mail.from_addr.is_empty());
         assert!(parse(json!({"mimeType": "text/plain", "body": {"data": "!!"}})).text.is_empty());
+    }
+
+    #[test]
+    fn a_short_invitation_inside_an_email_is_a_file() {
+        let message: Message = serde_json::from_value(serde_json::json!({
+            "id": "m", "threadId": "t", "payload": {"mimeType": "multipart/alternative", "parts": [
+                {"mimeType": "text/plain", "body": {"data": "SGk=", "size": 2}},
+                {"mimeType": "text/calendar", "body": {"data": "QkVHSU4=", "size": 5}}]}
+        })).unwrap();
+        assert_eq!(calendar_text(message.payload.as_ref().unwrap()).as_deref(), Some(&b"BEGIN"[..]));
+        let mail = Mail::from(message);
+        assert_eq!((mail.text.as_str(), mail.files[0].name.as_str(), mail.files[0].attachment_id.as_str()), ("Hi", "invite.ics", ""));
     }
 }

@@ -205,15 +205,18 @@ async fn rows_show_attachments_labels_and_who_wrote_last() {
     w.sync().await.unwrap();
     let rows = || w.store.threads(None, "INBOX", 9).unwrap();
     assert_eq!(rows().iter().map(|r| r.files).collect::<Vec<_>>(), [0, 2], "one file and one Drive link, sent twice");
+    let names = || rows()[1].shown.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(), ["Budget.xlsx", "Google Doc"], "the newest first");
     let chips: Vec<_> = rows()[1].labels.iter().map(|l| (l.name.clone(), l.tone.clone())).collect();
     assert_eq!(chips, [("Plain".into(), "lilac".into()), ("Urgent".into(), "rose".into())]);
     assert_eq!(w.store.inbox_unread().unwrap(), [(w.account, 1)]);
     assert!(w.store.labels_without_tone(w.account).unwrap().is_empty(), "each colour is asked for once");
 
     // As after upgrading a database from before Kite counted.
-    rusqlite::Connection::open(w._dir.path().join("kite.sqlite3")).unwrap().execute_batch("UPDATE messages SET files=NULL, links=NULL; UPDATE threads SET files=0").unwrap();
+    rusqlite::Connection::open(w._dir.path().join("kite.sqlite3")).unwrap().execute_batch("UPDATE messages SET files=NULL, links=NULL, shown=NULL; UPDATE threads SET files=0, shown='[0,[]]'").unwrap();
     assert_eq!((w.store.count_files(2).unwrap(), w.store.count_files(2).unwrap(), w.store.count_files(2).unwrap()), (2, 1, 0));
     assert_eq!(rows().iter().map(|r| r.files).collect::<Vec<_>>(), [0, 2]);
+    assert_eq!(names(), ["Budget.xlsx", "Google Doc"]);
 }
 
 #[tokio::test]

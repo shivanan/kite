@@ -3,6 +3,7 @@
 pub mod actions;
 pub mod attachments;
 pub mod backup;
+pub mod calendar;
 pub mod compose;
 pub mod dates;
 pub mod demo;
@@ -10,6 +11,7 @@ pub mod email_html;
 pub mod error;
 pub mod gmail;
 pub mod keychain;
+pub mod links;
 pub mod log;
 pub mod logins;
 pub mod mail;

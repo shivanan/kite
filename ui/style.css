@@ -143,6 +143,19 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 .k-att-meta { display: flex; align-items: center; gap: 4px; min-width: 0; font: var(--type-meta); color: var(--ink-faint); white-space: nowrap; }
 .k-att[aria-selected="true"] :is(.k-att-meta, .k-att-size) { color: var(--ink-muted); }
 .k-att-date { flex: none; font-variant-numeric: tabular-nums; }
+.k-att-note { overflow: hidden; text-overflow: ellipsis; }
+.k-att-ver.is-off { background: var(--danger-soft); color: var(--danger); }
+.k-att-tile.has-icon { place-content: center; place-items: center; padding: 0; letter-spacing: 0; }
+.k-att-tile.has-icon b { font: 600 15px/16px var(--font-sans); font-variant-numeric: tabular-nums; }
+.k-join { flex: none; background: var(--accent-soft); color: var(--accent); }
+.k-join:hover { background: var(--accent); color: var(--on-accent); }
+.k-att[aria-selected="true"] .k-join { background: var(--accent); color: var(--on-accent); }
+.k-event { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); margin-top: var(--space-2); padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-raised); color: var(--ink); font: var(--type-snippet); }
+.k-event-line { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: var(--space-2); overflow-wrap: anywhere; }
+.k-event-line .icon { margin-top: 2px; color: var(--ink-muted); }
+.k-event-line small { display: block; font: var(--type-meta); line-height: 16px; color: var(--ink-muted); }
+.k-event.is-off .k-event-line:first-child div { text-decoration: line-through; }
+.k-event-notes { margin: 0; color: var(--ink-muted); white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .k-att-size { font: var(--type-meta); color: var(--ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .k-att-actions { display: none; gap: 2px; }
 .k-att:is(:hover, [aria-selected="true"]) .k-att-actions { display: flex; }
@@ -235,6 +248,15 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 .k-msg-flags { display: flex; gap: 6px; align-items: center; min-height: 14px; }
 .k-msg-att { display: inline-flex; gap: 2px; align-items: center; }
 .k-star { color: var(--star); display: inline-flex; }
+/* Attachments, in one line that scrolls sideways and fades out where it is cut. */
+.k-msg.has-files { height: 86px; contain-intrinsic-size: auto 86px; }
+.k-msg-files { grid-column: 3 / -1; display: flex; align-items: center; gap: 6px; margin-top: 6px; padding-right: var(--space-6); overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--space-6)); mask-image: linear-gradient(to left, transparent, #000 var(--space-6)); }
+.k-file { flex: none; display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 24px; padding: 0 var(--space-2); box-sizing: border-box; border: 0; border-radius: var(--radius-xs); background: var(--surface-sunken); color: var(--ink-muted); font: var(--type-meta); cursor: default; }
+.k-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-msg:is(:hover, [aria-selected="true"], [aria-checked="true"]) .k-file { background: var(--surface-raised); }
+.k-msg .k-file:hover { color: var(--ink); }
+.k-msg.has-files .k-msg-att { display: none; }
 .k-msg-actions { position: absolute; right: var(--space-2); top: 14px; display: flex; gap: 2px; }
 .k-msg:has(.k-msg-actions) .k-msg-meta { visibility: hidden; }
 .k-msg-actions .k-icon-btn { width: 28px; height: 28px; }
@@ -247,6 +269,8 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 [data-compact] .k-msg-line:first-child { flex: 0 0 clamp(120px, 15vw, 220px); }
 [data-compact] .k-msg-line:last-child { flex: 1; }
 [data-compact] .k-msg-meta { flex-direction: row-reverse; align-items: center; gap: var(--space-2); padding-top: 0; }
+[data-compact] .k-msg-files { display: none; }
+[data-compact] .k-msg .k-msg-att { display: inline-flex; }
 [data-compact] .k-msg-actions { top: 2px; }
 [data-compact] .k-day { padding-top: var(--space-3); }
 .k-note { padding: var(--space-4) calc(var(--space-6) + var(--space-3)); color: var(--ink-muted); }

@@ -36,7 +36,7 @@ In a conversation, `/` searches just that one: `Enter` and `Shift+Enter` go thro
 
 Search understands `from:`, `to:`, `subject:`, `is:unread`, `is:starred`, `in:inbox`, `in:sent`, `has:attachment` and quotes offline. Gmail answers everything else.
 
-A conversation fills the window: a stop for each email on the left (`N` and `P` move between them), its attachments on the right (`Shift+A`), and `U` to go back. Signature images are left out of the attachments; **Show** lists them.
+A conversation fills the window: a stop for each email on the left (`N` and `P` move between them), its attachments on the right (`Shift+A`), and `U` to go back. Signature images are left out of the attachments; **Show** lists them. Calendar files show their event, and video meetings and shared files (Google Drive, Dropbox, SharePoint, OneDrive) are listed below the attachments. Kite recognises those by their address alone and never contacts the services. In the list, each conversation shows its attachments; click one for Quick Look, or press `Cmd+O`.
 
 ## Looking after it
 **Status**, opened by the line at the bottom of the sidebar or with `Cmd+K`, shows how each account is doing, the last backup and what Kite did to your mail. It lists actions, not every email you opened.
@@ -74,6 +74,6 @@ Sign in with one personal Gmail and one Workspace account. Logins are kept in th
 ## Layout
 - `crates/kite-core`: everything without a user interface. `sync.rs` keeps `store.rs` (SQLite) matching `gmail.rs`; `quota.rs` paces it.
 - `src-tauri`: the Mac app. `app.rs` holds the commands the interface calls; `act.rs` holds those that change mail; `health.rs` holds status, backups and removing accounts; `reader_keys.rs` handles key presses inside emails.
-- Email pages are built by `email_html.rs`; `attachments.rs` decides what counts as an attachment and `quotes.rs` folds quoted emails.
+- Email pages are built by `email_html.rs`; `attachments.rs` decides what counts as an attachment, `links.rs` finds shared files and meetings, `calendar.rs` reads invitations and `quotes.rs` folds quoted emails.
 - `ui`: the interface. Every shortcut is in the table in `main.ts`; `rows.ts` and `sidebar.ts` make up the inbox; `strip.ts` and `rail.ts` are the two sides of a conversation.
 - `docs/design`: the design. Colours, type and sizes come from its `tokens.json`; after changing it, run `bun run tokens`.

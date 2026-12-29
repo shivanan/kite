@@ -1,6 +1,7 @@
 //! Measures the local database with 100,000 made-up messages, against the plan's limits.
 //!   cargo run --release -p kite-core --example speed_check
 
+use kite_core::attachments::{list, list_meetings};
 use kite_core::email_html::{quote_texts, thread_page, View};
 use kite_core::mail::Mail;
 use kite_core::store::{Store, StoredMail, ALL_MAIL};
@@ -53,6 +54,17 @@ fn main() -> Result<()> {
         assert!(thread_page(&long, &View::default()).len() < 100_000);
         Ok(())
     })?;
+    // The same, with every reply also carrying the links of the earlier ones.
+    let linked: Vec<StoredMail> = long.into_iter().enumerate().map(|(i, mut m)| {
+        let links = "<p><a href=\"https://docs.google.com/document/d/abc/edit\">Plan</a> https://team.zoom.us/j/84512345678</p>".repeat(1 + i);
+        m.mail.html = m.mail.html.map(|html| html + &links);
+        m
+    }).collect();
+    measure("find the files and meetings of a very long conversation", 100.0, &mut || {
+        assert_eq!((list(&linked).len(), list_meetings(&linked).len()), (1, 1));
+        Ok(())
+    })?;
+    let long = linked;
     // Only for the first letter of a search inside it.
     measure("read the quotes of a very long conversation", 400.0, &mut || {
         assert_eq!(quote_texts(&long).len(), long.len());

@@ -102,7 +102,7 @@ fn main() {
         ($($extra:path),*) => {
             tauri::generate_handler![
                 app::accounts, app::inbox_unread, app::connect, app::sign_in, app::threads, app::search, app::search_gmail,
-                app::thread, app::details, source::view_source, app::quote, app::quotes_with, app::quote_hits, app::place_size, app::symbols, app::quick_look, app::complete_thread, app::allow_images, app::save_attachment,
+                app::thread, app::event, app::details, source::view_source, app::quote, app::quotes_with, app::quote_hits, app::place_size, app::symbols, app::quick_look, app::complete_thread, app::allow_images, app::save_attachment,
                 act::act, act::mark_read, act::undo, act::label_choices, act::create_label, act::senders, act::people,
                 act::drafts, act::draft, act::new_draft, act::answer_draft, act::save_draft, act::change_sender, act::attach,
                 act::send_draft, act::send_now, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,

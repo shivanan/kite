@@ -1,4 +1,5 @@
 import type { Draft } from "./compose";
+import { chip, type Chip } from "./chips";
 import { heading, headingAhead, rowTime } from "./dates";
 import { avatar, count, el, icon } from "./parts";
 import { describeWhen } from "./when";
@@ -21,6 +22,9 @@ export interface Row {
   tone: string;
   /** How many attachments it has, without signature images. */
   files: number;
+  /** The newest of them first, each file once, and how many more there are. */
+  shown: Chip[];
+  more: number;
   labels: { id: string; name: string; tone: string }[];
   /** Set for emails you are still writing, which have negative IDs. */
   draft?: Draft;
@@ -34,7 +38,7 @@ export function draftRow(draft: Draft): Row {
     id: -draft.id, accountId: draft.accountId, senders: `${DRAFT_STATES[draft.state]}: ${draft.content.to || "nobody yet"}`,
     subject: draft.content.subject, snippet: draft.note || text.slice(0, 120), date: draft.updated, unread: draft.state === "failed" || draft.state === "unconfirmed",
     count: 1, starred: false, newest: 0, returned: null, due: draft.state === "scheduled" ? draft.sendAt : null,
-    initials: "", tone: "peach", files: 0, labels: [], draft,
+    initials: "", tone: "peach", files: 0, shown: [], more: 0, labels: [], draft,
   };
 }
 
@@ -46,7 +50,7 @@ export function headingFor(row: Row, place: string) {
   return heading(place === "INBOX" ? Math.max(row.date, row.returned ?? 0) : row.date);
 }
 
-/** One conversation: who, what and when, in two lines. `place` is the label being listed, which needs no chip. */
+/** One conversation: who, what and when, in two lines, with its attachments below. `place` is the label being listed, which needs no chip. */
 export function drawRow(row: Row, place: string) {
   const face = avatar(row.initials, row.tone);
   if (row.draft) face.append(icon("draft"));
@@ -82,6 +86,12 @@ export function drawRow(row: Row, place: string) {
   const dot = el("span", "k-msg-dot");
   if (row.unread) dot.ariaLabel = "Unread";
   const element = el("li", row.unread ? "k-msg is-unread" : "k-msg", dot, face, el("div", "k-msg-main", sender, about), el("div", "k-msg-meta", time, flags));
+  if (row.shown.length) {
+    element.classList.add("has-files");
+    const files = el("div", "k-msg-files", ...row.shown.map(chip));
+    if (row.more) files.append(el("span", "k-msg-count", `+${row.more}`));
+    element.append(files);
+  }
   element.role = "option";
   element.dataset.id = String(row.id);
   element.ariaSelected = "false";

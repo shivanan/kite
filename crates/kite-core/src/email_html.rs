@@ -257,7 +257,7 @@ fn has_colours(html: &str) -> bool {
 fn tone_of_kind(kind: &str) -> &'static str {
     match kind {
         "pdf" => "rose",
-        "image" => "sky",
+        "image" | "event" => "sky",
         "doc" => "lilac",
         "sheet" => "mint",
         "slides" => "peach",
@@ -392,7 +392,7 @@ mod tests {
             ..Mail::default()
         };
         let messages = [StoredMail { id: 1, unread: false, mail, file_ids: vec![] }];
-        let file = |name: &str, hidden| Listed { id: Some(1), url: None, name: name.into(), kind: "pdf", size: Some(1500), version: 1, message: 0, hidden };
+        let file = |name: &str, hidden| Listed { id: Some(1), url: None, name: name.into(), kind: "pdf", note: String::new(), size: Some(1500), version: 1, message: 0, hidden };
         let files = [file("logo.png", true), file("a&b.pdf", false)];
         let view = View { files: &files, actions: "https://kite.invalid/secret/", ..View::default() };
         let page = thread_page(&messages, &view);

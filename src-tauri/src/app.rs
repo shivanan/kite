@@ -8,7 +8,7 @@ use crate::act::{now, Undo};
 use kite_core::outbox::{self, Outbox};
 use kite_core::store::{Account, Filter, Store, StoredFile, StoredMail, Thread, ThreadRow};
 use kite_core::sync::{Control, Event, Status, Syncer};
-use kite_core::{dates, demo, keychain, logins, people};
+use kite_core::{calendar, dates, demo, keychain, logins, people};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -340,8 +340,9 @@ pub struct ThreadView {
     blocked: usize,
     /// In the order the page shows them.
     messages: Vec<MessageView>,
-    /// Oldest first.
+    /// Oldest first, as are the meetings.
     files: Vec<FileView>,
+    meetings: Vec<FileView>,
 }
 
 /// One stop in the message strip.
@@ -413,7 +414,7 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
         unread: m.unread,
     }).collect();
     let counts = counts(&thread.messages, &files);
-    let files = files.into_iter().map(|file| {
+    let sent = |file: Listed| {
         let mail = &thread.messages[file.message].mail;
         FileView {
             sender: mail.from_name.clone(),
@@ -423,8 +424,21 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
             full: dates::full(mail.date),
             file,
         }
-    }).collect();
-    Ok(ThreadView { html, subject, account, account_tone: people::account_tone(at), counts, blocked, messages, files })
+    };
+    let files = files.into_iter().map(sent).collect();
+    let meetings = attachments::list_meetings(&thread.messages).into_iter().map(sent).collect();
+    Ok(ThreadView { html, subject, account, account_tone: people::account_tone(at), counts, blocked, messages, files, meetings })
+}
+
+/// What a calendar file says. `None` if it has no event Kite can read.
+#[tauri::command]
+pub async fn event(app: State<'_, App>, id: i64) -> Answer<Option<calendar::Event>> {
+    let known = app.store.file(id).map_err(text)?.is_some_and(|f| f.file.size <= calendar::MAX_SIZE);
+    if !known {
+        return Ok(None);
+    }
+    let (_, bytes) = download(&app, id).await?;
+    Ok(calendar::read(&bytes, now()))
 }
 
 /// The quoted email folded away in one message, once you open it.
@@ -569,6 +583,9 @@ pub async fn save_attachment(handle: AppHandle, app: State<'_, App>, id: i64) ->
 async fn download(app: &App, id: i64) -> Answer<(StoredFile, Vec<u8>)> {
     let file = app.store.file(id).map_err(text)?.ok_or("This attachment is no longer in Gmail.")?;
     if app.sample {
+        if file.file.name.ends_with(".ics") {
+            return Ok((file, demo::invitation()));
+        }
         let text = format!("This is a sample file: {}", file.file.name);
         return Ok((file, text.into_bytes()));
     }

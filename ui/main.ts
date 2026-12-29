@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
+import { preview, type Chip } from "./chips";
 import { Shortcuts, type Command } from "./commands";
 import type { Draft, Target } from "./compose";
 import { confirm, pick, pickTime, type Item } from "./menu";
@@ -30,6 +31,7 @@ interface Thread {
   /** How many senders' pictures are held back. */
   blocked: number;
   files: Attachment[];
+  meetings: Attachment[];
   messages: Message[];
 }
 
@@ -340,7 +342,7 @@ async function show() {
   if (id !== rows[selected]?.id || screen !== "conversation") return;
   delete document.body.dataset.draft;
   strip.show(thread.messages, thread.messages.map((_, i) => thread.files.filter((f) => f.message === i && !f.hidden).length));
-  rail.show(id, thread.files);
+  rail.show(id, thread.files, thread.meetings);
   drawSubject(thread);
   // Reloading the same page would be a waste.
   const same = showing.id === id;
@@ -527,7 +529,10 @@ const loadAccounts = setUpAccounts((next) => {
 const rowUnder = (e: MouseEvent) => rows.findIndex((r) => String(r.id) === (e.target as Element).closest<HTMLElement>("li")?.dataset.id);
 /** The mouse went down with Shift, so it is selecting, even if you let go of Shift first. */
 let stretching = false;
+let stretched = 0;
 list.addEventListener("mousedown", (e) => {
+  // One from the click before could end this one.
+  clearTimeout(stretched);
   stretching = e.shiftKey && e.button === 0 && !rowActions.covers(e);
   if (!stretching) return;
   // Or the text would be selected instead.
@@ -541,7 +546,7 @@ list.addEventListener("mouseover", (e) => {
   if (index >= 0 && index !== selected) stretchTo(index);
 });
 // After the click that follows, which mustn't open anything.
-addEventListener("mouseup", () => setTimeout(() => (stretching = false)));
+addEventListener("mouseup", () => (stretched = window.setTimeout(() => (stretching = false))));
 list.addEventListener("click", (e) => {
   const index = rowUnder(e);
   if (index < 0 || stretching || rowActions.covers(e)) return;
@@ -847,17 +852,17 @@ function back() {
 // Links, unsubscribe, print, find
 
 async function openSomething() {
-  if (screen === "list") return say("Open a conversation first.");
-  type Choice = { url: string } | { file: Attachment };
+  type Choice = { url: string } | { file: Chip };
+  const files = screen === "list" ? current()?.shown ?? [] : rail.files.filter((f) => !f.hidden);
   const items: Item<Choice>[] = [
-    ...rail.files.filter((f) => !f.hidden).map((file) => ({ name: file.name, hint: "Quick Look", value: { file } })),
+    ...files.map((file) => ({ name: file.name, hint: file.url ? new URL(file.url).host : "Quick Look", value: { file } })),
     // The attachments are links in the page too.
-    ...conversation.links().filter(({ url }) => new URL(url).host !== "kite.invalid").map(({ name, url }) => ({ name, hint: new URL(url).host, value: { url } })),
+    ...(screen === "list" ? [] : conversation.links()).filter(({ url }) => new URL(url).host !== "kite.invalid").map(({ name, url }) => ({ name, hint: new URL(url).host, value: { url } })),
   ];
   if (!items.length) return say("No links or attachments here.");
   const choice = await pick("Open a link or attachment", items);
   if (!choice) return;
-  if ("file" in choice) await rail.preview(choice.file);
+  if ("file" in choice) await preview(choice.file);
   else await attempt(() => invoke("open_url", { url: choice.url }));
 }
 
@@ -926,8 +931,15 @@ const openStatus = () =>
 // Every command, for both the keyboard and the command menu
 
 const both: Command["where"] = ["list", "reader"];
-/** A screenful of the list, keeping one row in sight. */
-const page = () => Math.max(1, Math.floor(list.clientHeight / (mark()?.offsetHeight || 56)) - 1);
+/** Moves the cursor a screenful, keeping one row in sight. Rows with attachments are taller. */
+function page(step: 1 | -1) {
+  let to = selected;
+  for (let room = list.clientHeight; rows[to + step]; to += step) {
+    room -= elements.get(rows[to].id)!.element.offsetHeight;
+    if (room < elements.get(rows[to + step].id)!.element.offsetHeight) break;
+  }
+  select(to === selected ? selected + step : to);
+}
 const goTo = (label: string) => () => go({ label });
 
 const group = (name: string, list: Omit<Command, "group">[]): Command[] => list.map((c) => ({ ...c, group: name }));
@@ -952,8 +964,8 @@ const commands: Command[] = [
     { name: "Open", keys: ["enter", "o"], where: ["list"], run: openCurrent, hidden: true },
     { name: "Back", keys: ["escape"], where: both, run: back, hidden: true },
     { name: "Back to the list", keys: ["u"], where: ["reader"], run: leave },
-    { name: "Page down", keys: ["space"], where: ["list"], run: () => select(selected + page()), hidden: true },
-    { name: "Page up", keys: ["shift+space"], where: ["list"], run: () => select(selected - page()), hidden: true },
+    { name: "Page down", keys: ["space"], where: ["list"], run: () => page(1), hidden: true },
+    { name: "Page up", keys: ["shift+space"], where: ["list"], run: () => page(-1), hidden: true },
     { name: "Jump to top", keys: ["cmd+arrowup"], where: ["list"], run: () => select(0) },
     { name: "Jump to bottom", keys: ["cmd+arrowdown"], where: ["list"], run: () => select(rows.length - 1) },
     { name: "Show new messages", keys: ["shift+n"], where: both, run: () => (void invoke("check_now"), select(0)) },
@@ -1006,6 +1018,7 @@ const commands: Command[] = [
   ...group("Attachments", [
     { name: "Go to the attachments", keys: ["shift+a"], where: ["reader"], run: () => rail.focus() },
     { name: "Show or hide the attachments", keys: ["cmd+alt+0"], where: ["reader"], run: () => rail.toggle() },
+    { name: "Join the meeting", keys: [], where: ["reader", "rail"], run: () => rail.joinLatest() },
     { name: "Next attachment", keys: ["j", "arrowdown"], where: ["rail"], run: () => rail.move(1) },
     { name: "Previous attachment", keys: ["k", "arrowup"], where: ["rail"], run: () => rail.move(-1) },
     { name: "Quick Look", keys: ["space"], where: ["rail"], run: () => rail.previewActive() },

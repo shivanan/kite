@@ -225,7 +225,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await refresh();
 
     const rows = [...list.querySelectorAll<HTMLElement>("li[data-id]")];
-    check("rows are 56 points high", rows.slice(0, 5).every((r) => r.getBoundingClientRect().height === 56));
+    const tall = (r: HTMLElement) => r.querySelector(".k-file") !== null;
+    check("rows are 56 points high, and 86 with attachments", rows.slice(0, 30).every((r) => r.getBoundingClientRect().height === (tall(r) ? 86 : 56)));
     const headings = [...list.querySelectorAll(".k-day")].map((h) => h.textContent);
     check("rows sit under dates, each once", headings.length > 0 && new Set(headings).size === headings.length, headings.join());
     list.scrollTop = 400;
@@ -298,13 +299,13 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await type("k", 40, "cmd");
     await choose("compact");
     await wait(200);
-    check("and the command puts two lines back", at.offsetHeight === 56 && (await invoke("compact")) === false);
+    check("and the command puts two lines back", at.offsetHeight === (at.querySelector(".k-file") ? 86 : 56) && (await invoke("compact")) === false);
     check("the title says how many are selected", $("place-about").textContent === "1 selected");
     await type("x", 7);
   };
   /** The design's own conversation, and one with 60 emails. */
   const conversationView = async () => {
-    const [showcase, long] = await invoke<number[]>("selftest_showcase");
+    const [showcase, long, visit] = await invoke<number[]>("selftest_showcase");
     await refresh();
     const openIt = async (id: number) => {
       shows(String(id))!.click();
@@ -535,6 +536,39 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("the strip keeps the current stop in view", now() === 39 && top(39) === 16 && stop.top >= strip.top && stop.bottom <= strip.bottom, `stop ${now()}, top ${top(39)}`);
     check("changed files are numbered through the conversation", !!$("rail-list").textContent?.includes("v15"));
     await picture("long");
+    await type("u", 32);
+
+    // Attachments in the list, and what the sidebar makes of invitations and links.
+    list.scrollTop = 0;
+    await wait(200);
+    const line = shows(String(visit))!.querySelector<HTMLElement>(".k-msg-files")!;
+    const chips = [...line.children] as HTMLElement[];
+    const words = chips.map((c) => c.textContent);
+    check("a row with attachments is taller", shows(String(visit))!.offsetHeight === 86, `${shows(String(visit))!.offsetHeight}`);
+    check("the list shows every attachment, newest first, in one line", words.length === 13 && words[0] === "Handover minutes" && words.at(-1) === "Floor plan level 2.pdf"
+      && new Set(chips.map((c) => c.offsetTop)).size === 1 && words.filter((w) => w === "invite.ics").length === 1, words.join());
+    line.scrollLeft = 9999;
+    await wait(100);
+    check("and the line scrolls to the last", line.scrollLeft > 0 && chips.at(-1)!.getBoundingClientRect().right <= line.getBoundingClientRect().right - 20, `${line.scrollLeft}`);
+    line.scrollLeft = 0;
+    await picture("files");
+    await at(chips.find((c) => c.textContent === "Access form.pdf")!);
+    check("clicking one opens Quick Look and not the conversation", (await invoke<boolean>("selftest_look")) && page() === "list");
+    await wait(300);
+    list.focus();
+    await openIt(visit);
+    await wait(500);
+    const heads = [...document.querySelectorAll("#rail .k-rail-day")].map((d) => d.textContent);
+    check("meetings and shared files come after the attachments", heads.length === 5 && heads[3] === "Meetings" && heads[4] === "Shared files", heads.join());
+    const card = document.querySelector<HTMLElement>("#rail .k-event")!;
+    check("an invitation shows its details", !!card && ["10:00 – 11:30 AM", "Every week, 3 times", "Harbour Tower, Level 2, Lisbon", "Ana Silva invited you", "4 guests · 2 yes · 1 no", "Join Teams meeting"].every((w) => card.textContent!.includes(w))
+      && !card.textContent!.includes("thread.v2") && files().some((f) => f.textContent!.includes("Site visit: level 2 handover")), card?.textContent ?? "no card");
+    const list_ = files().map((f) => f.querySelector(".k-att-name")!.textContent);
+    check("each meeting and shared file is there once", list_.slice(-5).join() === "Teams meeting,Zoom meeting,Handover minutes,Handover costs.xlsx,Site drawings", list_.join());
+    check("nothing in the sidebar is cut off", $("rail-list").scrollWidth <= $("rail-list").clientWidth, `${$("rail-list").scrollWidth} in ${$("rail-list").clientWidth}`);
+    await picture("event");
+    $("rail-list").scrollTop = 9999;
+    await picture("meetings");
     await type("u", 32);
   };
   const first = row();
