@@ -5,7 +5,7 @@ use crate::mail::{html_to_text, split_address};
 use jiff::civil::{Date, DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, ZonedDateTime};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Bigger files are whole calendars rather than invitations.
 pub const MAX_SIZE: i64 = 2_000_000;
@@ -40,7 +40,22 @@ pub struct Event {
     pub past: bool,
     /// How many other events the file has.
     pub more: usize,
+    pub about: About,
 }
+
+/// Which event a calendar file is about.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct About {
+    /// Its name in every calendar program.
+    pub uid: String,
+    /// The date, if it is only about one of them.
+    pub date: Option<String>,
+    /// When it starts, if Kite is sure.
+    pub start: Option<String>,
+}
+
+/// Starts the note about a time Kite can't place.
+pub(crate) const UNKNOWN_ZONE: &str = "In the time zone";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Guest {
@@ -144,6 +159,7 @@ fn read_in(file: &[u8], now: i64, here: &TimeZone) -> Option<Event> {
         past: over && repeats.is_empty(),
         repeats,
         more: others.len(),
+        about: About::new(event.raw("UID"), event.line("RECURRENCE-ID").and_then(|l| moment(l, &calendar, here)), &start),
     })
 }
 
@@ -241,7 +257,7 @@ fn moment(line: &Line, calendar: &Part, here: &TimeZone) -> Option<Moment> {
             Moment::At(own, note)
         }
         // Kite can't tell when that is here, so it says so.
-        None => Moment::At(at.to_zoned_datetime(here.clone()).ok()?, format!("In the time zone “{city}”")),
+        None => Moment::At(at.to_zoned_datetime(here.clone()).ok()?, format!("{UNKNOWN_ZONE} “{city}”")),
     })
 }
 

@@ -294,11 +294,17 @@ pub fn calendars(store: &Store, now: i64, more: usize) -> Result<()> {
         event("Retrospective", 4, 15 * 60, 60, json!({"recurrence": ["RRULE:FREQ=MONTHLY;BYDAY=-1FR"]})),
     ])?;
     store.save_events(id("Release dates"), &[days("Version 2 ships", 4, 1, json!({})), days("Code freeze", 2, 2, json!({}))])?;
+    // The one in the email, see `invitation`.
+    let mut visit = event("Site visit: level 2 handover", 0, 0, 0, json!({"iCalUID": "visit", "location": "Harbour Tower, Level 2, Lisbon", "recurrence": ["RRULE:FREQ=WEEKLY;COUNT=3"], "organizer": ana,
+        "attendees": [{"email": "you@home.example", "self": true, "responseStatus": "needsAction"}, {"email": "lucas@team.example", "displayName": "Lucas", "responseStatus": "accepted"}]}));
+    let tomorrow = today.tomorrow().unwrap_or(today);
+    (visit["start"], visit["end"]) = (clock(tomorrow, 600), clock(tomorrow, 690));
     store.save_events(id("you@home.example"), &[
         event("Gym", -28, 7 * 60, 60, json!({"recurrence": weekly("MO,WE,SA")})),
         event("Dentist", 3, 9 * 60, 45, json!({"location": "12 Orchard Road"})),
         event("Dinner with Farid", 4, 19 * 60 + 30, 120, json!({})),
         event("Night train", 5, 22 * 60, 540, json!({})),
+        visit,
     ])?;
     store.save_events(id("Family"), &[
         days("Mum visits", 4, 5, json!({})),

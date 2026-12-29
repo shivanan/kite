@@ -671,6 +671,7 @@ pub fn allow_images(app: State<App>, id: i64) -> Answer<()> {
 #[tauri::command]
 pub async fn save_attachment(handle: AppHandle, app: State<'_, App>, id: i64) -> Answer<()> {
     let (file, bytes) = download(&app, id).await?;
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut folder = handle.path().download_dir().map_err(text)?;
     #[cfg(debug_assertions)]
     if crate::selftest::enabled() {

@@ -3,7 +3,9 @@
 use crate::act::{now, Undo};
 use crate::app::{text, Answer, App};
 use kite_core::agenda::{Calendar, Details, Showing};
+use kite_core::calendar::About;
 use kite_core::event_changes::{Conflict, EventChange, Fields, Form, Which};
+use kite_core::invitations::Invitation;
 use kite_core::google_calendar::{GoogleCalendar, API};
 use kite_core::sync::Status;
 use kite_core::{keychain, logins, oauth, Error};
@@ -88,6 +90,19 @@ pub fn change_event(handle: AppHandle, app: State<App>, id: i64, key: String, wh
 pub fn delete_event(handle: AppHandle, app: State<App>, id: i64, key: String, which: Which, notify: bool) -> Answer<bool> {
     let changes = app.store.delete_event(id, &key, which, notify, now()).map_err(text)?;
     Ok(changed(&handle, &app, changes, "delete the event"))
+}
+
+/// The event on your calendar that a calendar file is about, if you can still answer it.
+#[tauri::command(async)]
+pub fn invitation(app: State<App>, file: i64, about: About) -> Answer<Option<Invitation>> {
+    let Some(file) = app.store.file(file).map_err(text)? else { return Ok(None) };
+    app.store.invitation(file.account_id, &about, now()).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn answer_event(handle: AppHandle, app: State<App>, id: i64, key: String, which: Which, answer: String, notify: bool) -> Answer<bool> {
+    let changes = app.store.answer_event(id, &key, which, &answer, notify, now()).map_err(text)?;
+    Ok(changed(&handle, &app, changes, "answer the invitation"))
 }
 
 /// Events that you and somebody else changed, for you to choose.

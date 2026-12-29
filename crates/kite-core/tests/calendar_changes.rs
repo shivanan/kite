@@ -3,7 +3,7 @@
 mod fake_calendar;
 
 use fake_calendar::{on, Server, Trouble, World};
-use kite_core::event_changes::{EventChange, Fields, Undone, Which, UNDO};
+use kite_core::event_changes::{Change, EventChange, Fields, Undone, Which, UNDO};
 use kite_core::Error;
 use serde_json::{json, Value};
 
@@ -63,6 +63,11 @@ fn delete(w: &World, name: &str, on: u32, which: Which, notify: bool) -> Vec<Eve
     w.store.delete_event(id, &key, which, notify, NOW).unwrap()
 }
 
+fn answer(w: &World, name: &str, on: u32, which: Which, answer: &str, notify: bool) -> Vec<EventChange> {
+    let (id, key) = w.find(name, on);
+    w.store.answer_event(id, &key, which, answer, notify, NOW).unwrap()
+}
+
 /// What somebody else sees: the titles on each day, worked out by a second Kite that has only read.
 async fn at_google(w: &World) -> Vec<String> {
     let other = World::new(|s| {
@@ -82,7 +87,7 @@ async fn at_google(w: &World) -> Vec<String> {
 type Step = fn(&World);
 
 /// Everything you can do, what should be left, and what guests should hear.
-const STEPS: [(&str, Step, &[&str], &[&str]); 12] = [
+const STEPS: [(&str, Step, &[&str], &[&str]); 13] = [
     ("add", |w| {
         let fields = Fields { calendar: Some(w.calendar_id(ME)), title: Some("new".into()), guests: Some(vec!["Ann <ann@x.test>".into()]), ..day(12) };
         w.store.add_event(&fields, true, NOW).unwrap();
@@ -107,6 +112,8 @@ const STEPS: [(&str, Step, &[&str], &[&str]); 12] = [
         &["01 New Year", "05 lunch", "06 review", "07 theirs"], &[]),
     ("another calendar and title", |w| drop(change(w, "lunch", 5, Which::One, &Fields { calendar: Some(w.calendar_id(FAMILY)), ..title("picnic") }, false)),
         &["01 New Year", "04 weekly", "05 picnic", "06 review", "07 theirs", "11 weekly", "18 weekly", "25 weekly"], &[]),
+    ("answer", |w| drop(answer(w, "theirs", 7, Which::One, "maybe", true)),
+        &["01 New Year", "04 weekly", "05 lunch", "06 review", "07 theirs", "11 weekly", "18 weekly", "25 weekly"], &["change to theirs"]),
     ("several, one after the other", |w| {
         change(w, "weekly", 11, Which::One, &title("odd"), false);
         change(w, "weekly", 4, Which::All, &title("series"), false);
@@ -411,6 +418,59 @@ async fn what_you_may_not_change_says_so() {
     assert!(w.store.change_event(id, &key, Which::One, &title("lunch"), false, NOW).unwrap().is_empty(), "nothing is different");
 }
 
+/// What each guest of an event at Google answered.
+fn answers(w: &World, id: &str) -> Vec<String> {
+    w.google().calendar(ME).events[id]["attendees"].as_array().unwrap().iter().map(|g| g["responseStatus"].as_str().unwrap().to_string()).collect()
+}
+
+#[tokio::test]
+async fn an_answer_goes_with_everyone_elses() {
+    let w = ready().await;
+    answer(&w, "theirs", 7, Which::One, "maybe", false);
+    // Ann answers, and Bo invites Cy and moves it, before yours goes out.
+    let mut all = guests();
+    all[1]["responseStatus"] = "accepted".into();
+    all.as_array_mut().unwrap().push(json!({"email": "cy@x.test", "responseStatus": "declined"}));
+    elsewhere(&w, "theirs", "z", json!({"attendees": all, "location": "Room 9"}));
+    let (result, said) = w.send(LATER).await;
+    result.unwrap();
+    assert!(said.is_empty(), "an answer never makes you choose: {said:?}");
+    assert_eq!(answers(&w, "theirs"), ["tentative", "accepted", "declined"]);
+    assert_eq!(w.google().calendar(ME).events["theirs"]["location"], "Room 9");
+    assert!(w.google().emails.is_empty());
+    assert!(answer(&w, "theirs", 7, Which::One, "maybe", true).is_empty(), "the same answer again");
+
+    // Undone in time, and after it went out.
+    let done = answer(&w, "theirs", 7, Which::One, "no", false);
+    assert_eq!(w.store.undo_events(&done, NOW).unwrap(), Undone::Yes);
+    assert_eq!(w.store.event_changes_waiting(None).unwrap(), 0);
+    let done = answer(&w, "theirs", 7, Which::One, "no", false);
+    w.send(LATER).await.0.unwrap();
+    assert_eq!(answers(&w, "theirs")[0], "declined");
+    assert_eq!(w.store.undo_events(&done, LATER).unwrap(), Undone::Yes);
+    w.send(LATER).await.0.unwrap();
+    assert_eq!(answers(&w, "theirs"), ["tentative", "accepted", "declined"]);
+    let (id, key) = w.find("lunch", 5);
+    assert!(matches!(w.store.answer_event(id, &key, Which::One, "yes", false, NOW), Err(Error::Unusable(_))), "nobody asked");
+}
+
+#[tokio::test]
+async fn an_answer_for_one_date_or_all_of_them() {
+    let w = World::new(|s| {
+        some(s);
+        s.calendar(ME).events.get_mut("weekly").unwrap()["attendees"] = guests();
+    }).await;
+    w.sync().await.unwrap();
+    answer(&w, "weekly", 11, Which::One, "no", false);
+    w.send(LATER).await.0.unwrap();
+    assert_eq!(answers(&w, "weekly")[0], "accepted");
+    let one = w.google().calendar(ME).events.iter().find(|(id, _)| id.starts_with("weekly_")).map(|(_, e)| e.clone()).unwrap();
+    assert_eq!(one["attendees"][0]["responseStatus"], "declined");
+    answer(&w, "weekly", 18, Which::All, "maybe", false);
+    w.send(LATER).await.0.unwrap();
+    assert_eq!(answers(&w, "weekly"), ["tentative", "needsAction"]);
+}
+
 #[tokio::test]
 async fn hidden_guests_are_never_removed() {
     let w = World::new(|s| {
@@ -424,6 +484,8 @@ async fn hidden_guests_are_never_removed() {
     w.store.change_event(id, &key, Which::One, &title("fine"), false, NOW).unwrap();
     w.send(LATER).await.0.unwrap();
     assert_eq!(w.google().calendar(ME).events["review"]["attendees"], guests());
+    let sent = Change { answer: Some("declined".into()), ..Change::default() }.request(&json!({"attendeesOmitted": true, "attendees": guests()}));
+    assert_eq!((sent["attendeesOmitted"].as_bool(), sent["attendees"].as_array().unwrap().len()), (Some(true), 1), "only your own answer: {sent}");
 }
 
 #[tokio::test]

@@ -22,6 +22,8 @@ export interface CalendarEvent {
   past: boolean;
   /** How many other events the file has. */
   more: number;
+  /** Which event it is, for finding it on your calendar. */
+  about: { uid: string; date: string | null; start: string | null };
 }
 
 const ANSWERS = { yes: "yes", no: "no", maybe: "maybe", "": "no answer yet" };

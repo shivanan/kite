@@ -3,8 +3,10 @@ import type { Account } from "./accounts";
 import { addDays, addMonths, bars, blocks, clock, dayNumber, daysBetween, heading, isLong, longDay, monthName, monthOf, move, range, times, today, touches, weekdayName, type Bar, type Showing, type View } from "./calendar-layout";
 import type { Command } from "./commands";
 import { drawEvent, type CalendarEvent } from "./event-card";
+import { answerButtons, sendAnswer, type Answer, type Asked } from "./answers";
 import { askGuests, askWhich, EventEditor, type EventForm, type Group, type Target, type Which } from "./event-form";
 import { isDay, later, moveBy, startAt, stretchTo, timeOn, type Span } from "./event-times";
+import { pick } from "./menu";
 import { count, el, icon, kbd } from "./parts";
 import { say } from "./toast";
 
@@ -29,6 +31,8 @@ interface Details {
   calendars: string[];
   url: string | null;
   yours: boolean;
+  /** Yours, if somebody asked you. */
+  answer: Asked["answer"];
   unsure: boolean;
   waiting: boolean;
 }
@@ -537,7 +541,7 @@ export class CalendarScreen {
     }
     if (mine !== this.question || !from.isConnected) return;
     if (!details) return void this.load();
-    const { event: about, calendars, url, unsure, yours, waiting } = details;
+    const { event: about, calendars, url, unsure, yours, waiting, answer } = details;
     const drawn = drawEvent(about);
     if (unsure) drawn.append(el("p", "k-event-notes", "Kite can't work out when this repeats, so only its first date is shown."));
     const foot = el("div", "cal-card-foot", el("i", `cal-swatch k-dot-${this.tone(event)}`), el("span", "", calendars.map((name) => (this.accounts.length === 1 && name === this.accounts[0].email ? "Calendar" : name)).join(", ")));
@@ -548,6 +552,7 @@ export class CalendarScreen {
       foot.append(open);
     }
     if (waiting) drawn.append(el("p", "k-event-notes", "Waiting to reach Google Calendar."));
+    if (yours && answer) drawn.append(answerButtons(answer, (chosen) => this.answer({ ...event, answer, owner: about.organizer }, chosen)));
     const title = el("h2", "", about.title);
     const act = (name: string, key: string, run: () => unknown) => {
       const button = el("button", "k-btn k-btn-ghost k-btn-sm", name, kbd(key));
@@ -662,6 +667,26 @@ export class CalendarScreen {
     await run(which, notify);
     say(done(notify), { undo: true, time: 10_000 });
     return true;
+  }
+
+  private async answer(event: Asked & Pick<Showing, "repeats">, answer: Answer) {
+    if (this.asking || answer === event.answer) return;
+    this.asking = true;
+    try {
+      const which = event.repeats ? await pick<"one" | "all">("It repeats. Answer for which ones?", [{ name: "Only this one", value: "one" }, { name: "All of them", value: "all" }]) : "one";
+      if (which && (await sendAnswer(event, which, answer))) this.closeCard();
+    } finally {
+      this.asking = false;
+      if (card.hidden) void this.load();
+    }
+  }
+
+  private async answerChosen(answer: Answer) {
+    const event = this.chosen;
+    if (!event) return say("Point at an event first, or go to one with N.");
+    const details = await invoke<Details | null>("event_details", { id: event.id, key: event.key });
+    if (!details?.yours || !details.answer) return say("Nobody asked you to this one.");
+    await this.answer({ ...event, answer: details.answer, owner: details.event.organizer }, answer);
   }
 
   private async remove(event = this.chosen) {
@@ -913,6 +938,9 @@ export class CalendarScreen {
       { name: "New event", keys: ["c"], where, run: () => this.add() },
       { name: "Edit event", keys: ["e"], where, run: () => this.edit() },
       { name: "Delete event", keys: ["#"], where, run: () => this.remove() },
+      { name: "Answer yes", keys: [], where, run: () => this.answerChosen("yes") },
+      { name: "Answer maybe", keys: [], where, run: () => this.answerChosen("maybe") },
+      { name: "Answer no", keys: [], where, run: () => this.answerChosen("no") },
       { name: "Close the event", keys: ["escape"], where, run: () => this.closeCard() || void this.editor.cancel(), hidden: true },
       { name: "Start weeks on Monday", keys: [], where, run: () => this.setStart(1) },
       { name: "Start weeks on Sunday", keys: [], where, run: () => this.setStart(0) },

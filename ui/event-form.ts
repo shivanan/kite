@@ -67,15 +67,17 @@ export async function askWhich(event: Pick<EventForm, "repeats" | "first">, what
   return items.length === 1 ? items[0].value : pick(`It repeats. ${what} which ones?`, items);
 }
 
+const INVITE = "Send invitation";
+
 /** Whether Google emails the guests. Nobody is emailed without this. `null` means don't do it after all. */
-export async function askGuests(guests: string[], owner: string | null, invites = false): Promise<boolean | null> {
+export async function askGuests(guests: string[], owner: string | null, send = "Send update"): Promise<boolean | null> {
   const people = new Set(owner ? [...guests, owner] : guests);
   if (!people.size) return false;
   const who = people.size === 1 ? nameOf([...people][0]) : count(people.size, "guest");
   const answer = await pick<"yes" | "no" | "cancel">(`Email ${who} about this?`, [
-    { name: invites ? "Send invitation" : "Send update", hint: `Google emails ${who}`, value: "yes" },
+    { name: send, hint: `Google emails ${who}`, value: "yes" },
     { name: "Don't send", hint: "Nobody is emailed", value: "no" },
-    { name: "Cancel", hint: invites ? "Keep editing" : "Change nothing", value: "cancel" },
+    { name: "Cancel", hint: send === INVITE ? "Keep editing" : "Change nothing", value: "cancel" },
   ]);
   return answer === "yes" ? true : answer === "no" ? false : null;
 }
@@ -283,7 +285,7 @@ export class EventEditor {
   }
 
   private async add(guests: string[]) {
-    const notify = await askGuests(guests, null, true);
+    const notify = await askGuests(guests, null, INVITE);
     if (notify === null) return "";
     const fields: Fields = {
       calendar: Number(field.calendar.value), title: field.title.value, ...this.span, rule: until(field.repeat.value, this.lastDay),

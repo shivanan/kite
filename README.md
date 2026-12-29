@@ -42,6 +42,8 @@ A conversation fills the window: a stop for each email on the left (`N` and `P` 
 
 `C` adds an event, or drag across empty time. Drag an event to move it, or its lower edge to change how long it is. `E` edits and `#` deletes the open event, or the one under the mouse. If it repeats, Kite asks which dates you mean; if it has guests, whether Google should email them. Nobody is emailed without that. Every change shows at once, waits 10 seconds for `Z`, then goes to Google. `Z` still works afterwards, unless guests were told or the event was deleted. Without a connection changes wait, marked with an arrow. If somebody else changed the same thing meanwhile, the sidebar asks whose version to keep.
 
+An invitation has Yes, Maybe and No beside the email, with what else you have then. They appear once Google has put the event on your calendar.
+
 ## Looking after it
 **Status**, opened by the line at the bottom of the sidebar or with `Cmd+K`, shows how each account is doing, the last backup and what Kite did to your mail. It lists actions, not every email you opened.
 

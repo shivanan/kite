@@ -8,7 +8,7 @@
 //!
 //! Times leave here as the clock on the wall in your own time zone, so the screen never has to do sums with them.
 
-use crate::calendar::{self, Event, Guest, Moment};
+use crate::calendar::{About, self, Event, Guest, Moment};
 use crate::event_changes::{self, is_moving, is_waiting, set_google};
 use crate::links::{meeting_in, Link};
 use crate::people::label_tone;
@@ -121,6 +121,8 @@ pub struct Details {
     /// Its page in Google Calendar.
     pub url: Option<String>,
     pub yours: bool,
+    /// Your answer if somebody asked you, as in `Showing`.
+    pub answer: &'static str,
     pub unsure: bool,
     /// Something you did to it hasn't reached Google.
     pub waiting: bool,
@@ -168,6 +170,8 @@ pub(crate) struct Body {
     pub(crate) event_type: String,
     #[serde(rename = "guestsCanModify")]
     pub(crate) guests_can_modify: bool,
+    /// `transparent` if you are free then all the same.
+    pub(crate) transparency: String,
 }
 
 impl When {
@@ -275,12 +279,17 @@ impl Body {
         series
     }
 
-    fn title(&self) -> String {
+    /// The dates from one day to another, as the rule has them.
+    pub(crate) fn dates(&self, first: &Span, from: Date, to: Date) -> Vec<Span> {
+        self.series(&first.start).dates(first, from, to)
+    }
+
+    pub(crate) fn title(&self) -> String {
         let title = self.summary.trim();
         if title.is_empty() { "Busy".into() } else { title.chars().take(300).collect() }
     }
 
-    fn answer(&self) -> &'static str {
+    pub(crate) fn answer(&self) -> &'static str {
         match self.attendees.iter().find(|a| a.me).map(|a| a.response_status.as_str()) {
             Some("accepted") => "yes",
             Some("declined") => "no",
@@ -632,6 +641,25 @@ impl Store {
         Ok((rows, found))
     }
 
+    /// What else takes up your time during `span`. Another whole day counts only against a whole day.
+    pub(crate) fn busy(&self, span: &Span, except: &str, here: &TimeZone) -> Result<Vec<(Body, Span)>> {
+        let whole = matches!(span.start, Moment::Day(_));
+        let turned = Span { start: span.start.clone(), end: span.end.clone() }.seen_from(here);
+        let (from, to) = turned.days();
+        let (rows, found) = self.find(from, to, here)?;
+        let mut known = HashSet::new();
+        let overlaps = |other: &Span| match (&other.start, &other.end, &turned.start, &turned.end) {
+            (Moment::At(a, _), Moment::At(b, _), Moment::At(c, _), Moment::At(d, _)) => a.timestamp() < d.timestamp() && b.timestamp() > c.timestamp(),
+            _ => whole,
+        };
+        let mut busy: Vec<(Body, Span)> = found.into_iter().filter(|f| {
+            let row = &rows[f.row];
+            row.yours && row.body.uid != except && row.body.transparency != "transparent" && row.body.answer() != "no" && overlaps(&f.span) && known.insert((row.body.uid.clone(), key(&f.span.start)))
+        }).map(|f| (rows[f.row].body.clone(), f.span)).collect();
+        busy.sort_by_key(|(_, span)| rough(&span.start));
+        Ok(busy)
+    }
+
     /// Everything about one date of an event. `None` if it is gone.
     pub fn event_details(&self, id: i64, date: &str, now: i64) -> Result<Option<Details>> {
         let here = TimeZone::system();
@@ -663,11 +691,13 @@ impl Store {
             names
         };
         drop(db);
+        let answer = if body.organizer.me { "" } else { body.answer() };
         Ok(Some(Details {
             event: describe(&body, &Span { start, end }, rule.unwrap_or_default(), now, &here),
             calendars,
             url: body.html_link.filter(|u| u.starts_with("https://")),
             yours,
+            answer,
             unsure: series.unsure,
             waiting,
         }))
@@ -696,7 +726,7 @@ impl Span {
 }
 
 /// The same card as an invitation gets.
-fn describe(body: &Body, span: &Span, rule: Vec<String>, now: i64, here: &TimeZone) -> Event {
+pub(crate) fn describe(body: &Body, span: &Span, rule: Vec<String>, now: i64, here: &TimeZone) -> Event {
     let note = |at: &ZonedDateTime| match at.time_zone().iana_name() {
         Some(name) if at.with_time_zone(here.clone()).datetime() != at.datetime() => {
             format!("{} in {}", at.strftime("%-I:%M %p"), name.rsplit('/').next().unwrap_or(name).replace('_', " "))
@@ -733,6 +763,7 @@ fn describe(body: &Body, span: &Span, rule: Vec<String>, now: i64, here: &TimeZo
         join: link.map(|l| l.url),
         state: "",
         more: 0,
+        about: About::default(),
     }
 }
 

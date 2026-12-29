@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { answerButtons, sendAnswer, type Answer, type Asked } from "./answers";
 import { preview, TONES, type Chip } from "./chips";
 import { drawEvent, type CalendarEvent } from "./event-card";
 import { count, el, icon, size } from "./parts";
@@ -19,6 +20,15 @@ export interface Attachment extends Chip {
   day: string;
   weekday: string;
   full: string;
+}
+
+/** The event on your calendar that an email is about. */
+interface Invitation extends Asked {
+  all: boolean;
+  /** When it is now, if the email says something else. */
+  moved: string | null;
+  /** What else you have then. */
+  also: string[];
 }
 
 const FILTERS = [
@@ -44,6 +54,9 @@ export class Rail {
   private meetings: Attachment[] = [];
   /** What calendar files say. A file never changes, so this is asked once. */
   private readonly events = new Map<number, CalendarEvent | null>();
+  /** By file, only the newest one about each event. */
+  private invitations = new Map<number, Invitation>();
+  private invitationsKey = "";
   private eventTimer = 0;
   private conversation = 0;
   private filter = FILTERS[0];
@@ -93,7 +106,7 @@ export class Rail {
     this.draw();
     clearTimeout(this.eventTimer);
     // Wait until J/K settles before using the network.
-    if (files.some((f) => this.unread(f))) this.eventTimer = window.setTimeout(() => void this.readEvents(conversation), 150);
+    if (files.some((f) => f.kind === "event")) this.eventTimer = window.setTimeout(() => void this.readEvents(conversation), 150);
   }
 
   private unread(file: Attachment) {
@@ -111,7 +124,48 @@ export class Rail {
         console.warn(e);
       }
     }));
-    if (conversation === this.conversation) this.draw();
+    if (conversation !== this.conversation) return;
+    this.draw();
+    await this.findInvitations();
+  }
+
+  /** Looks on your calendars for the events in this conversation, also when those change. */
+  async findInvitations() {
+    const { conversation } = this;
+    const newest = new Map<string, [number, CalendarEvent]>();
+    for (const { id } of this.files) {
+      const event = id !== null && this.events.get(id);
+      if (event && event.about.uid && event.state !== "Reply") newest.set(`${event.about.uid} ${event.about.date}`, [id as number, event]);
+    }
+    const found = await Promise.all([...newest.values()].filter(([, e]) => e.state !== "Cancelled").map(async ([file, { about }]) => {
+      const invitation = await invoke<Invitation | null>("invitation", { file, about }).catch((e) => (console.warn(e), null));
+      return [file, invitation] as const;
+    }));
+    const key = JSON.stringify(found);
+    if (conversation !== this.conversation || key === this.invitationsKey) return;
+    this.invitationsKey = key;
+    this.invitations = new Map(found.filter((f): f is [number, Invitation] => !!f[1]));
+    this.draw();
+  }
+
+  private async answer(invitation: Invitation, answer: Answer) {
+    if (await sendAnswer(invitation, invitation.all ? "all" : "one", answer)) await this.findInvitations();
+  }
+
+  /** Answers the latest invitation in the conversation. */
+  answerLatest(answer: Answer) {
+    const latest = this.files.map((f) => f.id !== null && this.invitations.get(f.id)).filter((i) => !!i).at(-1);
+    if (latest) return this.answer(latest, answer);
+    say("There is no invitation here that you can answer.");
+  }
+
+  private drawInvitation(invitation: Invitation) {
+    const { moved, also } = invitation;
+    const others = also.length > 3 ? [...also.slice(0, 2), `and ${also.length - 2} more`] : also;
+    return el("div", "k-invited",
+      ...(moved ? [el("p", "", `Moved since: ${moved}`)] : []),
+      answerButtons(invitation.answer, (answer) => this.answer(invitation, answer)),
+      el("p", "", also.length ? `You also have ${others.join("; ")}` : "You have nothing else then"));
   }
 
   private draw() {
@@ -198,7 +252,12 @@ export class Rail {
       ...(file.url ? [] : [action("download", "Save to Downloads · ⌘S", () => this.save(file))]));
     const right = isMeeting(file) ? this.join(file) : el("span", "k-att-size", file.size === null ? "" : size(file.size));
     const row = el("div", "k-att", tile, el("div", "k-att-main", name, meta), right, actions);
-    if (event) row.append(drawEvent(event));
+    if (event) {
+      const drawn = drawEvent(event);
+      const invitation = this.invitations.get(file.id!);
+      if (invitation) drawn.append(this.drawInvitation(invitation));
+      row.append(drawn);
+    }
     row.role = "option";
     row.title = `${event ? event.title : file.name} · ${file.sender} · ${file.full}`;
     row.ariaSelected = String(file === this.active);

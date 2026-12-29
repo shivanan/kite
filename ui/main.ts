@@ -1071,6 +1071,9 @@ const commands: Command[] = [
     { name: "Go to the attachments", keys: ["shift+a"], where: ["reader"], run: () => rail.focus() },
     { name: "Show or hide the attachments", keys: ["cmd+alt+0"], where: ["reader"], run: () => rail.toggle() },
     { name: "Join the meeting", keys: [], where: ["reader", "rail"], run: () => rail.joinLatest() },
+    { name: "Answer the invitation: yes", keys: [], where: ["reader", "rail"], run: () => rail.answerLatest("yes") },
+    { name: "Answer the invitation: maybe", keys: [], where: ["reader", "rail"], run: () => rail.answerLatest("maybe") },
+    { name: "Answer the invitation: no", keys: [], where: ["reader", "rail"], run: () => rail.answerLatest("no") },
     { name: "Next attachment", keys: ["j", "arrowdown"], where: ["rail"], run: () => rail.move(1) },
     { name: "Previous attachment", keys: ["k", "arrowup"], where: ["rail"], run: () => rail.move(-1) },
     { name: "Quick Look", keys: ["space"], where: ["rail"], run: () => rail.previewActive() },
@@ -1186,7 +1189,10 @@ await listen("mail-changed", () => {
   void loadAccounts();
 });
 await listen("status", () => void loadAccounts());
-await listen("calendar-changed", () => calendar.refresh());
+await listen("calendar-changed", () => {
+  calendar.refresh();
+  void rail.findInvitations();
+});
 await listen("drafts-changed", () => void draftsChanged());
 await listen<{ message: string | null; options: Parameters<typeof say>[1] | null }>("written", ({ payload: { message, options } }) => {
   if (message) say(message, { time: 10_000, ...options });

@@ -1172,6 +1172,33 @@ impl Store {
         })
     }
 
+    /// Answers an invitation with `yes`, `no` or `maybe`. `notify` is whether Google emails whoever invited you.
+    pub fn answer_event(&self, id: i64, date: &str, which: Which, answer: &str, notify: bool, now: i64) -> Result<Vec<EventChange>> {
+        let words = match answer {
+            "yes" => "accepted",
+            "no" => "declined",
+            "maybe" => "tentative",
+            _ => return Err(Error::Unusable("That isn't an answer.")),
+        };
+        self.write(|tx| {
+            let t = target(tx, id, date)?;
+            let seen = match (&t.series, which) {
+                (Some(series), Which::All) => series.clone(),
+                (_, Which::Following) => return Err(Error::Unusable("Answer for one date, or for all of them.")),
+                _ => t.alone(),
+            };
+            match guests(&seen).iter().find(|g| is_me(g)) {
+                None => return Err(Error::Unusable("You aren't on its guest list.")),
+                Some(me) if me["responseStatus"] == words => return Ok(vec![]),
+                Some(_) => {}
+            }
+            let event = seen["id"].as_str().unwrap_or_default().to_string();
+            let edit = Edit::Change(Change { answer: Some(words.into()), ..Change::default() });
+            note(tx, Some(t.account), "user", "Answered an invitation", None, None)?;
+            Ok(vec![queue(tx, None, New { account: t.account, calendar: t.calendar, event: &event, edit, seen: &seen }, notify, now + UNDO)?])
+        })
+    }
+
     pub fn delete_event(&self, id: i64, date: &str, which: Which, notify: bool, now: i64) -> Result<Vec<EventChange>> {
         self.write(|tx| {
             let t = target(tx, id, date)?;

@@ -306,6 +306,12 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 .k-event-line .icon { margin-top: 2px; color: var(--ink-muted); }
 .k-event-line small { display: block; font: var(--type-meta); line-height: 16px; color: var(--ink-muted); }
 .k-event.is-off .k-event-line:first-child div { text-decoration: line-through; }
+.k-answers { display: flex; gap: var(--space-1); }
+.k-answers .k-btn { background: var(--surface-sunken); color: var(--ink); }
+.k-answers .k-btn:hover { background: var(--accent-soft); }
+.k-answers .k-btn[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.k-invited { display: flex; flex-direction: column; gap: var(--space-2); }
+.k-invited p { margin: 0; font: var(--type-meta); line-height: 16px; color: var(--ink-muted); overflow-wrap: anywhere; }
 .k-event-notes { margin: 0; color: var(--ink-muted); white-space: pre-line; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .k-att-size { font: var(--type-meta); color: var(--ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .k-att-actions { display: none; gap: 2px; }
