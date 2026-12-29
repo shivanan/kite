@@ -206,6 +206,9 @@ impl Mailbox {
                     }
                     self.downloads.push(n);
                 }
+                if query.get("format").is_some_and(|f| f == "raw") {
+                    return (200, json!({"id": id, "raw": base64(&format!("Subject: {}\r\n\r\nraw", self.messages[&n].2))}));
+                }
                 (200, self.describe(n))
             }
             ["messages", id, "attachments", file] => {

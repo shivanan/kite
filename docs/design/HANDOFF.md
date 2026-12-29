@@ -35,7 +35,7 @@ Window grid: message strip 76pt | reader (fills) | attachment rail `rail-width` 
 
 - **Toolbar** (spans strip + reader): traffic lights; **← All inboxes** (U) back to the list, restoring scroll position and cursor; Archive E, Delete #, Label L, Snooze B (ghost icon buttons); then "1 of 13" (position in the list; J/K move to the next/previous conversation from here); Reply all (A) and Forward (F).
 - **Message strip** (NEW component, not yet in the design system; spec below).
-- **Reader**: subject (`title-xl`), account chip + "7 emails · 7 attachments · 6 people", then **every email expanded** as an unboxed `MessageCard` in a column that fills the space left of the attachment rail, which keeps its width. Clicking a card header collapses or expands it. Bottom padding lets the last email scroll to the top.
+- **Reader**: subject (`title-xl`), account chip + "7 emails · 7 attachments · 6 people", then **every email expanded** as an unboxed `MessageCard` in a column that fills the space left of the attachment rail, which keeps its width. Clicking the name or the "to" line shows that email's details (from, to, cc, date, subject); clicking elsewhere on the header collapses or expands it. Bottom padding lets the last email scroll to the top.
 - **Attachment rail**: `AttachmentRail` exactly as its README describes. It lists all real attachments in the conversation with type tile, name, sender (dot in sender's tone + name) and date, grouped by day, newest first, filterable. Below it is a 48pt footer: "N signature images hidden · Show".
 
 ### Message strip spec (new)

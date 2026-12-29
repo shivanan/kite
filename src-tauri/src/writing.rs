@@ -125,7 +125,7 @@ pub async fn write(handle: AppHandle, id: i64, target: Option<Target>, note: Opt
 
 /// When Kite fills the screen, an email opens over it instead of on another desktop.
 #[cfg(target_os = "macos")]
-fn over_full_screen(window: &WebviewWindow) {
+pub fn over_full_screen(window: &WebviewWindow) {
     use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
     if let Ok(ns) = window.ns_window() {
         // Safe on the main thread, while `window` keeps it alive.

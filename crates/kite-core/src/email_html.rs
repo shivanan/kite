@@ -4,7 +4,8 @@
 //! and the frame's sandbox (no scripts, no access to Kite).
 
 use crate::attachments::Listed;
-use crate::mail::{html_to_text, File, Mail};
+use crate::gmail::Message;
+use crate::mail::{addresses, html_to_text, File, Mail};
 use crate::store::StoredMail;
 use crate::{dates, people, quotes};
 use std::collections::{HashMap, HashSet};
@@ -176,12 +177,50 @@ fn card(i: usize, m: &StoredMail, view: &View, images: &[(String, String)]) -> S
     let count = if files.is_empty() { String::new() } else { format!("<span class=\"k-card-att\"><i class=\"kite-clip\"></i>{}</span>", files.len()) };
     format!(
         "<details class=\"k-card\" open><summary class=\"k-card-head\"><span class=\"k-avatar k-tone-{}\" aria-hidden=\"true\">{}</span>\
-         <span class=\"k-card-who\"><b title=\"{}\">{}</b><span class=\"k-card-to\">to {}</span></span>\
+         <a class=\"k-card-who\" target=\"_top\" draggable=\"false\" href=\"{}details/{i}\" title=\"Show or hide details\"><b title=\"{}\">{}</b><span class=\"k-card-to\">to {}</span></a>\
          <span class=\"k-card-snip\">{}</span>{count}<span class=\"k-card-hits\"></span><time title=\"{}\">{}</time></summary>\
-         <div class=\"kite-head\">From: {} &lt;{}&gt;<br>To: <span class=\"kite-to\">{}</span></div><div class=\"k-card-body\">{}</div>{pills}</details>",
-        people::sender_tone(mail, view.me), text(&people::initials(&mail.from_name)), text(&mail.from_addr), text(&mail.from_name),
+         <dl class=\"kite-head\">{}</dl><div class=\"k-card-body\">{}</div>{pills}</details>",
+        people::sender_tone(mail, view.me), text(&people::initials(&mail.from_name)), view.actions, text(&mail.from_addr), text(&mail.from_name),
         text(&people::recipients(&mail.to, view.me)), text(&mail.snippet), dates::full(mail.date), dates::day_and_time(mail.date, view.now),
-        text(&mail.from_name), text(&mail.from_addr), text(&mail.to), body(i, mail, images, true).0)
+        details(mail, None), body(i, mail, images, true).0)
+}
+
+/// Who an email is from and to, when, and its subject. Kite stores To and Cc together; Gmail's `headers` tell them apart.
+pub fn details(mail: &Mail, headers: Option<&Message>) -> String {
+    let header = |name| headers.and_then(|h| h.header(name)).unwrap_or_default().to_string();
+    let from = format!("{} <{}>", mail.from_name, mail.from_addr);
+    let (to, cc) = if headers.is_some() { (header("To"), header("Cc")) } else { (mail.to.clone(), String::new()) };
+    let to_label = if headers.is_none() && addresses(&to).len() > 1 { "To, Cc" } else { "To" };
+    let rows = [
+        ("From", from), ("Sent by", header("Sender")), ("Reply to", if headers.is_some() { header("Reply-To") } else { mail.headers.reply_to.clone() }),
+        (to_label, to), ("Cc", cc), ("Bcc", header("Bcc")), ("Date", dates::full(mail.date)), ("Subject", mail.subject.clone()), ("List", header("List-ID")),
+    ];
+    rows.iter().filter(|(_, value)| !value.trim().is_empty()).map(|(name, value)| {
+        let class = if ["To", "To, Cc", "Cc", "Bcc"].contains(name) { " class=\"kite-to\"" } else { "" };
+        format!("<dt>{name}</dt><dd{class}>{}</dd>", text(value))
+    }).collect()
+}
+
+/// An email's raw source as a page of plain text.
+pub fn source_page(raw: &[u8]) -> String {
+    let source = String::from_utf8_lossy(raw).replace('&', "&amp;").replace('<', "&lt;");
+    // In pieces, so that WebKit only lays out what you're looking at: attachments make this many megabytes.
+    let (mut pieces, mut piece, mut lines) = (String::new(), String::new(), 0);
+    for line in source.lines() {
+        if lines > 0 {
+            piece.push('\n');
+        }
+        piece.push_str(line);
+        lines += 1;
+        // An empty last line would be lost.
+        if lines >= 200 && !line.is_empty() {
+            pieces += &format!("<div>{piece}</div>");
+            (piece, lines) = (String::new(), 0);
+        }
+    }
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">\
+         <style>{STYLE}</style></head><body class=\"kite-source\">{pieces}<div>{piece}</div></body></html>")
 }
 
 /// An email's text, and the quoted email left out of it if it should `fold`.
@@ -367,6 +406,28 @@ mod tests {
         assert!(quotes_with(&messages, "new").is_empty() && quotes_with(&messages, "color").is_empty() && quote(&messages, 9).is_none());
         assert!(print_page(&messages, false).contains(">old<"));
         assert!(!print_page(&messages, false).contains("<details"));
+    }
+
+    #[test]
+    fn details_tell_to_from_cc_once_gmail_has_answered() {
+        let mail = Mail { from_name: "Ann".into(), from_addr: "ann@x.test".into(), to: "a@x.test, b@x.test".into(), subject: "Hi <b>".into(), ..Mail::default() };
+        let stored = details(&mail, None);
+        assert!(stored.contains("<dt>To, Cc</dt>") && !stored.contains("<b>") && !stored.contains("Reply to"), "{stored}");
+        let headers = [("To", "a@x.test"), ("CC", "<b>@x.test"), ("Reply-To", "r@x.test")].map(|(name, value)| serde_json::json!({"name": name, "value": value}));
+        let message = serde_json::from_value(serde_json::json!({"id": "1", "threadId": "1", "payload": {"headers": headers}})).unwrap();
+        let full = details(&mail, Some(&message));
+        assert!(full.contains("<dt>To</dt><dd class=\"kite-to\">a@x.test</dd><dt>Cc</dt>") && full.contains("<dt>Reply to</dt>") && !full.contains("<b>"), "{full}");
+    }
+
+    #[test]
+    fn source_is_shown_whole_and_never_runs() {
+        let raw: String = (0..1000).map(|i| if i % 200 == 199 { "\r\n".into() } else { format!("{i} <script>&amp;\r\n") }).collect();
+        let page = source_page(raw.as_bytes());
+        assert!(!page.contains("<script") && page.contains("default-src 'none'"));
+        let body = page.split_once("kite-source\">").unwrap().1.split_once("</body>").unwrap().0;
+        let shown = body.replace("</div><div>", "\n").replace("<div>", "").replace("</div>", "").replace("&lt;", "<").replace("&amp;", "&");
+        assert_eq!(shown.split('\n').collect::<Vec<_>>(), raw.lines().collect::<Vec<_>>());
+        assert!(source_page(b"caf\xe9").contains("caf"));
     }
 
     #[test]

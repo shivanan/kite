@@ -77,6 +77,11 @@ export class Finder {
   /** The page was loaded again, so everything in it is new. */
   again() {
     this.unfolded = [];
+    this.refresh();
+  }
+
+  /** Something in the page changed. */
+  refresh() {
     if (this.isOpen) void this.search(true);
   }
 
@@ -128,7 +133,7 @@ export class Finder {
     const inSubject = add($("subject"), -1);
     const hits = parts.map((part, email) => {
       // Folded away until it has a match.
-      const to = add(part.querySelector(":scope > .kite-head > .kite-to"), email, true);
+      const to = [...part.querySelectorAll(":scope > .kite-head > .kite-to")].reduce((sum, list) => sum + add(list, email, true), 0);
       part.classList.toggle("kite-to-found", to > 0);
       return to + add(part.querySelector(":scope > .k-card-body"), email);
     });

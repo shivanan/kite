@@ -1,5 +1,6 @@
 //! Made-up mail, for trying Kite without an account and for speed tests.
 
+use crate::gmail::{Header, Message, Payload};
 use crate::gmail::Label;
 use crate::mail::{File, Headers, Mail};
 use crate::store::Store;
@@ -163,6 +164,24 @@ pub fn showcase(store: &Store, now: i64) -> Result<()> {
     }
     let account = store.accounts()?[0].id;
     store.save(account, &mails)
+}
+
+/// The headers Gmail would give: the first recipient is in To, the others in Cc.
+pub fn headers(mail: &Mail) -> Message {
+    let header = |name: &str, value: &str| Header { name: name.into(), value: value.into() };
+    let (to, cc) = mail.to.split_once(", ").unwrap_or((&mail.to, ""));
+    let headers = vec![
+        header("From", &format!("{} <{}>", mail.from_name, mail.from_addr)), header("To", to), header("Cc", cc), header("Subject", &mail.subject),
+        header("Message-ID", &format!("<{}@sample.example>", mail.gmail_id)), header("Content-Type", "text/html; charset=utf-8"),
+    ];
+    let payload = Some(Payload { headers, ..Payload::default() });
+    Message { id: mail.gmail_id.clone(), thread_id: mail.thread_id.clone(), label_ids: vec![], snippet: String::new(), internal_date: String::new(), payload }
+}
+
+pub fn source(mail: &Mail) -> Vec<u8> {
+    let headers = headers(mail).payload.unwrap_or_default().headers;
+    let head: String = headers.iter().filter(|h| !h.value.is_empty()).map(|h| format!("{}: {}\r\n", h.name, h.value)).collect();
+    format!("{head}\r\n{}\r\n", mail.html.as_ref().unwrap_or(&mail.text)).into_bytes()
 }
 
 /// The way Outlook does it.

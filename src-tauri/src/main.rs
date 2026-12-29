@@ -8,6 +8,7 @@ mod quick_look;
 mod reader_keys;
 #[cfg(debug_assertions)]
 mod selftest;
+mod source;
 mod symbols;
 mod writing;
 
@@ -97,7 +98,7 @@ fn main() {
         ($($extra:path),*) => {
             tauri::generate_handler![
                 app::accounts, app::inbox_unread, app::connect, app::sign_in, app::threads, app::search, app::search_gmail,
-                app::thread, app::quote, app::quotes_with, app::quote_hits, app::place_size, app::symbols, app::quick_look, app::complete_thread, app::allow_images, app::save_attachment,
+                app::thread, app::details, source::view_source, app::quote, app::quotes_with, app::quote_hits, app::place_size, app::symbols, app::quick_look, app::complete_thread, app::allow_images, app::save_attachment,
                 act::act, act::mark_read, act::undo, act::label_choices, act::create_label, act::senders, act::people,
                 act::drafts, act::draft, act::new_draft, act::answer_draft, act::save_draft, act::change_sender, act::attach,
                 act::send_draft, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,
@@ -121,6 +122,7 @@ fn main() {
         selftest::selftest_pause,
         selftest::selftest_close,
         selftest::selftest_windows,
+        selftest::selftest_source,
         selftest::selftest_ask,
         selftest::selftest_reachable,
         selftest::selftest_key,
@@ -148,6 +150,11 @@ fn main() {
             };
             let reply = tauri::http::Response::builder().status(status).header("Content-Type", "text/html; charset=utf-8");
             reply.body(page.into_bytes()).unwrap_or_default()
+        })
+        .register_uri_scheme_protocol(source::SCHEME, |context, request| {
+            let page = source::page(context.app_handle(), request.uri().path());
+            let reply = tauri::http::Response::builder().status(if page.is_some() { 200 } else { 404 }).header("Content-Type", "text/html; charset=utf-8");
+            reply.body(page.unwrap_or_default().into_bytes()).unwrap_or_default()
         })
         .setup(|app| {
             let handle = app.handle().clone();
@@ -177,6 +184,9 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::Destroyed = event {
+                source::closed(window.app_handle(), window.label());
+            }
             if writing::is_writing(window.label()) {
                 match event {
                     WindowEvent::CloseRequested { api, .. } => {

@@ -38,7 +38,7 @@ const list = $("list");
 const reader = $<HTMLIFrameElement>("reader");
 const strip = new Strip((index) => jumpTo(index));
 const rail = new Rail((index) => jumpTo(index));
-const conversation = new Reader(reader, (index) => strip.mark(index), (message) => invoke("quote", { thread: showing.id, message }));
+const conversation = new Reader(reader, (index) => strip.mark(index), (message) => invoke("quote", { thread: showing.id, message }), () => invoke("details", { thread: showing.id }));
 const finder = new Finder(conversation, strip, () => showing.id);
 const search = $<HTMLInputElement>("search");
 const sidebar = new Sidebar((to) => go(to), () => void openStatus());
@@ -411,6 +411,12 @@ function jumpTo(index: number) {
 
 // Kite's own buttons inside the email page
 void listen<string>("page-action", ({ payload }) => {
+  const email = /^details\/(\d+)$/.exec(payload)?.[1];
+  if (email) {
+    // Offline, what Kite has stored is enough.
+    void conversation.details(Number(email))?.then((filled) => filled && finder.refresh(), () => {});
+    return;
+  }
   const file = rail.files[Number(/^file\/(\d+)$/.exec(payload)?.[1])];
   if (!file) return;
   rail.activate(file);
@@ -819,6 +825,16 @@ function showPictures() {
   });
 }
 
+/** Opens the email you're on exactly as it was sent, in a window of its own. */
+function viewSource() {
+  void attempt(async () => {
+    const { message } = conversation;
+    if (message === undefined) return say("This email hasn't been sent yet, so it has no source.");
+    const slow = window.setTimeout(() => say("Getting the source…"), 500);
+    await invoke("view_source", { thread: showing.id, message }).finally(() => clearTimeout(slow));
+  });
+}
+
 function searchAll() {
   leave();
   search.focus();
@@ -916,7 +932,8 @@ const commands: Command[] = [
     { name: "Expand all emails", keys: [";", "shift+o"], where: ["reader"], run: () => conversation.setAll(true) },
     { name: "Collapse all emails", keys: [":"], where: ["reader"], run: () => conversation.setAll(false) },
     { name: "Show all pictures", keys: [], where: ["reader"], run: showPictures },
-    { name: "Show or hide email details", keys: ["shift+h"], where: ["reader"], run: () => conversation.toggleHeaders() },
+    { name: "Show or hide email details", keys: ["shift+h"], where: ["reader"], run: () => conversation.toggleHeaders().then((filled) => filled && finder.refresh(), () => {}) },
+    { name: "View source", keys: [], where: ["reader"], run: viewSource },
   ]),
   ...group("Attachments", [
     { name: "Go to the attachments", keys: ["shift+a"], where: ["reader"], run: () => rail.focus() },

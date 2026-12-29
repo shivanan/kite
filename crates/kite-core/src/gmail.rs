@@ -363,6 +363,24 @@ impl Gmail {
         Ok(self.call::<Thread>(cost::THREAD, request).await?.messages)
     }
 
+    /// Every message in a thread with all its headers, but no text.
+    pub async fn thread_details(&self, id: &str) -> Result<Vec<Message>> {
+        let request = self.http.get(self.url(&format!("threads/{id}"))).query(&[("format", "metadata")]);
+        Ok(self.call::<Thread>(cost::THREAD, request).await?.messages)
+    }
+
+    /// The email exactly as it was sent.
+    pub async fn source(&self, id: &str) -> Result<Vec<u8>> {
+        #[derive(Deserialize)]
+        struct Raw {
+            raw: String,
+        }
+        let request = self.http.get(self.url(&format!("messages/{id}"))).query(&[("format", "raw")]);
+        // This includes the attachments.
+        let request = request.timeout(Duration::from_secs(300));
+        decode(&self.call::<Raw>(cost::MESSAGE_FULL, request).await?.raw)
+    }
+
     pub async fn message_headers(&self, id: &str) -> Result<Message> {
         let request = self.http.get(self.url(&format!("messages/{id}")));
         self.call(cost::MESSAGE, request.query(&[("format", "metadata")])).await

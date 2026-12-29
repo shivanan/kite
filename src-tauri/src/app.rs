@@ -6,9 +6,9 @@ use kite_core::gmail::{Gmail, API};
 use kite_core::oauth::{self, OAuthClient};
 use crate::act::{now, Undo};
 use kite_core::outbox::{self, Outbox};
-use kite_core::store::{Account, Filter, Store, StoredFile, Thread, ThreadRow};
+use kite_core::store::{Account, Filter, Store, StoredFile, StoredMail, Thread, ThreadRow};
 use kite_core::sync::{Control, Event, Status, Syncer};
-use kite_core::{dates, keychain, logins, people};
+use kite_core::{dates, demo, keychain, logins, people};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -43,6 +43,8 @@ pub struct App {
     images: Mutex<HashMap<i64, Vec<u8>>>,
     /// The conversation last searched: its messages and the text of their folded quotes.
     quotes: Mutex<(Vec<i64>, Vec<String>)>,
+    /// The pages of open source windows, by message.
+    pub sources: Mutex<HashMap<i64, String>>,
     /// Where Kite's own links in an email page lead. Different on every start, so no email can guess it.
     pub actions: String,
     pub symbols: HashMap<&'static str, String>,
@@ -74,6 +76,7 @@ impl App {
             note: Mutex::default(),
             images: Mutex::default(),
             quotes: Mutex::default(),
+            sources: Mutex::default(),
             actions: format!("https://kite.invalid/{}/", kite_core::send::new_send_id()),
             #[cfg(target_os = "macos")]
             symbols: objc2::MainThreadMarker::new().map(crate::symbols::all).unwrap_or_default(),
@@ -429,6 +432,22 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
 pub fn quote(app: State<App>, thread: i64, message: i64) -> Answer<Option<String>> {
     let messages = load(&app, thread)?.messages;
     Ok(messages.iter().position(|m| m.id == message).and_then(|i| email_html::quote(&messages, i)))
+}
+
+/// Everything about who each email is from and to. Gmail knows more than Kite stores.
+#[tauri::command]
+pub async fn details(app: State<'_, App>, thread: i64) -> Answer<Vec<(i64, String)>> {
+    let thread = load(&app, thread)?;
+    let headers = match app.syncer(thread.account_id) {
+        _ if app.sample => thread.messages.iter().map(|m| demo::headers(&m.mail)).collect(),
+        Some(syncer) => {
+            let id = thread.messages.first().map(|m| m.mail.thread_id.clone()).unwrap_or_default();
+            syncer.thread_details(&id).await.map_err(text)?
+        }
+        None => return Err("Connect this account to see everything.".into()),
+    };
+    let found = |m: &StoredMail| Some((m.id, email_html::details(&m.mail, Some(headers.iter().find(|h| h.id == m.mail.gmail_id)?))));
+    Ok(thread.messages.iter().filter_map(found).collect())
 }
 
 /// How often these words are in each folded quote. `messages` are the ones on screen.

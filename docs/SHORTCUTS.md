@@ -58,7 +58,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Open links and attachments | Cmd+O | works |
 | Cycle through links | Tab | works |
 | Open, or expand an email | O | works |
-| Expand or collapse header | Shift+H | works |
+| Expand or collapse header | Shift+H | works for every email; click a name or "to" line for just one |
 | Expand / collapse all emails | ; or Shift+O / : | works (Gmail) |
 | Show new messages | Shift+N | works |
 | Use snippet | Cmd+; | works |

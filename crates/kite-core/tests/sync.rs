@@ -122,6 +122,14 @@ async fn gmail_search_finds_mail_that_is_not_here_yet() {
 }
 
 #[tokio::test]
+async fn details_and_source_come_from_gmail() {
+    let w = World::new(ten).await;
+    let all = w.syncer.thread_details("t3").await.unwrap();
+    assert_eq!((all.len(), all[0].id.as_str(), all[0].header("to")), (1, "m3", Some("me@x.test")));
+    assert_eq!(w.syncer.source("m3").await.unwrap(), b"Subject: mail 3\r\n\r\nraw");
+}
+
+#[tokio::test]
 async fn opening_a_thread_fetches_its_missing_messages_first() {
     let w = World::new(|m| {
         ten(m);

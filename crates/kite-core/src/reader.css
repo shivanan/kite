@@ -16,7 +16,8 @@ main { display: flex; flex-direction: column; gap: var(--space-6); padding: var(
 .k-card:not([open]) > .k-card-head { padding-block: 6px; }
 .k-avatar { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-pill); font-size: 11px; line-height: 1; font-weight: 600; letter-spacing: .02em; }
 .k-card:not([open]) .k-avatar { width: 24px; height: 24px; font-size: 10px; }
-.k-card-who { display: flex; flex-direction: column; min-width: 0; }
+.k-card-who { display: flex; flex-direction: column; min-width: 0; color: inherit; text-decoration: none; cursor: default; outline: none; -webkit-user-drag: none; }
+.k-card[open] .k-card-who:hover .k-card-to { color: var(--ink); text-decoration: underline; }
 .k-card-who b { font: var(--type-sender); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .k-card-to { font: var(--type-snippet); color: var(--ink-muted); }
 .k-card-snip { flex: 1; min-width: 0; font: var(--type-snippet); color: var(--ink-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -27,8 +28,10 @@ main { display: flex; flex-direction: column; gap: var(--space-6); padding: var(
 .k-card-head .k-card-hits:not(:empty) + time { margin-left: 0; }
 .k-card-head time { margin-left: auto; font: var(--type-meta); color: var(--ink-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .kite-clip { width: 12px; height: 12px; background: currentColor; -webkit-mask: var(--clip) center / contain no-repeat; mask: var(--clip) center / contain no-repeat; }
-.kite-head { display: none; padding: 0 var(--space-2) var(--space-2) 44px; font: var(--type-snippet); color: var(--ink-muted); }
-.kite-heads .kite-head, .kite-to-found > .kite-head { display: block; }
+.kite-head { display: none; grid-template-columns: max-content minmax(0, 1fr); gap: 2px var(--space-3); margin: 0; padding: 0 var(--space-2) var(--space-3) 44px; font: var(--type-snippet); color: var(--ink); }
+.kite-head dt { color: var(--ink-muted); }
+.kite-head dd { margin: 0; }
+.kite-detailed > .kite-head, .kite-to-found > .kite-head { display: grid; }
 /* Searching a conversation. */
 .kite-miss > * { opacity: .45; }
 ::highlight(kite-hit) { background-color: var(--accent-soft); color: var(--ink); }
@@ -51,6 +54,9 @@ main { display: flex; flex-direction: column; gap: var(--space-6); padding: var(
 .kite-quote > summary::-webkit-details-marker { display: none; }
 .kite-quote > summary:hover { color: var(--ink); }
 .kite-link { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 2px; }
+.kite-source { padding: var(--space-4) var(--space-6); font: 12px/18px var(--font-mono); }
+.kite-source div { min-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; content-visibility: auto; contain-intrinsic-size: auto 3600px; }
+.kite-source div:last-child { contain-intrinsic-size: auto 18px; }
 .kite-preview { padding: var(--space-4) calc(var(--space-8) + var(--space-2)); }
 .kite-print { margin: 0 0 var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 

@@ -357,6 +357,14 @@ impl Syncer {
         self.store.thread_rows(self.account, &threads)
     }
 
+    pub async fn thread_details(&self, thread: &str) -> Result<Vec<crate::gmail::Message>> {
+        self.gmail.thread_details(thread).await
+    }
+
+    pub async fn source(&self, message: &str) -> Result<Vec<u8>> {
+        self.gmail.source(message).await
+    }
+
     pub async fn attachment(&self, message: &str, attachment: &str) -> Result<Vec<u8>> {
         self.gmail.attachment(message, attachment).await
     }

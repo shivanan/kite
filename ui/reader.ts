@@ -18,12 +18,16 @@ export class Reader {
   /** Puts a new page in the right place, again once its pictures have loaded unless you've moved. */
   private place: (() => void) | null = null;
   private placedAt = -1;
+  /** Emails whose details are open, and what Gmail said about each. */
+  private detailed = new Set<number>();
+  private heads = new Map<number, string>();
 
-  /** `moved` hears which email you're reading. `quote` fetches one that was folded away. */
+  /** `moved` hears which email you're reading. `quote` fetches one that was folded away, and `headers` the details of every email. */
   constructor(
     readonly frame: HTMLIFrameElement,
     private readonly moved: (index: number) => void,
     private readonly quote: (message: number) => Promise<string | null>,
+    private readonly headers: () => Promise<[number, string][]>,
   ) {
     frame.addEventListener("load", () => {
       if (this.placedAt < 0 || this.placedAt === this.top) this.place?.();
@@ -46,11 +50,16 @@ export class Reader {
     this.messages = messages;
     this.link = -1;
     this.placedAt = -1;
+    if (!same) {
+      this.detailed.clear();
+      this.heads.clear();
+    }
     const kept = same ? messages.indexOf(reading) : -1;
     this.setCurrent(kept >= 0 ? kept : start);
     this.place = () => {
       const now = this.parts;
       if (kept >= 0) now.forEach((p, i) => closed.has(messages[i]) && (p.open = false));
+      this.showDetails();
       // The first email starts with the subject in view.
       const part = kept >= 0 || start > 0 ? now[this.at] : undefined;
       if (part) this.scrollTo(part, kept >= 0 ? offset : INSET, false);
@@ -198,12 +207,51 @@ export class Reader {
     if (open && parts[this.at]) this.scrollTo(parts[this.at], INSET, false);
   }
 
+  /** Shows or hides who exactly an email is from and to, when, and its subject. A collapsed one just opens. */
+  details(index: number) {
+    const part = this.parts[index];
+    if (!part) return;
+    this.setCurrent(index);
+    if (!part.open) {
+      part.open = true;
+      return;
+    }
+    const message = this.messages[index];
+    if (!this.detailed.delete(message)) this.detailed.add(message);
+    return this.changeDetails();
+  }
+
   toggleHeaders() {
-    this.page?.documentElement.classList.toggle("kite-heads");
+    if (this.detailed.size) this.detailed.clear();
+    else this.detailed = new Set(this.messages);
+    return this.changeDetails();
+  }
+
+  /** What Kite has shows at once, and Gmail fills in the rest. Returns whether it did. */
+  private async changeDetails() {
+    this.keepingPlace(() => this.showDetails());
+    if ([...this.detailed].every((m) => this.heads.has(m))) return false;
+    const heads = await this.headers();
+    // Another conversation is open by now.
+    if (!heads.some(([message]) => this.messages.includes(message))) return false;
+    this.heads = new Map(heads);
+    this.keepingPlace(() => this.showDetails());
+    return true;
+  }
+
+  private showDetails() {
+    this.parts.forEach((part, i) => {
+      const message = this.messages[i];
+      part.classList.toggle("kite-detailed", this.detailed.has(message));
+      const head = this.heads.get(message);
+      const place = part.querySelector(":scope > .kite-head");
+      // Kite escaped this, and the page's policy applies to it too.
+      if (head && place && place.innerHTML !== head) place.innerHTML = head;
+    });
   }
 
   links() {
-    const visible = [...(this.page?.querySelectorAll<HTMLAnchorElement>("a[href]") ?? [])].filter((a) => a.getClientRects().length);
+    const visible = [...(this.page?.querySelectorAll<HTMLAnchorElement>("a[href]:not(.k-card-who)") ?? [])].filter((a) => a.getClientRects().length);
     return visible.map((element) => ({ element, url: element.href, name: element.textContent?.trim() || element.href }));
   }
 

@@ -55,6 +55,12 @@ fn aim(window: WebviewWindow, label: Option<String>) -> Option<WebviewWindow> {
     label.map_or(Some(window.clone()), |label| window.get_webview_window(&label))
 }
 
+/// The label of the window with an email's source.
+#[tauri::command]
+pub fn selftest_source(app: AppHandle) -> Option<String> {
+    app.webview_windows().into_keys().find(|l| l.starts_with("source-"))
+}
+
 /// The names of every window with an email being written.
 #[tauri::command]
 pub fn selftest_windows(app: AppHandle) -> Vec<String> {
