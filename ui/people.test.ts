@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addressOf, mentionIn, nameOf, splitPeople, whoMatches } from "./people";
+import { addressOf, companyOf, isComplete, isOutside, mentionIn, nameOf, splitPeople, whoMatches } from "./people";
 
 test("people are read from an address line", () => {
   expect(splitPeople('"Lee, Ann" <Ann@x.test>, bob@x.test, ')).toEqual(['"Lee, Ann" <Ann@x.test>', "bob@x.test"]);
@@ -22,4 +22,17 @@ test("a complete address comes first, then people on the email, each once", () =
   expect(whoMatches("ann", ["anna@x.test"], known)).toEqual(["anna@x.test", "Ann Lee <ann@x.test>"]);
   expect(whoMatches("ann@x.te", [], known)[0]).toBe("ann@x.te");
   expect(whoMatches("Ann@x.test", [], known)[0]).toBe("Ann Lee <ann@x.test>");
+});
+
+test("semicolons and new lines split people too", () => {
+  expect(splitPeople('"Lee; Ann" <ann@x.test>; bob@x.test\ncat@x.test')).toEqual(['"Lee; Ann" <ann@x.test>', "bob@x.test", "cat@x.test"]);
+  expect([" Ann <ann@x.test> ", "ann@x.test", "ann", "ann@x", "Ann <ann>"].map(isComplete)).toEqual([true, true, false, false, false]);
+});
+
+test("outside means another domain than your organisation's", () => {
+  expect(companyOf("me@Company.com")).toBe("company.com");
+  for (const email of ["me@gmail.com", "me@yahoo.co.uk", "me@icloud.com", ""]) expect(companyOf(email)).toBeNull();
+  const outside = (person: string) => isOutside(person, "company.com");
+  expect(["a@company.com", "A <a@UK.Company.com>", "half-typed"].map(outside)).toEqual([false, false, false]);
+  expect(["a@other.com", "a@notcompany.com", "a@company.com.evil.test", '"a@company.com" <a@gmail.com>'].map(outside)).toEqual([true, true, true, true]);
 });

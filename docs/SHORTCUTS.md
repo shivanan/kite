@@ -65,6 +65,11 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Use snippet | Cmd+; | works |
 | **Compose** | | |
 | To / Cc / Bcc | Cmd+Shift+O / C / B | works |
+| Select people in To, Cc or Bcc | Left / Shift+Left / Cmd+A | works; so do a click, Shift+click and Cmd+click |
+| Remove, copy or cut the selected people | Backspace / Cmd+C / Cmd+X | works; Cmd+Z brings them back |
+| Edit an address | Enter, or a double click | works |
+| Move people between To, Cc and Bcc | none | drag them, or select them and use the command menu |
+| Remove external contacts, expand quoted text | none | in the command menu |
 | From | Cmd+Shift+F | works |
 | Edit subject | Cmd+Shift+S | works |
 | Superhuman AI | Cmd+J | not in version 1 |
@@ -88,7 +93,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Save and close | Esc / Cmd+W | works |
 | **Format** | | |
 | Bold / italics / underline | Cmd+B / I / U | works |
-| Hyperlink | Cmd+K | works |
+| Hyperlink | Cmd+K | Cmd+Shift+K: Cmd+K opens the command menu here too |
 | Colour | Cmd+O | works |
 | Strikethrough | Cmd+Shift+X | works |
 | Numbers / bullets / quote | Cmd+Shift+7 / 8 / 9 | works |
@@ -130,7 +135,6 @@ While writing an email, these keys change meaning:
 
 | Key | Elsewhere | While writing |
 |---|---|---|
-| Cmd+K | command menu | hyperlink |
 | Cmd+U | unsubscribe | underline |
 | Cmd+O | open links and attachments | colour |
 | Tab | next split inbox or link | indent list |

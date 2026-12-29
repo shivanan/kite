@@ -9,6 +9,8 @@ export interface Command {
   run: () => unknown;
   /** Its heading in the command menu and the shortcut sheet. */
   group: string;
+  /** Its heading in the command menu of an email you are writing. */
+  menuGroup?: string;
   /** Left out of the command menu. */
   hidden?: boolean;
   /** Left out of the shortcut sheet. */

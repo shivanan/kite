@@ -74,6 +74,8 @@ export function pick<T>(title: string, items: Item<T>[], create?: (typed: string
     const finish = (i: number) => {
       if (shown[i]) chosen = shown[i].value;
       menu.close();
+      // At once, while this still counts as your key press: choosing a file needs that.
+      done();
     };
     input.oninput = draw;
     menu.onkeydown = (e) => {
@@ -88,10 +90,13 @@ export function pick<T>(title: string, items: Item<T>[], create?: (typed: string
       mark();
     };
     menu.onclick = (e) => e.target === menu && menu.close();
-    menu.onclose = () => {
+    const done = () => {
+      menu.onclose = null;
       focus?.focus();
       resolve(chosen);
     };
+    // This event comes late, when the next question may already be open.
+    menu.onclose = () => !menu.open && done();
     input.value = "";
     input.placeholder = title;
     draw();

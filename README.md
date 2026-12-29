@@ -22,6 +22,8 @@ Keys: `Cmd+K` runs any command or search, and `?` shows every shortcut. `Z` undo
 
 Every email you write, answer or forward has a window of its own, so you can keep reading. ``Cmd+` `` switches between windows. Closing one saves the email in Drafts.
 
+`Cmd+K` works there too: every way to send, removing people outside your organisation, and showing the quoted text. People in To, Cc and Bcc can be selected, dragged to another line and deleted.
+
 While writing, `@` and a name or address mentions someone, and `+` also adds them to the email unless they are already on it.
 
 Actions work offline and reach Gmail when you're back online. Emails you are writing stay on this computer until you send or schedule them.
@@ -49,7 +51,7 @@ Removing an account, also in **Status**, deletes its mail, login and backups fro
 ```
 cargo test --workspace      # login, sync, search, actions, sending, snooze, backups, email sanitising
 bun test ui scripts         # understanding times such as "3pm friday", and the design tokens
-./scripts/window-test.sh    # real key presses in a real window; needs an unlocked screen
+./scripts/window-test.sh    # real key presses in real but invisible windows, so you can keep working
 KITE_DEMO=20000 ./scripts/window-test.sh
 cargo run --release -p kite-core --example speed_check   # 100,000 messages
 ```

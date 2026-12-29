@@ -13,13 +13,13 @@
     <form id="compose" hidden autocomplete="off">
       <p id="draft-note" role="alert" hidden></p>
       <div class="field"><label for="from">From</label><select id="from"></select><i class="icon icon-more"></i></div>
-      <div class="field"><label for="to">To</label><input id="to" spellcheck="false" /></div>
-      <div class="field"><label for="cc">Cc</label><input id="cc" spellcheck="false" /></div>
-      <div class="field"><label for="bcc">Bcc</label><input id="bcc" spellcheck="false" /></div>
+      <div class="field"><label for="to">To</label><div class="people"><input id="to" spellcheck="false" /></div></div>
+      <div class="field"><label for="cc">Cc</label><div class="people"><input id="cc" spellcheck="false" /></div></div>
+      <div class="field"><label for="bcc">Bcc</label><div class="people"><input id="bcc" spellcheck="false" /></div></div>
       <div class="field"><label for="draft-subject">Subject</label><input id="draft-subject" /></div>
       <div id="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
       <div id="draft-files"></div>
-      <details id="below"><summary>Signature and quoted email</summary><iframe id="below-page" title="Signature and quoted email" sandbox=""></iframe></details>
+      <details id="below"><summary>Signature and quoted email</summary><iframe id="below-page" title="Signature and quoted email" sandbox="allow-same-origin"></iframe></details>
       <div class="buttons">
         <button type="submit" id="send">Send</button>
         <button type="button" id="later" title="Cmd+Shift+L">Send later</button>

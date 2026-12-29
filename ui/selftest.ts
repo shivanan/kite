@@ -29,7 +29,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     });
   addEventListener("error", (e) => stop(e.message));
   addEventListener("unhandledrejection", (e) => stop(String(e.reason)));
-  setTimeout(() => stop("timed out"), 135_000);
+  setTimeout(() => stop("timed out"), 160_000);
   let pageKeys = 0;
   let escaped = false;
   addEventListener("keydown", () => pageKeys++);
@@ -163,6 +163,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   };
   const check = (what: string, ok: boolean, detail = "") => {
     results.push([what, ok]);
+    void invoke("selftest_note", { stage: `${ok ? "pass" : "fail"}  ${what}` });
     if (pauseAt.some((p) => what.startsWith(p))) paused = wait(4000);
     if (!ok) notes.push(`${what}: ${detail || `status "${say()}", focus ${document.activeElement?.id}, in front ${document.hasFocus()}`}`);
   };
@@ -617,7 +618,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await type("\u001b", 53);
 
   // Every email being written has a window of its own.
-  interface Page { focus: string; front: boolean; title: string; text: string; html: string; to: string; cc: string; subject: string; message: string; offered: string[]; menu: string; asks: boolean; selected: string; tidy: boolean; borders: string[]; }
+  interface Page { focus: string; front: boolean; title: string; text: string; html: string; to: string; cc: string; bcc: string; chosen: number; below: number; commands: string[]; subject: string; message: string; offered: string[]; menu: string; asks: boolean; selected: string; tidy: boolean; borders: string[]; }
   const windows = () => invoke<string[]>("selftest_windows");
   const lastOpened = async () => (await windows()).at(-1);
   const inPage = async <T>(script: string): Promise<T> => {
@@ -632,16 +633,19 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   };
   const see = async () =>
     (await inPage<Page | null>(`
+      const line = (id) => [...$(id).parentElement.querySelectorAll(".k-person")].map((p) => p.title).concat($(id).value || []).join(", ");
       const editor = $("editor"), menu = $("menu"), form = $("compose").getBoundingClientRect(), send = $("send").getBoundingClientRect();
-      return { focus: document.activeElement.id, front: document.hasFocus(), title: document.title, text: editor.textContent, html: editor.innerHTML, to: $("to").value, cc: $("cc").value,
+      return { focus: document.activeElement.id, front: document.hasFocus(), title: document.title, text: editor.textContent, html: editor.innerHTML, to: line("to"), cc: line("cc"), bcc: line("bcc"), chosen: document.querySelectorAll('.k-person[aria-pressed="true"]').length,
+        below: $("below").open ? $("below-page").clientHeight : 0, commands: menu.open ? [...$("menu-list").querySelectorAll(".k-pal-item > :first-child")].map((s) => s.textContent) : [],
         subject: $("draft-subject").value, message: $("draft-message").textContent, offered: $("suggestions").hidden ? [] : [...$("suggestions").children].map((li) => li.firstChild.textContent),
         menu: menu.open ? $("menu-search").placeholder : "", asks: $("confirm").open, selected: String(getSelection()),
         tidy: form.top >= $("grip").getBoundingClientRect().bottom && send.height > 0 && send.bottom <= innerHeight && editor.clientHeight > 100, borders: (${bordered})(document) };`)) ??
-    ({ focus: "no window", text: "", html: "", to: "", cc: "", subject: "", message: "", offered: [], menu: "", selected: "", title: "", borders: [] } as unknown as Page);
+    ({ focus: "no window", text: "", html: "", to: "", cc: "", bcc: "", chosen: 0, below: 0, commands: [], subject: "", message: "", offered: [], menu: "", selected: "", title: "", borders: [] } as unknown as Page);
   /** Types in the lastOpened of those windows. */
   const pen = async (key: string, code: number, mods = "") => {
     await paused;
     stage = `typing ${mods}${key} in an email`;
+    void invoke("selftest_note", { stage });
     const label = await lastOpened();
     for (let i = 0; !(await see()).front; i++) {
       if (i === 0) lost++;
@@ -692,8 +696,48 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   mail = await see();
   check("going back to the reply finds it as it was", mail.front && mail.focus === "editor" && mail.text === "jk", JSON.stringify(mail));
   await pen("k", 40, "cmd");
-  check("Cmd+K adds a link while writing", (await see()).menu.includes("web address"));
+  mail = await see();
+  check("Cmd+K opens the commands of the email", ["Send", "Send instantly", "Send and mark done", "Send later", "Remove external contacts", "Expand quoted text and signature"].every((c) => mail.commands.includes(c)), mail.commands.join("; "));
+  await pictureOf("compose-menu");
+  const chooseCommand = async (text: string) => {
+    await inPage(`$("menu-search").value = ${JSON.stringify(text)}; $("menu-search").dispatchEvent(new Event("input"));`);
+    await pen("\r", 36);
+    await wait(400);
+  };
+  await chooseCommand("expand quoted");
+  mail = await see();
+  check("it shows the quoted text at its full height, with Send in sight", mail.below > 40 && mail.tidy && mail.focus === "editor", `${mail.below} high, ${mail.focus}`);
+  await pictureOf("compose-quoted");
+  await pen("l", 37);
+  await pen("\u007f", 51);
+  check("and the cursor stays where it was", (await see()).text === "jk", (await see()).text);
+  await pen("K", 40, "cmd+shift");
+  check("Cmd+Shift+K adds a link", (await see()).menu.includes("web address"));
   await pen("\u001b", 53);
+  const placeOf = (what: string) => inPage<[number, number]>(`const r = (${what}).getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2];`);
+  const someone = (await see()).to;
+  const drag = async (from: string, to: string) => {
+    await paused;
+    await invoke("selftest_drag", { from: await placeOf(from), to: await placeOf(to), label: await lastOpened() });
+    await wait(300);
+  };
+  await drag('$("to").parentElement.querySelector(".k-person")', '$("bcc")');
+  mail = await see();
+  check("a person can be dragged from To to Bcc", !mail.to && mail.bcc === someone && mail.chosen === 1, JSON.stringify([mail.to, mail.bcc, mail.chosen]));
+  await pictureOf("compose-people");
+  await pen("\u007f", 51);
+  const wasGone = !(await see()).bcc;
+  await pen("z", 6, "cmd");
+  check("Backspace removes them and Cmd+Z brings them back", wasGone && (await see()).bcc === someone, (await see()).bcc);
+  await drag('$("bcc").parentElement.querySelector(".k-person")', '$("to")');
+  await inPage(`$("editor").focus();`);
+  await pen("k", 40, "cmd");
+  await chooseCommand("remove external");
+  mail = await see();
+  check("external contacts are removed, with Undo", !mail.to && mail.message.startsWith("Removed ") && mail.message.endsWith("Undo"), `${mail.to}; ${mail.message}`);
+  await inPage(`$("draft-message").querySelector("button").click(); $("editor").focus();`);
+  await wait(200);
+  check("Undo puts them back", (await see()).to === someone, (await see()).to);
   await pen("\r", 36, "cmd");
   await wait(200);
   check("Cmd+Enter sends, with time to undo", (await allClosed()) && document.hasFocus() && say().startsWith("Sending in ") && undoable());

@@ -1,5 +1,5 @@
 /** Splits a To, Cc or Bcc line. Names in quotes may have commas in them. */
-export const splitPeople = (line: string) => line.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((s) => s.trim()).filter(Boolean);
+export const splitPeople = (line: string) => line.split(/[,;\n](?=(?:[^"]*"[^"]*")*[^"]*$)/).map((s) => s.trim()).filter(Boolean);
 
 /** The address in `Ann Lee <ann@x.test>`, for comparing. */
 export const addressOf = (person: string) => (/<([^<>]+)>\s*$/.exec(person)?.[1] ?? person).trim().toLowerCase();
@@ -8,6 +8,22 @@ export const addressOf = (person: string) => (/<([^<>]+)>\s*$/.exec(person)?.[1]
 export const nameOf = (person: string) => person.replace(/<[^<>]*>\s*$/, "").replaceAll('"', "").trim() || addressOf(person);
 
 const EMAIL = /^[^\s@<>,"]+@[^\s@<>,"]+\.[^\s@<>,".]{2,}$/;
+
+/** Whether an email can be sent to this. */
+export const isComplete = (person: string) => EMAIL.test(addressOf(person));
+
+const PUBLIC = /^(gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|aol|gmx|proton|protonmail|pm|fastmail|zoho|mail)\.[a-z.]+$/;
+
+const domainOf = (person: string) => /@([^@]+)$/.exec(addressOf(person))?.[1] ?? "";
+
+/** The domain of your organisation, or `null` if anyone can have an address there. */
+export const companyOf = (email: string) => (PUBLIC.test(domainOf(email)) ? null : domainOf(email) || null);
+
+/** Whether someone is outside your organisation. Its subdomains are part of it. */
+export function isOutside(person: string, company: string) {
+  const domain = domainOf(person);
+  return !!domain && domain !== company && !domain.endsWith(`.${company}`);
+}
 
 /** `@ann` or `+ann` at the end of what's written, with where it starts. */
 export function mentionIn(before: string): { sign: "@" | "+"; typed: string; start: number } | null {

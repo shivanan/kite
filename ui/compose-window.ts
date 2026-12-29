@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Shortcuts } from "./commands";
+import { type Command, Shortcuts } from "./commands";
 import { Composer, type Draft } from "./compose";
 import { onPageKey } from "./keys";
-import { confirm } from "./menu";
+import { confirm, type Item, pick } from "./menu";
 import { loadIcons } from "./parts";
 import { writingCommands } from "./writing-keys";
 import { restoreZoom, zoomCommands } from "./zoom";
@@ -29,10 +29,24 @@ async function putAway() {
   }
 }
 
-const shortcuts = new Shortcuts([...writingCommands(composer, putAway), ...zoomCommands.map((c) => ({ ...c, group: "Kite" }))]);
+const shortcuts = new Shortcuts([...writingCommands(composer, putAway, openMenu), ...zoomCommands.map((c) => ({ ...c, group: "Kite" }))]);
+
+const MENU_ORDER = ["Sending", "People", "Email", "Go to", "Format", "Kite"];
+
+async function openMenu() {
+  type Choice = Pick<Command, "run">;
+  const items: Item<Choice>[] = [
+    ...shortcuts.commands
+      .filter((c) => !c.hidden && (composer.answersEmail || c.name !== "Send and mark done"))
+      .map((c) => ({ name: c.name, keys: c.keys[0], group: c.menuGroup ?? c.group, value: c })),
+    ...composer.menuItems(),
+  ].sort((a, b) => MENU_ORDER.indexOf(a.group!) - MENU_ORDER.indexOf(b.group!));
+  await (await composer.keepingPlace(() => pick("Type a command", items)))?.run();
+}
 
 onPageKey((chord) => {
   if (document.querySelector("dialog[open]")) return false;
+  if (chord === "cmd+z" && composer.undoPeople()) return true;
   if (composer.inList && (chord === "tab" || chord === "shift+tab")) {
     composer.format(chord === "tab" ? "indent" : "outdent");
     return true;

@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { confirm, pick, pickTime } from "./menu";
-import { size } from "./parts";
-import { addressOf, mentionIn, nameOf, splitPeople, whoMatches } from "./people";
+import { confirm, type Item, pick, pickTime } from "./menu";
+import { count, size } from "./parts";
+import { addressOf, companyOf, isOutside, mentionIn, nameOf, whoMatches } from "./people";
+import { Recipients } from "./recipients";
 import { fill, firstBlank, loadSnippets, selectBlank, snippetItems } from "./snippets";
 import { Suggestions } from "./suggestions";
 import type { say } from "./toast";
@@ -49,7 +50,9 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const form = $<HTMLFormElement>("compose");
 const editor = $("editor");
 const from = $<HTMLSelectElement>("from");
-const fields = { to: $<HTMLInputElement>("to"), cc: $<HTMLInputElement>("cc"), bcc: $<HTMLInputElement>("bcc"), subject: $<HTMLInputElement>("draft-subject") };
+const subject = $<HTMLInputElement>("draft-subject");
+const below = $<HTMLDetailsElement>("below");
+const belowPage = $<HTMLIFrameElement>("below-page");
 const fileInput = $<HTMLInputElement>("attach-file");
 
 const EMOJI: Record<string, string> = {
@@ -67,6 +70,9 @@ export class Composer {
   private saveTimer = 0;
   private saving: Promise<unknown> = Promise.resolve();
   private hasSnippets = false;
+  private readonly people: Record<"to" | "cc" | "bcc", Recipients>;
+  /** To, Cc and Bcc before each change to them. */
+  private past: string[][] = [];
 
   constructor(private readonly closed: (message?: string, options?: Parameters<typeof say>[1]) => void) {
     document.execCommand("defaultParagraphSeparator", false, "div");
@@ -88,9 +94,21 @@ export class Composer {
     };
     editor.addEventListener("paste", (e) => void this.paste(e));
     editor.addEventListener("input", () => this.replaceEmoji());
-    for (const name of ["to", "cc", "bcc"] as const) this.suggestIn(fields[name]);
+    const line = (id: string) => new Recipients($<HTMLInputElement>(id), () => this.past.push(this.lines.map((l) => l.value)), () => this.changed());
+    this.people = { to: line("to"), cc: line("cc"), bcc: line("bcc") };
+    for (const each of this.lines) this.suggestIn(each);
     this.mentionInText();
-    $<HTMLDetailsElement>("below").addEventListener("toggle", () => void this.showBelow());
+    below.addEventListener("toggle", () => void this.showBelow());
+    // As tall as what is in it, so there is one thing to scroll.
+    const fit = new ResizeObserver(([{ target }]) => (belowPage.style.height = `${Math.min(20_000, Math.ceil(target.getBoundingClientRect().height))}px`));
+    belowPage.onload = () => {
+      fit.disconnect();
+      if (belowPage.contentDocument) fit.observe(belowPage.contentDocument.documentElement);
+    };
+  }
+
+  private get lines() {
+    return Object.values(this.people);
   }
 
   get isOpen() {
@@ -103,7 +121,9 @@ export class Composer {
     this.target = target;
     this.fresh = fresh;
     const c = draft.content;
-    for (const name of ["to", "cc", "bcc", "subject"] as const) fields[name].value = c[name];
+    for (const name of ["to", "cc", "bcc"] as const) this.people[name].value = c[name];
+    this.past = [];
+    subject.value = c.subject;
     // Cleaned when it was saved, and nothing in Kite's own page runs inline scripts.
     editor.innerHTML = c.html;
     const senders = await invoke<{ account: number; email: string; name: string }[]>("senders");
@@ -121,14 +141,14 @@ export class Composer {
     $("draft-note").textContent = draft.note;
     $("draft-note").hidden = !draft.note;
     $("draft-message").textContent = "";
-    $<HTMLDetailsElement>("below").open = false;
-    $("below").hidden = !c.below;
+    below.open = false;
+    below.hidden = !c.below;
     this.drawFiles();
     this.drawReminder();
     this.hasSnippets = (await loadSnippets()).length > 0;
     form.hidden = false;
     this.original = this.fingerprint();
-    if (!c.to) fields.to.focus();
+    if (!c.to) this.people.to.focus();
     else {
       editor.focus();
       getSelection()?.setPosition(editor, 0);
@@ -137,8 +157,8 @@ export class Composer {
 
   private read(): Content {
     const [, email] = JSON.parse(from.value || "[0,\"\"]") as [number, string];
-    const value = (name: keyof typeof fields) => fields[name].value;
-    return { ...this.draft!.content, from: email, to: value("to"), cc: value("cc"), bcc: value("bcc"), subject: value("subject"), html: editor.innerHTML };
+    const { to, cc, bcc } = this.people;
+    return { ...this.draft!.content, from: email, to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, html: editor.innerHTML };
   }
 
   private fingerprint() {
@@ -230,7 +250,8 @@ export class Composer {
       if (typed) this.format("insertText", typed);
       return;
     }
-    const name = fields.to.value.includes("<") ? fields.to.value.split("<")[0].replace(/["']/g, "").trim() : "";
+    const [person = ""] = this.people.to.people;
+    const name = person.includes("<") ? nameOf(person) : "";
     // "Lee, Ann" is written last name first.
     const first = (name.includes(",") ? name.split(",")[1] : name).trim().split(/\s+/)[0] ?? "";
     this.format("insertHTML", fill(chosen.html, first));
@@ -242,8 +263,9 @@ export class Composer {
     return document.activeElement === editor && selectBlank(editor);
   }
 
-  private async keepingPlace<T>(ask: () => Promise<T>) {
-    const range = this.selection();
+  /** The cursor is back where it was after the question, unless it was in another field. */
+  async keepingPlace<T>(ask: () => Promise<T>) {
+    const range = document.activeElement?.closest(".field") ? null : this.selection();
     const answer = await ask();
     if (range) this.restore(range);
     return answer;
@@ -282,7 +304,7 @@ export class Composer {
   }
 
   focus(field: "to" | "cc" | "bcc" | "subject" | "from") {
-    (field === "from" ? from : fields[field]).focus();
+    (field === "from" ? from : field === "subject" ? subject : this.people[field]).focus();
   }
 
   attach() {
@@ -336,28 +358,94 @@ export class Composer {
   }
 
   private async showBelow() {
-    if (!$<HTMLDetailsElement>("below").open || !this.draft) return;
-    $<HTMLIFrameElement>("below-page").srcdoc = await invoke<string>("preview", { html: this.draft.content.below });
+    if (!below.open || !this.draft) return;
+    belowPage.srcdoc = await invoke<string>("preview", { html: this.draft.content.below });
   }
 
   private async changeSender() {
     const draft = this.draft!;
     const [newAccount, email] = JSON.parse(from.value) as [number, string];
     draft.content.below = await invoke<string>("change_sender", { below: draft.content.below, old: draft.content.from, newAccount, new: email });
-    $("below").hidden = !draft.content.below;
+    below.hidden = !draft.content.below;
     await this.save();
     await this.showBelow();
   }
 
   /** Moves whoever introduced you to Bcc. */
   intro() {
-    const [first, ...rest] = splitPeople(fields.to.value);
+    const { to, cc, bcc } = this.people;
+    const [first, ...rest] = to.people;
     if (!first) return;
-    const join = (...parts: string[]) => parts.filter(Boolean).join(", ");
-    fields.bcc.value = join(fields.bcc.value.trim(), first);
-    fields.to.value = join(...rest, fields.cc.value.trim());
-    fields.cc.value = "";
+    bcc.add([first]);
+    to.value = [...rest, ...cc.people].join(", ");
+    cc.value = "";
     this.changed();
+  }
+
+  /** Takes back the last change to To, Cc and Bcc. Returns `false` if they aren't what you are working on. */
+  undoPeople() {
+    const line = this.lines.find((l) => l.input.parentElement!.contains(document.activeElement));
+    if (!line || (document.activeElement === line.input && line.input.value)) return false;
+    const before = this.past.pop();
+    if (!before) return false;
+    this.lines.forEach((l, i) => (l.value = before[i]));
+    line.focus();
+    this.changed();
+    return true;
+  }
+
+  private get company() {
+    return companyOf(this.read().from);
+  }
+
+  private removeOutside() {
+    const company = this.company;
+    if (!company) return;
+    const found = this.lines.map((line) => line.people.filter((p) => isOutside(p, company)));
+    const names = [...new Set(found.flat().map(nameOf))];
+    const message = $("draft-message");
+    if (!names.length) {
+      message.textContent = `Everyone on this email is at ${company}.`;
+      return;
+    }
+    this.lines.forEach((line, i) => found[i].length && line.remove(found[i]));
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Undo";
+    button.onclick = () => {
+      this.lines.forEach((line, i) => found[i].length && line.add(found[i]));
+      message.textContent = "";
+    };
+    message.replaceChildren(`Removed ${names.length > 3 ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} others` : names.join(", ")}. `, button);
+  }
+
+  /** Commands that depend on what is in the email, for its command menu. */
+  menuItems(): Item<{ run: () => unknown }>[] {
+    const items: Item<{ run: () => unknown }>[] = [];
+    const add = (group: string, name: string, run: () => unknown, hint?: string) => items.push({ group, name, hint, value: { run } });
+    const line = this.lines.find((l) => l.chosen.length);
+    if (line) {
+      const who = line.chosen.length > 1 ? count(line.chosen.length, "person", "people") : nameOf(line.chosen[0]);
+      for (const [name, to] of [["To", this.people.to], ["Cc", this.people.cc], ["Bcc", this.people.bcc]] as const) {
+        if (to !== line) add("People", `Move to ${name}`, () => line.moveTo(to), who);
+      }
+    }
+    const company = this.company;
+    if (company) {
+      const outside = this.recipients().filter((p) => isOutside(p, company)).length;
+      add("People", "Remove external contacts", () => this.removeOutside(), outside ? `${outside} outside ${company}` : `nobody outside ${company}`);
+    }
+    if (!below.hidden) add("Email", `${below.open ? "Collapse" : "Expand"} quoted text and signature`, () => this.toggleBelow());
+    return items;
+  }
+
+  private toggleBelow() {
+    below.open = !below.open;
+    if (below.open) below.scrollIntoView({ block: "center" });
+  }
+
+  get answersEmail() {
+    return !!this.target;
   }
 
   // Formatting
@@ -439,27 +527,15 @@ export class Composer {
 
   // Suggestions for people
 
-  private suggestIn(input: HTMLInputElement) {
-    const start = () => input.value.slice(0, input.selectionStart ?? 0).search(/[^,]*$/);
-    const typed = () => input.value.slice(start(), input.selectionStart ?? 0).trim();
-    const list = new Suggestions(input, typed, (person) => {
-      const before = input.value.slice(0, start()).trimEnd();
-      const after = input.value.slice(input.selectionStart ?? 0).replace(/^\s*,?\s*/, "");
-      input.value = `${before}${before ? " " : ""}${person}, `;
-      const caret = input.value.length;
-      input.value += after;
-      input.setSelectionRange(caret, caret);
-      this.changed();
-    });
+  private suggestIn(line: Recipients) {
+    const { input } = line;
+    const typed = () => input.value.trim();
+    const list = new Suggestions(input, typed, (person) => line.complete(person));
     input.addEventListener("input", async () => {
       const asked = typed();
       if (!asked) return list.hide();
       const found = await invoke<string[]>("people", { typed: asked });
-      if (document.activeElement === input && asked === typed()) list.show(found, input.getBoundingClientRect());
-    });
-    input.addEventListener("keydown", (e) => {
-      // Enter in a field must not send the email.
-      if (e.key === "Enter" && !e.metaKey) e.preventDefault();
+      if (document.activeElement === input && asked === typed()) list.show(found, input.getBoundingClientRect(), (person) => (this.isOnEmail(person) ? "already added" : ""));
     });
   }
 
@@ -514,7 +590,7 @@ export class Composer {
   }
 
   private recipients() {
-    return [fields.to, fields.cc, fields.bcc].flatMap((field) => splitPeople(field.value));
+    return this.lines.flatMap((line) => line.people);
   }
 
   private isOnEmail(person: string) {
@@ -528,10 +604,10 @@ export class Composer {
       message.textContent = `${nameOf(person)} is already on this email.`;
       return;
     }
-    const [field, name] = splitPeople(fields.to.value).length ? [fields.cc, "Cc"] : [fields.to, "To"];
-    field.value = [...splitPeople(field.value), person].join(", ");
+    const { to, cc } = this.people;
+    const [line, name] = to.people.length ? [cc, "Cc"] : [to, "To"];
+    line.add([person]);
     message.textContent = `${nameOf(person)} added to ${name}.`;
-    this.changed();
   }
 
   /** Naming someone doesn't send them the email, so say when they won't get it. */
