@@ -77,7 +77,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Add someone to the email | +name or +address | works; adds them to Cc, or to To if that is empty |
 | Insert emoji | : | works |
 | Send | Cmd+Enter | works |
-| Send instantly, without the undo wait | Cmd+Shift+Z | works |
+| Send instantly, without the undo wait | Cmd+Shift+Z | works while writing, and in the main window during the wait |
 | Send and mark done | Cmd+Shift+Enter | works |
 | **Pop-out compose** | | |
 | Compose / reply all / reply / forward in a pop-out | Shift+C / Enter / R / F | not needed: C, Enter, R and F always open a window |

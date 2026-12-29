@@ -78,8 +78,10 @@ fn set_up() -> Setup {
     std::mem::forget(lock);
     let (store, note) = backup::open(&folder)?;
     let app = App::new(store, folder, false);
-    *app.note.lock().unwrap() = note;
-    app.store.reopen_queued()?;
+    // Quitting sends these first, so this is a crash, a shutdown, or an email that couldn't go out.
+    let unsent = (app.store.reopen_queued()? > 0).then(|| "Kite closed before an email you sent had gone out. It was not sent, and is back in Drafts.".to_string());
+    let notes: Vec<String> = [note, unsent].into_iter().flatten().collect();
+    *app.note.lock().unwrap() = (!notes.is_empty()).then(|| notes.join("\n\n"));
     act::tidy_outgoing(&app);
     Ok((app, None))
 }
@@ -101,7 +103,7 @@ fn main() {
                 app::thread, app::details, source::view_source, app::quote, app::quotes_with, app::quote_hits, app::place_size, app::symbols, app::quick_look, app::complete_thread, app::allow_images, app::save_attachment,
                 act::act, act::mark_read, act::undo, act::label_choices, act::create_label, act::senders, act::people,
                 act::drafts, act::draft, act::new_draft, act::answer_draft, act::save_draft, act::change_sender, act::attach,
-                act::send_draft, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,
+                act::send_draft, act::send_now, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,
                 act::print, act::set_zoom, act::zoom, act::set_reading, act::open_url, act::check_now, act::unschedule,
                 later::snooze, later::cancel_timers, later::splits, later::add_split, later::remove_split,
                 later::snippets, later::save_snippet, later::delete_snippet, later::quit,
@@ -123,6 +125,7 @@ fn main() {
         selftest::selftest_close,
         selftest::selftest_windows,
         selftest::selftest_source,
+        selftest::selftest_send_rest,
         selftest::selftest_ask,
         selftest::selftest_reachable,
         selftest::selftest_key,

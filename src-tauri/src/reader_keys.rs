@@ -64,7 +64,7 @@ pub fn forward(app: AppHandle) {
 fn is_shortcut(key: &Key) -> bool {
     match (key.meta, key.ctrl, key.alt) {
         (true, false, true) => key.key == "0",
-        (true, false, false) => "koOpPfFuU=+-0/;".contains(&key.key) || key.key == "K",
+        (true, false, false) => "koOpPfFuU=+-0/;".contains(&key.key) || matches!(key.key.as_str(), "K" | "Z"),
         (false, true, false) => key.key.chars().all(|c| c.is_ascii_digit()),
         (false, false, false) => !matches!(key.key.as_str(), " " | "ArrowUp" | "ArrowDown"),
         _ => false,
@@ -111,6 +111,7 @@ mod tests {
         let key = |key: &str, meta| super::Key { key: key.into(), meta, ctrl: false, alt: false, shift: false, repeat: false, caught: false };
         assert!(super::is_shortcut(&key("j", false)) && super::is_shortcut(&key("Tab", false)) && super::is_shortcut(&key("k", true)));
         assert!(!super::is_shortcut(&key(" ", false)) && !super::is_shortcut(&key("c", true)) && !super::is_shortcut(&key("q", true)));
+        assert!(super::is_shortcut(&key("Z", true)) && !super::is_shortcut(&key("z", true)));
     }
 
     #[test]

@@ -39,7 +39,7 @@ macOS Keychain (login tokens)
 - **After a timeout or crash:** if the draft still exists, retry. If it's gone, look for the sent copy. If neither is found, ask you; never resend automatically.
 - **Scheduled drafts:** if the draft was edited or deleted in Gmail, hold it and ask.
 - **Timers:** run only while Kite is open; closing the window keeps it running. Overdue ones run after waking or relaunching, once that account has synced. Late sends show a notice, and automatic replies don't cancel reminders.
-- **Quitting:** Cmd+Q warns about scheduled sends. An email still in its undo window reopens as a draft. Only one copy of Kite can run.
+- **Quitting:** Cmd+Q warns about scheduled sends. It sends emails still in their undo window first; if Kite is closed any other way, they reopen as drafts. Only one copy of Kite can run.
 - **Attachments:** fetched on demand and never kept in the database. Files opened for viewing use a temporary folder that is cleared. Scheduled attachments wait in the Gmail draft.
 
 ## Failures you will see, never silent ones

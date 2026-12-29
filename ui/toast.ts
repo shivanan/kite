@@ -5,15 +5,17 @@ interface Options {
   undo?: boolean;
   /** Milliseconds on screen. */
   time?: number;
-  /** Shows how many seconds are left, and stays exactly that long. */
+  /** For an email about to go: shows how many seconds are left, stays exactly that long, and offers to skip the wait. */
   countdown?: number;
 }
 
 const box = document.getElementById("toast")!;
 let timer = 0;
 let undo = () => {};
+let sendNow = () => {};
 
 export const onUndo = (run: () => void) => (undo = run);
+export const onSendNow = (run: () => void) => (sendNow = run);
 
 /** Takes the message away early. */
 export function hush() {
@@ -26,12 +28,14 @@ export function say(text: string, { undo: canUndo = false, time = 6000, countdow
   clearTimeout(timer);
   const words = el("span", "", text);
   const parts: HTMLElement[] = [words];
-  if (canUndo) {
-    const button = el("button", "k-toast-action", "Undo", kbd("Z"));
+  const offer = (name: string, run: () => void, ...keys: string[]) => {
+    const button = el("button", "k-toast-action", name, ...keys.map((k) => kbd(k)));
     button.type = "button";
-    button.onclick = () => undo();
+    button.onclick = run;
     parts.push(button);
-  }
+  };
+  if (canUndo) offer("Undo", () => undo(), "Z");
+  if (countdown) offer("Send now", () => sendNow(), "⇧", "⌘", "Z");
   box.replaceChildren(...parts);
   box.hidden = false;
   if (countdown) {

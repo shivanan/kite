@@ -244,6 +244,37 @@ async fn nothing_is_sent_during_the_undo_window_or_after_a_restart() {
 }
 
 #[tokio::test]
+async fn an_email_can_skip_the_rest_of_its_undo_window() {
+    let w = synced(inbox).await;
+    let first = w.write_email(Content::default());
+    let last = w.write_email(Content::default());
+    w.store.unqueue_draft(last).unwrap();
+    w.store.queue_draft(last, 12_000, "user").unwrap();
+    assert_eq!(w.store.send_now(5_000).unwrap(), Some(last), "the one sent last");
+    w.outbox().send_due(5_000, &|_| {}).await.unwrap();
+    assert_eq!(w.gmail().sent().len(), 1);
+    assert!(w.store.draft(last).unwrap().is_none() && w.store.draft(first).unwrap().unwrap().state == State::Queued);
+    // Scheduled emails keep their time.
+    w.store.unqueue_draft(first).unwrap();
+    w.store.schedule_draft(first, 90_000, "user").unwrap();
+    assert_eq!(w.store.send_now(5_000).unwrap(), None);
+}
+
+#[tokio::test]
+async fn quitting_sends_what_is_in_its_undo_window_but_nothing_scheduled() {
+    let w = synced(inbox).await;
+    let emails = [w.write_email(Content::default()), w.write_email(Content::default())];
+    let later = w.write_email(Content::default());
+    w.store.unqueue_draft(later).unwrap();
+    w.store.schedule_draft(later, 90_000, "user").unwrap();
+    assert_eq!(w.store.send_all_now(5_000).unwrap(), emails);
+    w.outbox().send_due(5_000, &|_| {}).await.unwrap();
+    assert_eq!(w.gmail().sent().len(), 2);
+    assert!(w.store.send_all_now(5_000).unwrap().is_empty());
+    assert_eq!(w.store.draft(later).unwrap().unwrap().state, State::Scheduled);
+}
+
+#[tokio::test]
 async fn labels_are_created_once() {
     let w = synced(inbox).await;
     let first = w.syncer.ensure_label("Projects").await.unwrap();

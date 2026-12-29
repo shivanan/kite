@@ -15,7 +15,7 @@ import { isMailbox, placeName, Sidebar, type Place } from "./sidebar";
 import { manageSnippets } from "./snippet-editor";
 import { showStatus } from "./status";
 import { Strip, type Message } from "./strip";
-import { onUndo, say } from "./toast";
+import { onSendNow, onUndo, say } from "./toast";
 import { describeWhen } from "./when";
 import { writingCommands } from "./writing-keys";
 import { restoreZoom, zoomCommands } from "./zoom";
@@ -578,6 +578,9 @@ async function undo() {
   });
 }
 
+/** Skips what is left of the undo wait. */
+const sendNow = () => attempt(async () => say((await invoke<boolean>("send_now")) ? "Sending…" : "No email is waiting to be sent."));
+
 /** Then back to the list, or looking at it would mark it read again. */
 async function markUnread() {
   leaveUnread = current()?.id ?? 0;
@@ -874,6 +877,7 @@ const commands: Command[] = [
     { name: "Search this conversation", keys: ["/", "cmd+f"], where: ["reader"], run: openFind },
     { name: "Search all mail", keys: [], where: ["reader"], run: searchAll },
     { name: "Undo", keys: ["z"], where: both, run: undo },
+    { name: "Send the last email now", keys: ["cmd+shift+z"], where: both, run: () => sendNow() },
     { name: "Keyboard shortcuts", keys: ["?"], where: both, run: () => showSheet(commands) },
   ]),
   ...group("Moving around", [
@@ -1014,6 +1018,7 @@ $("do-snooze").onclick = () => void remindMe();
 $("do-reply").onclick = () => void answer("replyAll")();
 $("do-forward").onclick = () => void answer("forward")();
 onUndo(() => void undo());
+onSendNow(() => void sendNow());
 $("write").onclick = () => void compose();
 
 await onKey(reader, (chord) => {

@@ -18,7 +18,7 @@ For everyday use, build the app and drag it to Applications:
 ```
 It is signed with your own Apple Development certificate, so it only runs on this Mac, and the Keychain asks once instead of after every build. To start it when you log in, add it in System Settings > General > Login Items. Quit it before running `tauri dev`: only one copy can be open.
 
-Keys: `Cmd+K` runs any command or search, and `?` shows every shortcut. `Z` undoes the last action, including a send within 10 seconds. See [all shortcuts](docs/SHORTCUTS.md).
+Keys: `Cmd+K` runs any command or search, and `?` shows every shortcut. `Z` undoes the last action, including a send within 10 seconds; `Cmd+Shift+Z` skips that wait. See [all shortcuts](docs/SHORTCUTS.md).
 
 Every email you write, answer or forward has a window of its own, so you can keep reading. ``Cmd+` `` switches between windows. Closing one saves the email in Drafts.
 
@@ -26,7 +26,7 @@ While writing, `@` and a name or address mentions someone, and `+` also adds the
 
 Actions work offline and reach Gmail when you're back online. Emails you are writing stay on this computer until you send or schedule them.
 
-Closing the window keeps Kite running, so snoozed and scheduled mail is on time. Click it in the Dock to bring it back; `Cmd+Q` quits. Whatever came due while Kite was closed or the Mac was asleep happens once Kite is running and online again. Snoozed mail has the label `Kite/Snoozed` in Gmail. Use Kite on one computer only: a second one has no timers, so it would return snoozed mail at once.
+Closing the window keeps Kite running, so snoozed and scheduled mail is on time. Click it in the Dock to bring it back; `Cmd+Q` quits, after sending any email still in its 10 seconds. (Quitting from the Dock, logging out or shutting down can't wait for that: such an email goes back to Drafts, and Kite says so when it next opens.) Whatever came due while Kite was closed or the Mac was asleep happens once Kite is running and online again. Snoozed mail has the label `Kite/Snoozed` in Gmail. Use Kite on one computer only: a second one has no timers, so it would return snoozed mail at once.
 
 The inbox fills the window, with mailboxes and accounts in the sidebar; **More** there holds the rest, including your labels. The inbox starts split into Important and Other. Use `Cmd+K` to add a part, such as `from:@company.com`, or to remove one. Without parts, it is one list again.
 

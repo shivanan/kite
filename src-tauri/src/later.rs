@@ -3,16 +3,17 @@
 use crate::act::{changed, ensure_label, Undo};
 use crate::app::{text, Answer, App};
 use kite_core::actions::Target;
+use kite_core::compose::State;
 use kite_core::snippets::Snippet;
 use kite_core::splits::Split;
 use kite_core::store::SNOOZED;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Takes conversations out of the inbox until `until`, in milliseconds since 1970.
 #[tauri::command]
-pub async fn snooze(handle: AppHandle, app: State<'_, App>, targets: Vec<Target>, until: i64, what: String) -> Answer<bool> {
+pub async fn snooze(handle: AppHandle, app: tauri::State<'_, App>, targets: Vec<Target>, until: i64, what: String) -> Answer<bool> {
     if until <= crate::act::now() {
         return Err("Choose a time in the future.".into());
     }
@@ -27,7 +28,7 @@ pub async fn snooze(handle: AppHandle, app: State<'_, App>, targets: Vec<Target>
 
 /// Brings snoozed conversations back now and forgets reminders.
 #[tauri::command(async)]
-pub fn cancel_timers(handle: AppHandle, app: State<App>, targets: Vec<Target>, what: String) -> Answer<bool> {
+pub fn cancel_timers(handle: AppHandle, app: tauri::State<App>, targets: Vec<Target>, what: String) -> Answer<bool> {
     let (edits, timers) = app.store.cancel_timers(&targets, "user").map_err(text)?;
     remember(&handle, &app, Undo::Timers { edits, timers, what })
 }
@@ -43,32 +44,32 @@ fn remember(handle: &AppHandle, app: &App, undo: Undo) -> Answer<bool> {
 }
 
 #[tauri::command(async)]
-pub fn splits(app: State<App>, account: Option<i64>) -> Answer<Vec<Split>> {
+pub fn splits(app: tauri::State<App>, account: Option<i64>) -> Answer<Vec<Split>> {
     app.store.splits(account).map_err(text)
 }
 
 #[tauri::command(async)]
-pub fn add_split(app: State<App>, name: String, query: String) -> Answer<i64> {
+pub fn add_split(app: tauri::State<App>, name: String, query: String) -> Answer<i64> {
     app.store.add_split(&name, &query).map_err(text)
 }
 
 #[tauri::command(async)]
-pub fn remove_split(app: State<App>, id: i64) -> Answer<()> {
+pub fn remove_split(app: tauri::State<App>, id: i64) -> Answer<()> {
     app.store.remove_split(id).map_err(text)
 }
 
 #[tauri::command(async)]
-pub fn snippets(app: State<App>) -> Answer<Vec<Snippet>> {
+pub fn snippets(app: tauri::State<App>) -> Answer<Vec<Snippet>> {
     app.store.snippets().map_err(text)
 }
 
 #[tauri::command(async)]
-pub fn save_snippet(app: State<App>, id: Option<i64>, name: String, html: String) -> Answer<()> {
+pub fn save_snippet(app: tauri::State<App>, id: Option<i64>, name: String, html: String) -> Answer<()> {
     app.store.save_snippet(id, &name, &html).map_err(text)
 }
 
 #[tauri::command(async)]
-pub fn delete_snippet(app: State<App>, id: i64) -> Answer<()> {
+pub fn delete_snippet(app: tauri::State<App>, id: i64) -> Answer<()> {
     app.store.delete_snippet(id).map_err(text)
 }
 
@@ -104,18 +105,52 @@ pub fn on_menu(handle: &AppHandle, id: &str) {
     let _ = handle.emit("quit-asked", count);
 }
 
-/// What you're writing is saved first.
+/// What you're writing is saved first, and what you've just sent goes out.
 fn save_and_quit(handle: &AppHandle) {
     let handle = handle.clone();
     tauri::async_runtime::spawn(async move {
-        if crate::writing::close_all(&handle).await {
-            return handle.exit(0);
-        }
-        let _ = handle.emit("notice", "An email you're writing could not be saved. Quit again to quit without it.");
+        let problem = if crate::writing::close_all(&handle).await {
+            match send_rest(&handle).await {
+                Ok(()) => return handle.exit(0),
+                Err(problem) => problem,
+            }
+        } else {
+            "An email you're writing could not be saved. Quit again to quit without it.".into()
+        };
+        show(&handle);
+        let _ = handle.emit("notice", problem);
         // Changing your mind brings the question back later.
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         ASKED.store(false, Ordering::Relaxed);
     });
+}
+
+/// Sends the emails that are still in their undo window: you did send them. An error says why Kite should stay open.
+/// Quitting again doesn't wait for this.
+pub async fn send_rest(handle: &AppHandle) -> Answer<()> {
+    let app = handle.state::<App>();
+    let waiting = app.store.send_all_now(crate::act::now()).map_err(text)?;
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    show(handle);
+    let _ = handle.emit("notice", "Sending your email before Kite quits…");
+    changed(handle);
+    // A large attachment can take a while.
+    for _ in 0..600 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let mut left = vec![];
+        for id in &waiting {
+            left.extend(app.store.draft(*id).map_err(text)?);
+        }
+        if left.is_empty() {
+            return Ok(());
+        }
+        if !left.iter().any(|d| matches!(d.state, State::Queued | State::Sending)) {
+            return Err("An email could not be sent, so Kite stayed open. It is in Drafts, with the reason.".into());
+        }
+    }
+    Err("Your email hasn't gone out yet, so Kite stayed open. Check your connection, or quit again to quit anyway.".into())
 }
 
 /// The answer to the warning.

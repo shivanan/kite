@@ -55,6 +55,12 @@ fn aim(window: WebviewWindow, label: Option<String>) -> Option<WebviewWindow> {
     label.map_or(Some(window.clone()), |label| window.get_webview_window(&label))
 }
 
+/// What quitting does before Kite closes.
+#[tauri::command]
+pub async fn selftest_send_rest(app: AppHandle) -> Result<(), String> {
+    crate::later::send_rest(&app).await
+}
+
 /// The label of the window with an email's source.
 #[tauri::command]
 pub fn selftest_source(app: AppHandle) -> Option<String> {

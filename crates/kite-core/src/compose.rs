@@ -347,6 +347,25 @@ impl Store {
         })
     }
 
+    /// Ends the undo window of the email you sent last. `None` means nothing was waiting.
+    pub fn send_now(&self, now: i64) -> Result<Option<i64>> {
+        self.write(|tx| {
+            Ok(tx.query_row(
+                "UPDATE drafts SET send_at=?1 WHERE id=(SELECT id FROM drafts WHERE state='queued' AND send_at>?1 ORDER BY send_at DESC, id DESC LIMIT 1) RETURNING id",
+                [now], |r| r.get(0)).optional()?)
+        })
+    }
+
+    /// Ends every undo window, for quitting. Returns the emails that are still to go out, scheduled ones aside.
+    pub fn send_all_now(&self, now: i64) -> Result<Vec<i64>> {
+        self.write(|tx| {
+            tx.execute("UPDATE drafts SET send_at=?1 WHERE state='queued' AND send_at>?1", [now])?;
+            let mut query = tx.prepare("SELECT id FROM drafts WHERE state IN ('queued','sending')")?;
+            let ids = query.query_map([], |r| r.get(0))?;
+            Ok(ids.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+
     /// Undoes a send, or takes back a scheduled one. `false` means it was too late.
     pub fn unqueue_draft(&self, id: i64) -> Result<bool> {
         self.write(|tx| {

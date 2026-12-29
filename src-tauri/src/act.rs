@@ -252,6 +252,24 @@ pub fn send_draft(handle: AppHandle, app: State<App>, id: i64, instantly: bool, 
     Ok(())
 }
 
+/// Sends the last email without waiting out its undo window. `false` means none was waiting.
+#[tauri::command(async)]
+pub fn send_now(handle: AppHandle, app: State<App>) -> Answer<bool> {
+    let Some(id) = app.store.send_now(now()).map_err(text)? else { return Ok(false) };
+    // The email can't be undone any more, but what it marked done can.
+    let mut undo = app.undo.lock().unwrap();
+    if let Some(at) = undo.iter().rposition(|u| matches!(u, Undo::Send { draft, .. } if *draft == id)) {
+        if let Undo::Send { edits, .. } = undo.remove(at) {
+            if !edits.is_empty() {
+                undo.insert(at, Undo::Labels { edits, what: "mark done".into() });
+            }
+        }
+    }
+    drop(undo);
+    changed(&handle);
+    Ok(true)
+}
+
 /// Turns a scheduled email back into a draft. `false` means it has already gone out.
 #[tauri::command(async)]
 pub fn unschedule(handle: AppHandle, app: State<App>, id: i64) -> Answer<bool> {

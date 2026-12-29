@@ -659,6 +659,35 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await pen("<", 43, "cmd+shift");
   check("Cmd+Shift+, discards", (await allClosed()) && say().includes("discarded"));
 
+  // Twice, because keys pressed in an email take another way in.
+  for (const from of ["the list", "an email"]) {
+    const inEmail = page() === "conversation";
+    if (inEmail !== (from === "an email")) await type(inEmail ? "u" : "\r", inEmail ? 32 : 36);
+    await wait(300);
+    await type("r", 15);
+    await pen("j", 38);
+    await pen("\r", 36, "cmd");
+    await wait(200);
+    const counting = say();
+    await type("Z", 6, "cmd+shift");
+    await wait(100);
+    const after = say();
+    await wait(1300);
+    check(`Cmd+Shift+Z in ${from} sends without waiting`, counting.includes("Send now") && (after === "Sending…" || after.startsWith("Sample mode")) && say().startsWith("Sample mode"), `${page()}; ${counting}; ${after}; ${say()}`);
+  }
+  await type("Z", 6, "cmd+shift");
+  check("and says when nothing is waiting", say() === "No email is waiting to be sent.", say());
+  await type("r", 15);
+  await pen("j", 38);
+  await pen("\r", 36, "cmd");
+  await wait(200);
+  const waiting = async () => (await invoke<{ state: string }[]>("drafts", { account: null })).filter((d) => d.state === "queued").length;
+  const before = await waiting();
+  const started = performance.now();
+  await invoke("selftest_send_rest");
+  check("quitting sends an email that is still counting down", before === 1 && (await waiting()) === 0 && performance.now() - started < 3000, `${before} waiting, ${Math.round(performance.now() - started)} ms`);
+  await wait(300);
+
   await type("r", 15);
   const write = async (words: string) => {
     for (const letter of words) await pen(letter, CODES[letter.toLowerCase()] ?? 0, letter === "@" || letter === "+" ? "shift" : "");
