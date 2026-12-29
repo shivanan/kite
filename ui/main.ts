@@ -7,6 +7,7 @@ import type { Draft, Target } from "./compose";
 import { confirm, pick, pickTime, type Item } from "./menu";
 import { count, el, loadIcons } from "./parts";
 import { Rail, type Attachment } from "./rail";
+import { Finder } from "./finder";
 import { Reader } from "./reader";
 import { draftRow, drawRow, headingFor, quickActions, type Row } from "./rows";
 import { showSheet } from "./sheet";
@@ -37,10 +38,8 @@ const list = $("list");
 const reader = $<HTMLIFrameElement>("reader");
 const strip = new Strip((index) => jumpTo(index));
 const rail = new Rail((index) => jumpTo(index));
-const conversation = new Reader(reader, (index) => strip.mark(index), {
-  of: (message) => invoke("quote", { thread: showing.id, message }),
-  containing: (words) => invoke("quotes_with", { thread: showing.id, words }),
-});
+const conversation = new Reader(reader, (index) => strip.mark(index), (message) => invoke("quote", { thread: showing.id, message }));
+const finder = new Finder(conversation, strip, () => showing.id);
 const search = $<HTMLInputElement>("search");
 const sidebar = new Sidebar((to) => go(to), () => void openStatus());
 /** The list fills the window, and so does a conversation. */
@@ -286,7 +285,9 @@ let leaveUnread = 0;
 
 /** Uncovers a conversation, unless you have moved on to another one. */
 const loaded = (id: number) => () => {
-  if (showing.id === id) delete document.body.dataset.loading;
+  if (showing.id !== id) return;
+  delete document.body.dataset.loading;
+  finder.again();
 };
 
 /** Shows the selected conversation, if a conversation is on screen. */
@@ -298,6 +299,7 @@ async function show() {
   const { id } = row;
   const isNew = showing.id !== id;
   if (isNew) {
+    finder.close(true);
     leaveUnread = 0;
     clearTimeout(readTimer);
     showing = { id: 0, html: "" };
@@ -396,7 +398,7 @@ function leave() {
   clearTimeout(readTimer);
   clearTimeout(completeTimer);
   showing = { id: 0, html: "" };
-  closeFind();
+  finder.close(true);
   mark()?.scrollIntoView({ block: "nearest" });
   list.focus();
 }
@@ -764,7 +766,7 @@ function back() {
     picked.clear();
     return drawPicked();
   }
-  if (!$("find").hidden) return closeFind();
+  if (finder.isOpen) return finder.close();
   if (screen === "conversation") return leave();
   if (search.value) return closeSearch();
   if (filter) return setFilter(null);
@@ -807,32 +809,13 @@ const unsubscribe = () =>
     say(way.kind === "request" ? `${way.site} accepted the request.` : `Opened ${way.site}.`);
   });
 
-const findBox = $<HTMLInputElement>("find");
-
-function openFind() {
-  if (!current() || screen === "list") return;
-  findBox.hidden = false;
-  findBox.focus();
-  findBox.select();
+function searchAll() {
+  leave();
+  search.focus();
+  search.select();
 }
 
-function closeFind() {
-  if (findBox.hidden) return;
-  findBox.hidden = true;
-  findBox.value = "";
-  reader.focus();
-}
-
-async function findNext(backwards = false) {
-  const { value } = findBox;
-  const found = await conversation.find(value, backwards);
-  // You typed on, or closed it.
-  if (value !== findBox.value || findBox.hidden) return;
-  findBox.setAttribute("aria-invalid", String(!!findBox.value && !found));
-  findBox.focus();
-}
-
-findBox.addEventListener("input", () => void findNext());
+const openFind = () => screen === "conversation" && current() && !current().draft && finder.open();
 
 const print = () =>
   attempt(async () => {
@@ -861,7 +844,9 @@ const group = (name: string, list: Omit<Command, "group">[]): Command[] => list.
 const commands: Command[] = [
   ...group("Anywhere", [
     { name: "Command menu", keys: ["cmd+k"], where: both, run: () => void openMenu(), hidden: true },
-    { name: "Search", keys: ["/"], where: both, run: () => (leave(), search.focus(), search.select()) },
+    { name: "Search", keys: ["/"], where: ["list"], run: searchAll },
+    { name: "Search this conversation", keys: ["/", "cmd+f"], where: ["reader"], run: openFind },
+    { name: "Search all mail", keys: [], where: ["reader"], run: searchAll },
     { name: "Undo", keys: ["z"], where: both, run: undo },
     { name: "Keyboard shortcuts", keys: ["?"], where: both, run: () => showSheet(commands) },
   ]),
@@ -959,7 +944,6 @@ const commands: Command[] = [
   ]),
   ...group("Kite", [
     ...zoomCommands,
-    { name: "Find in conversation", keys: ["cmd+f"], where: both, run: openFind },
     { name: "Add account", keys: [], where: both, run: () => $("add").click() },
     { name: "Status and activity", keys: [], where: both, run: openStatus },
     { name: "Remove an account", keys: [], where: both, run: openStatus },
@@ -1014,12 +998,7 @@ await onKey(reader, (chord) => {
   if (opening) return true;
   if (document.querySelector("dialog[open]")) return false;
   const focus = document.activeElement;
-  if (focus === findBox) {
-    if (chord === "enter" || chord === "shift+enter") void findNext(chord === "shift+enter");
-    else if (chord === "escape") closeFind();
-    else return false;
-    return true;
-  }
+  if (focus === $("find")) return finder.key(chord);
   if (focus === search) {
     if (chord === "arrowdown") select(selected + 1);
     else if (chord === "arrowup") select(selected - 1);

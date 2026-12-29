@@ -46,6 +46,17 @@
           <button id="do-snooze" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Snooze · B" aria-label="Snooze"><i class="icon icon-clock"></i></button>
         </div>
         <span class="k-grow" data-tauri-drag-region></span>
+        <div id="finding" role="search" hidden>
+          <label id="find-box">
+            <i class="icon icon-search"></i>
+            <input id="find" placeholder="Search this conversation" aria-label="Search this conversation" autocomplete="off" spellcheck="false" />
+            <span id="find-count"></span>
+            <button type="button" id="find-up" title="Previous match · ⇧↵" aria-label="Previous match"><i class="icon icon-up"></i></button>
+            <button type="button" id="find-down" title="Next match · ↵" aria-label="Next match"><i class="icon icon-down"></i></button>
+            <button type="button" id="find-close" title="Close · esc" aria-label="Close search"><i class="icon icon-close"></i></button>
+          </label>
+          <button type="button" id="find-quoted" role="switch" aria-checked="false" title="Also search the earlier emails that replies carry along"><i></i>Quoted text</button>
+        </div>
         <div class="reading">
           <span id="position"></span>
           <button id="do-reply" class="k-btn k-btn-ghost k-btn-sm" title="Reply all · A"><i class="icon icon-reply"></i>Reply all</button>
@@ -58,11 +69,11 @@
         <div id="strip-keys"><span class="k-kbd-group"><kbd class="k-kbd" title="Next email">N</kbd><kbd class="k-kbd" title="Previous email">P</kbd></span></div>
       </nav>
       <main>
-        <input id="find" type="search" placeholder="Find in this conversation" aria-label="Find in this conversation" hidden />
         <!-- Outside the email page, so that it stays in view while the emails scroll. -->
         <header id="about">
           <h1 id="subject"></h1>
           <div><span id="about-account" class="k-chip"></span><span id="about-counts"></span><button type="button" id="show-pictures" title="Always show pictures from these senders" hidden>Show pictures</button></div>
+          <p id="find-note" role="status" hidden></p>
         </header>
         <!-- No scripts run in here. "allow-same-origin" only lets Kite scroll it and open its messages. -->
         <iframe id="reader" title="Email" sandbox="allow-same-origin allow-top-navigation-by-user-activation"></iframe>

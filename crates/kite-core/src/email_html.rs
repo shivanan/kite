@@ -79,12 +79,27 @@ pub fn quote(messages: &[StoredMail], i: usize) -> Option<String> {
     body(i, &messages.get(i)?.mail, &embedded(messages)[i], true).1
 }
 
+/// What you typed, as `searchable` text would have it.
+pub fn plain(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// The words in each message's folded quote, for counting matches.
+pub fn quote_texts(messages: &[StoredMail]) -> Vec<String> {
+    in_parallel(messages, |i, images| body(i, &messages[i].mail, images, true).1.map(|q| searchable(&q)).unwrap_or_default())
+}
+
+/// Lower case, with single spaces.
+pub fn searchable(html: &str) -> String {
+    html_to_text(html).to_lowercase()
+}
+
 /// The folded quotes that contain `words`, by position.
 pub fn quotes_with(messages: &[StoredMail], words: &str) -> Vec<(usize, String)> {
-    let words = words.to_lowercase();
+    let words = plain(words);
     let quotes = in_parallel(messages, |i, images| {
         let quote = body(i, &messages[i].mail, images, true).1.unwrap_or_default();
-        if html_to_text(&quote).to_lowercase().contains(&words) { quote } else { String::new() }
+        if searchable(&quote).contains(&words) { quote } else { String::new() }
     });
     quotes.into_iter().enumerate().filter(|(_, quote)| !quote.is_empty()).collect()
 }
@@ -162,8 +177,8 @@ fn card(i: usize, m: &StoredMail, view: &View, images: &[(String, String)]) -> S
     format!(
         "<details class=\"k-card\" open><summary class=\"k-card-head\"><span class=\"k-avatar k-tone-{}\" aria-hidden=\"true\">{}</span>\
          <span class=\"k-card-who\"><b title=\"{}\">{}</b><span class=\"k-card-to\">to {}</span></span>\
-         <span class=\"k-card-snip\">{}</span>{count}<time title=\"{}\">{}</time></summary>\
-         <div class=\"kite-head\">From: {} &lt;{}&gt;<br>To: {}</div><div class=\"k-card-body\">{}</div>{pills}</details>",
+         <span class=\"k-card-snip\">{}</span>{count}<span class=\"k-card-hits\"></span><time title=\"{}\">{}</time></summary>\
+         <div class=\"kite-head\">From: {} &lt;{}&gt;<br>To: <span class=\"kite-to\">{}</span></div><div class=\"k-card-body\">{}</div>{pills}</details>",
         people::sender_tone(mail, view.me), text(&people::initials(&mail.from_name)), text(&mail.from_addr), text(&mail.from_name),
         text(&people::recipients(&mail.to, view.me)), text(&mail.snippet), dates::full(mail.date), dates::day_and_time(mail.date, view.now),
         text(&mail.from_name), text(&mail.from_addr), text(&mail.to), body(i, mail, images, true).0)
@@ -347,7 +362,8 @@ mod tests {
         assert!(page.contains("<div class=\"kite-mail kite-paper\" id=\"kite-0\"><p>new</p><details"), "only the quote needs white paper");
         assert!(!page.contains(">old<") && page.contains("<details class=\"kite-quote\" data-quote=\"0\">"), "folded quotes wait until they're opened");
         assert!(quote(&messages, 0).unwrap().starts_with("<div class=\"kite-paper\" data-theme=\"light\"><div class=\"gmail_quote\">"));
-        assert_eq!(quotes_with(&messages, "OLD").len(), 1);
+        assert_eq!(quotes_with(&messages, " OLD ").len(), 1);
+        assert_eq!(quote_texts(&messages), ["old"]);
         assert!(quotes_with(&messages, "new").is_empty() && quotes_with(&messages, "color").is_empty() && quote(&messages, 9).is_none());
         assert!(print_page(&messages, false).contains(">old<"));
         assert!(!print_page(&messages, false).contains("<details"));

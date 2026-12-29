@@ -9,7 +9,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | **Actions** | | |
 | Command menu | Cmd+K | works |
 | All shortcuts | ? | works (Gmail) |
-| Search | / | works |
+| Search | / | works. In a conversation it searches that conversation; all mail is in the command menu |
 | Undo | Z | works |
 | Ask AI | none: Gmail uses its key, ? | not in version 1 |
 | **Navigation** | | |
@@ -106,7 +106,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | No reply | Shift+R | works. In a conversation, Superhuman uses it for a pop-out reply |
 | **Windows** | | |
 | Bigger / smaller / normal text | Cmd+= / Cmd+- / Cmd+0 | works |
-| Find within page | Cmd+F | works |
+| Find within page | Cmd+F, or / in a conversation | works |
 | New / next / previous / close tab | Cmd+T / Cmd+Shift+] / Cmd+Shift+[ / Cmd+W | undecided: tabs are not in the plan |
 | Copy private link | Ctrl+/ | not in version 1: needs a server |
 | **Calendar** | | |

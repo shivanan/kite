@@ -109,15 +109,27 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   const p95 = times[Math.floor(times.length * 0.95)];
   results.push(["keypress to screen is under 50 ms (95th percentile)", p95 < 50]);
 
-  // Search, starting from inside an email.
+  // In a conversation, / searches just that.
+  const inside = document.querySelector<HTMLInputElement>("#find")!;
+  await invoke("selftest_key", { key: "/", code: 44, mods: "" });
+  await invoke("selftest_key", { key: "x", code: 7, mods: "" });
+  await wait(200);
+  results.push(["/ in an email searches that conversation, and the first letter is never lost", document.activeElement === inside && inside.value === "x" && page() === "conversation"]);
+  await invoke("selftest_key", { key: "\u001b", code: 53, mods: "" });
+  await wait(200);
+  results.push(["Escape puts that away and goes back to the email", focused() && inside.value === "" && !document.querySelector("#finding")!.getClientRects().length]);
+  await invoke("selftest_key", { key: "u", code: 32, mods: "" });
+  await wait(300);
+
+  // Search, starting from the list.
   const search = document.querySelector<HTMLInputElement>("#search")!;
   // Typed without a pause, as people do.
   await invoke("selftest_key", { key: "/", code: 44, mods: "" });
   await invoke("selftest_key", { key: "x", code: 7, mods: "" });
   await wait(200);
-  results.push(["the first letter after / is never lost", search.value === "x"]);
+  results.push(["in the list, / searches all mail without losing a letter", search.value === "x"]);
   search.value = "";
-  results.push(["/ moves from an email to search", document.activeElement === search && search.value === ""]);
+  results.push(["/ puts the cursor in the search field", document.activeElement === search && search.value === ""]);
   const place = selected();
   await invoke("selftest_key", { key: "j", code: 38, mods: "" });
   await wait(300);
@@ -360,6 +372,50 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     const about = $("about").getBoundingClientRect();
     check("the subject stays above the emails", about.height > 40 && about.bottom <= reader.getBoundingClientRect().top && $("subject").textContent === "Re: HL-2041 Harbour Library" && $("about-counts").textContent!.startsWith("7 emails · 8 attachments · 5 people"), $("about").innerText);
 
+    // Searching: "invoice" is in two emails, and three more times in quotes.
+    const typeInto = async (words: string) => {
+      $<HTMLInputElement>("find").value = words;
+      $("find").dispatchEvent(new Event("input"));
+      await wait(700);
+    };
+    const badges = () => stops().map((s) => s.querySelector(".stop-hits")?.textContent ?? "").join();
+    const dim = () => cards().map((c) => (c.classList.contains("kite-miss") ? "-" : "+")).join("");
+    const lit = (name: string) => [...((reader.contentWindow as unknown as typeof window).CSS.highlights.get(name) ?? [])].map(String).join();
+    await type("/", 44);
+    await typeInto("invoice");
+    check("searching marks each match and the emails with one", lit("kite-hit") === "invoice,invoice" && lit("kite-hit-now") === "invoice" && badges() === ",,,,1,1," && dim() === "----++-", `${lit("kite-hit")} ${badges()} ${dim()}`);
+    check("the strip and the subject say how many", $("strip-count").textContent === "2 of 7" && $("find-count").textContent === "1 of 2" && $("find-note").textContent === "2 matches in 2 emails · To, Cc, Subject and body · +3 in quoted text", `${$("strip-count").textContent}; ${$("find-count").textContent}; ${$("find-note").textContent}`);
+    const seen = () => {
+      const [range] = (reader.contentWindow as unknown as typeof window).CSS.highlights.get("kite-hit-now") ?? [];
+      const box = (range as Range | undefined)?.getBoundingClientRect();
+      return !!box && box.top >= 0 && box.bottom <= reader.clientHeight;
+    };
+    check("the first match is in view", seen() && now() === 4, `stop ${now()}`);
+    await picture("search");
+    await type("\r", 36);
+    check("Enter goes to the next match, and the cursor stays in the field", $("find-count").textContent === "2 of 2" && seen() && now() === 5 && document.activeElement === $("find"), `${$("find-count").textContent}, stop ${now()}`);
+    await at($("find-quoted"));
+    check("Quoted text searches the folded emails too", $("find-quoted").ariaChecked === "true" && $("strip-count").textContent === "3 of 7" && $("find-count").textContent!.endsWith("of 5") && badges() === ",,,,1,2,2", `${$("find-count").textContent}; ${badges()}`);
+    await picture("search-quoted");
+    await typeInto("priya@team");
+    check("it finds who an email went to, and shows them", $("find-count").textContent!.endsWith("of 6") && !!cards()[1].querySelector<HTMLElement>(".kite-head")!.offsetHeight, $("find-count").textContent ?? "");
+    await typeInto("harbour");
+    check("it finds the subject", CSS.highlights.get("kite-hit")?.size === 1 && $("find-note").textContent!.includes("and the subject"), $("find-note").textContent ?? "");
+    await type("\u001b", 53);
+    cards()[4].open = false;
+    await type("/", 44);
+    await typeInto("transaction slip");
+    check("a match in a collapsed email opens it", $("find-count").textContent === "1 of 1" && cards()[4].open && seen(), $("find-count").textContent ?? "");
+    await type("\u001b", 53);
+    check("and it collapses again afterwards", !cards()[4].open);
+    cards()[4].open = true;
+    await type("/", 44);
+    await typeInto("nothing like this");
+    check("no match says so and dims nothing", $("find-note").textContent!.startsWith("No matches") && $("find-count").textContent === "0 of 0" && !dim().includes("-"));
+    await type("\u001b", 53);
+    check("Escape leaves the conversation as it was", document.activeElement === reader && $("strip-count").textContent === "7 emails" && !lit("kite-hit") && !doc().querySelector(".kite-quote[open], .kite-miss") && page() === "conversation");
+    await scroll(115_000);
+
     await type("p", 35);
     check("P points out the email before", !!cards()[5].classList.contains("kite-flash") && now() === 5);
     await wait(900);
@@ -485,10 +541,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await type("\t", 48);
   check("Tab moves between links inside the email", !!reader.contentDocument!.querySelector(".kite-link") && document.activeElement === reader);
   await type("f", 3, "cmd");
-  await wait(100);
-  $<HTMLInputElement>("find").value = "Hi";
-  $("find").dispatchEvent(new Event("input"));
-  check("Cmd+F finds text in the email", reader.contentWindow!.getSelection()?.toString().toLowerCase() === "hi", `found "${reader.contentWindow!.getSelection()}"`);
+  check("Cmd+F searches the conversation too", document.activeElement === $("find"));
   await type("\u001b", 53);
 
   // Every email being written has a window of its own.

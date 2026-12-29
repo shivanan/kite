@@ -1,7 +1,7 @@
 //! Measures the local database with 100,000 made-up messages, against the plan's limits.
 //!   cargo run --release -p kite-core --example speed_check
 
-use kite_core::email_html::{thread_page, View};
+use kite_core::email_html::{quote_texts, thread_page, View};
 use kite_core::mail::Mail;
 use kite_core::store::{Store, StoredMail, ALL_MAIL};
 use kite_core::{demo, Result};
@@ -51,6 +51,11 @@ fn main() -> Result<()> {
     measure("build a very long conversation", 100.0, &mut || {
         // The quotes stay behind, or the window would take a second to show them.
         assert!(thread_page(&long, &View::default()).len() < 100_000);
+        Ok(())
+    })?;
+    // Only for the first letter of a search inside it.
+    measure("read the quotes of a very long conversation", 400.0, &mut || {
+        assert_eq!(quote_texts(&long).len(), long.len());
         Ok(())
     })?;
     // Common words, a prefix, one exact match, a filter and no match at all.

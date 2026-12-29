@@ -41,6 +41,8 @@ pub struct App {
     pub note: Mutex<Option<String>>,
     /// Embedded images by file ID. In memory only, because attachments are never kept.
     images: Mutex<HashMap<i64, Vec<u8>>>,
+    /// The conversation last searched: its messages and the text of their folded quotes.
+    quotes: Mutex<(Vec<i64>, Vec<String>)>,
     /// Where Kite's own links in an email page lead. Different on every start, so no email can guess it.
     pub actions: String,
     pub symbols: HashMap<&'static str, String>,
@@ -71,6 +73,7 @@ impl App {
             noted: Mutex::default(),
             note: Mutex::default(),
             images: Mutex::default(),
+            quotes: Mutex::default(),
             actions: format!("https://kite.invalid/{}/", kite_core::send::new_send_id()),
             #[cfg(target_os = "macos")]
             symbols: objc2::MainThreadMarker::new().map(crate::symbols::all).unwrap_or_default(),
@@ -426,6 +429,23 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
 pub fn quote(app: State<App>, thread: i64, message: i64) -> Answer<Option<String>> {
     let messages = load(&app, thread)?.messages;
     Ok(messages.iter().position(|m| m.id == message).and_then(|i| email_html::quote(&messages, i)))
+}
+
+/// How often these words are in each folded quote. `messages` are the ones on screen.
+#[tauri::command(async)]
+pub fn quote_hits(app: State<App>, thread: i64, messages: Vec<i64>, words: String) -> Answer<Vec<(i64, usize)>> {
+    let words = email_html::plain(&words);
+    if words.is_empty() {
+        return Ok(vec![]);
+    }
+    // Reading the quotes of a long conversation takes a moment, and you ask again with every letter.
+    let mut known = app.quotes.lock().unwrap();
+    if known.0 != messages {
+        let stored = load(&app, thread)?.messages;
+        *known = (stored.iter().map(|m| m.id).collect(), email_html::quote_texts(&stored));
+    }
+    let hits = known.0.iter().zip(&known.1).map(|(id, text)| (*id, text.matches(&words).count()));
+    Ok(hits.filter(|(_, hits)| *hits > 0).collect())
 }
 
 /// The folded quotes with these words in them, by message.

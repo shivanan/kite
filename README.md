@@ -30,6 +30,8 @@ Closing the window keeps Kite running, so snoozed and scheduled mail is on time.
 
 The inbox fills the window, with mailboxes and accounts in the sidebar; **More** there holds the rest, including your labels. The inbox starts split into Important and Other. Use `Cmd+K` to add a part, such as `from:@company.com`, or to remove one. Without parts, it is one list again.
 
+In a conversation, `/` searches just that one: `Enter` and `Shift+Enter` go through the matches, and the strip on the left shows which emails have any. It leaves out quoted text unless you switch on **Quoted text**.
+
 Search understands `from:`, `to:`, `subject:`, `is:unread`, `is:starred`, `in:inbox`, `in:sent`, `has:attachment` and quotes offline. Gmail answers everything else.
 
 A conversation fills the window: a stop for each email on the left (`N` and `P` move between them), its attachments on the right (`Shift+A`), and `U` to go back. Signature images are left out of the attachments; **Show** lists them.

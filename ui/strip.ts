@@ -17,6 +17,7 @@ export class Strip {
   private readonly stops = document.getElementById("stops")!;
   private drawn = "";
   private at = -1;
+  private hits: number[] | null = null;
 
   constructor(private readonly go: (index: number) => void) {}
 
@@ -25,7 +26,6 @@ export class Strip {
     const key = JSON.stringify([messages, files]);
     if (key === this.drawn) return;
     this.drawn = key;
-    this.head.textContent = count(messages.length, "email");
     this.stops.replaceChildren(...messages.map((message, i) => {
       const face = el("span", "stop-face", avatar(message.initials, message.tone));
       if (message.unread) face.append(el("span", "stop-unread"));
@@ -40,6 +40,20 @@ export class Strip {
     const at = this.at;
     this.at = -1;
     this.mark(at);
+    this.showHits(this.hits?.length === messages.length ? this.hits : null);
+  }
+
+  /** While you search: how many matches each email has. */
+  showHits(hits: number[] | null) {
+    this.hits = hits;
+    const stops = [...this.stops.children];
+    const found = hits?.filter(Boolean).length ?? 0;
+    this.head.textContent = hits ? `${found} of ${stops.length}` : count(stops.length, "email");
+    stops.forEach((stop, i) => {
+      stop.classList.toggle("stop-miss", found > 0 && !hits![i]);
+      stop.querySelector(".stop-hits")?.remove();
+      if (hits?.[i]) stop.querySelector(".stop-face")!.append(el("span", "stop-hits", hits[i] > 99 ? "99+" : String(hits[i])));
+    });
   }
 
   mark(index: number) {

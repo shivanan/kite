@@ -19,11 +19,11 @@ export class Reader {
   private place: (() => void) | null = null;
   private placedAt = -1;
 
-  /** `moved` hears which email you're reading. `quotes` fetches folded quotes: one message's, or those with some words. */
+  /** `moved` hears which email you're reading. `quote` fetches one that was folded away. */
   constructor(
     readonly frame: HTMLIFrameElement,
     private readonly moved: (index: number) => void,
-    private readonly quotes: { of(message: number): Promise<string | null>; containing(words: string): Promise<[number, string][]> },
+    private readonly quote: (message: number) => Promise<string | null>,
   ) {
     frame.addEventListener("load", () => {
       if (this.placedAt < 0 || this.placedAt === this.top) this.place?.();
@@ -39,7 +39,7 @@ export class Reader {
   /** Shows a page. The same conversation keeps your place; a new one starts at email `start`. `ready` runs once it is in place. */
   open(html: string, messages: number[], start: number, same: boolean, ready: () => void) {
     const before = this.page;
-    const parts = this.parts();
+    const parts = this.parts;
     const reading = this.messages[this.at];
     const offset = parts[this.at]?.getBoundingClientRect().top ?? INSET;
     const closed = new Set(this.messages.filter((_, i) => parts[i] && !parts[i].open));
@@ -49,7 +49,7 @@ export class Reader {
     const kept = same ? messages.indexOf(reading) : -1;
     this.setCurrent(kept >= 0 ? kept : start);
     this.place = () => {
-      const now = this.parts();
+      const now = this.parts;
       if (kept >= 0) now.forEach((p, i) => closed.has(messages[i]) && (p.open = false));
       // The first email starts with the subject in view.
       const part = kept >= 0 || start > 0 ? now[this.at] : undefined;
@@ -72,11 +72,11 @@ export class Reader {
     return this.frame.contentDocument;
   }
 
-  private get top() {
+  get top() {
     return this.frame.contentWindow?.scrollY ?? 0;
   }
 
-  private parts() {
+  get parts() {
     return [...(this.page?.querySelectorAll<HTMLDetailsElement>("body > main > details, body > main > .kite-last > details") ?? [])];
   }
 
@@ -100,7 +100,7 @@ export class Reader {
     this.seenAt = top;
     if (performance.now() < this.waitUntil) return;
     const root = this.page!.documentElement;
-    const parts = this.parts();
+    const parts = this.parts;
     let now = parts.findLastIndex((p) => p.getBoundingClientRect().top <= LINE);
     if (top + root.clientHeight >= root.scrollHeight - 4) now = parts.length - 1;
     if (Math.max(0, now) !== this.at) this.setCurrent(Math.max(0, now));
@@ -108,7 +108,7 @@ export class Reader {
 
   /** Brings an email to the top, open, and points it out. */
   go(index: number) {
-    const part = this.parts()[index];
+    const part = this.parts[index];
     if (!part) return;
     part.open = true;
     this.waitUntil = performance.now() + 600;
@@ -119,7 +119,7 @@ export class Reader {
   }
 
   move(step: number) {
-    this.go(Math.max(0, Math.min(this.parts().length - 1, this.at + step)));
+    this.go(Math.max(0, Math.min(this.parts.length - 1, this.at + step)));
   }
 
   /** Quotes aren't in the page until they're opened, or long conversations would take seconds. */
@@ -129,7 +129,7 @@ export class Reader {
       // Taken first, so that it is fetched only once.
       const place = quote.dataset.quote!;
       delete quote.dataset.quote;
-      this.quotes.of(message).then((html) => this.fill(quote, html ?? ""), () => {
+      this.quote(message).then((html) => this.fill(quote, html ?? ""), () => {
         quote.dataset.quote = place;
         quote.open = false;
       });
@@ -141,13 +141,59 @@ export class Reader {
     if (quote.isConnected && quote.childElementCount === 1) quote.insertAdjacentHTML("beforeend", html);
   }
 
+  private waiting(message: number) {
+    return this.page?.querySelector<HTMLDetailsElement>(`details[data-quote="${this.messages.indexOf(message)}"]`);
+  }
+
+  /** Whether an email's quote is still left out of the page. */
+  isWaiting(message: number) {
+    return !!this.waiting(message);
+  }
+
+  /** Puts in several quotes, still folded. */
+  fillQuotes(quotes: [number, string][]) {
+    for (const [message, html] of quotes) {
+      const quote = this.waiting(message);
+      if (!quote) continue;
+      delete quote.dataset.quote;
+      this.fill(quote, html);
+    }
+  }
+
+  /** How far down the whole page something ends. */
+  bottomOf(range: Range) {
+    return this.top + range.getBoundingClientRect().bottom;
+  }
+
+  /** Brings some text into view, with room around it. */
+  reveal(range: Range, index: number) {
+    const part = this.parts[index];
+    if (!part) return;
+    part.open = true;
+    this.waitUntil = performance.now() + 600;
+    this.setCurrent(index);
+    const height = this.frame.clientHeight;
+    const { top, bottom } = range.getBoundingClientRect();
+    if (top < 40 || bottom > height - 40) this.frame.contentWindow?.scrollTo({ top: this.top + top - height / 3, behavior: "instant" });
+    // A wide table may scroll sideways by itself.
+    range.startContainer.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+  }
+
+  /** Runs something that may change heights, without moving the email you're reading. */
+  keepingPlace(change: () => void) {
+    const part = this.parts[this.at];
+    const before = part?.getBoundingClientRect().top ?? 0;
+    change();
+    if (part) this.frame.contentWindow?.scrollBy({ top: part.getBoundingClientRect().top - before, behavior: "instant" });
+  }
+
   toggle() {
-    const part = this.parts()[this.at];
+    const part = this.parts[this.at];
     if (part) part.open = !part.open;
   }
 
   setAll(open: boolean) {
-    const parts = this.parts();
+    const parts = this.parts;
     parts.forEach((p) => (p.open = open));
     if (open && parts[this.at]) this.scrollTo(parts[this.at], INSET, false);
   }
@@ -175,24 +221,5 @@ export class Reader {
     const link = this.links()[this.link];
     if (link) void invoke("open_url", { url: link.url });
     return !!link;
-  }
-
-  async find(text: string, backwards = false) {
-    // Not in the standard, but WebKit has it.
-    const page = this.frame.contentWindow as unknown as { find(t: string, matchCase: boolean, back: boolean, wrap: boolean): boolean };
-    if (!text || page.find(text, false, backwards, true)) return !!text;
-    // It may be in a folded email or quote.
-    const before = this.page;
-    const found = await this.quotes.containing(text);
-    if (this.page !== before) return false;
-    for (const [message, html] of found) {
-      const quote = before?.querySelector<HTMLDetailsElement>(`details[data-quote="${this.messages.indexOf(message)}"]`);
-      if (!quote) continue;
-      delete quote.dataset.quote;
-      this.fill(quote, html);
-    }
-    const folded = [...(this.page?.querySelectorAll<HTMLDetailsElement>("details:not([open])") ?? [])].filter((d) => d.textContent?.toLowerCase().includes(text.toLowerCase()));
-    folded.forEach((d) => (d.open = true));
-    return folded.length > 0 && page.find(text, false, backwards, true);
   }
 }
