@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { confirm, type Item, pick, pickTime } from "./menu";
 import { count, size } from "./parts";
 import { addressOf, companyOf, isOutside, mentionIn, nameOf, whoMatches } from "./people";
+import { dataUrl, filesIn, isOwnPicture, readPicture, toShown, toStored } from "./pictures";
 import { Recipients } from "./recipients";
 import { fill, firstBlank, loadSnippets, selectBlank, snippetItems } from "./snippets";
 import { Suggestions } from "./suggestions";
@@ -73,6 +74,10 @@ export class Composer {
   private readonly people: Record<"to" | "cc" | "bcc", Recipients>;
   /** To, Cc and Bcc before each change to them. */
   private past: string[][] = [];
+  /** Every picture put in the text, by content ID. Undo can bring back one that is gone, so they are all kept until you close. */
+  private readonly pictures = new Map<string, Attached>();
+  /** You are dragging something that is already in the text. */
+  private moving = false;
 
   constructor(private readonly closed: (message?: string, options?: Parameters<typeof say>[1]) => void) {
     document.execCommand("defaultParagraphSeparator", false, "div");
@@ -92,7 +97,8 @@ export class Composer {
       void this.addFiles([...(fileInput.files ?? [])]);
       fileInput.value = "";
     };
-    editor.addEventListener("paste", (e) => void this.paste(e));
+    form.addEventListener("paste", (e) => void this.paste(e));
+    this.takeDrops();
     editor.addEventListener("input", () => this.replaceEmoji());
     const line = (id: string) => new Recipients($<HTMLInputElement>(id), () => this.past.push(this.lines.map((l) => l.value)), () => this.changed());
     this.people = { to: line("to"), cc: line("cc"), bcc: line("bcc") };
@@ -125,7 +131,9 @@ export class Composer {
     this.past = [];
     subject.value = c.subject;
     // Cleaned when it was saved, and nothing in Kite's own page runs inline scripts.
-    editor.innerHTML = c.html;
+    editor.innerHTML = toShown(c.html);
+    this.pictures.clear();
+    for (const file of c.files) if (isOwnPicture(file.contentId)) this.pictures.set(file.contentId!, file);
     const senders = await invoke<{ account: number; email: string; name: string }[]>("senders");
     // An answer has to come from the account that holds the conversation.
     const fixed = c.thread !== null || c.files.some((f) => f.source.from === "gmail");
@@ -158,7 +166,10 @@ export class Composer {
   private read(): Content {
     const [, email] = JSON.parse(from.value || "[0,\"\"]") as [number, string];
     const { to, cc, bcc } = this.people;
-    return { ...this.draft!.content, from: email, to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, html: editor.innerHTML };
+    const html = toStored(editor.innerHTML);
+    const files = this.draft!.content.files.filter((f) => !isOwnPicture(f.contentId));
+    files.push(...[...this.pictures].filter(([id]) => html.includes(`src="cid:${id}"`)).map(([, file]) => file));
+    return { ...this.draft!.content, from: email, to: to.value, cc: cc.value, bcc: bcc.value, subject: subject.value, html, files };
   }
 
   private fingerprint() {
@@ -314,27 +325,28 @@ export class Composer {
   private async addFiles(files: File[]) {
     const draft = this.draft;
     for (const file of files) {
-      const total = draft!.content.files.reduce((sum, f) => sum + f.size, file.size);
-      if (total > 18_000_000) {
-        $("draft-message").textContent = `${file.name} is too big. Gmail allows about 18 MB of attachments in total.`;
-        continue;
-      }
-      try {
-        const url = await new Promise<string>((done, failed) => {
-          const reader = new FileReader();
-          reader.onload = () => done(reader.result as string);
-          reader.onerror = () => failed(reader.error);
-          reader.readAsDataURL(file);
-        });
-        const mime = file.type || "application/octet-stream";
-        const attached = await invoke<Attached>("attach", { name: file.name, mime, data: url.slice(url.indexOf(",") + 1) });
-        if (this.draft !== draft) return;
-        draft!.content.files.push(attached);
-        this.drawFiles();
-        await this.save();
-      } catch (e) {
-        $("draft-message").textContent = `${file.name} could not be attached: ${e}`;
-      }
+      const attached = await this.store(file, false);
+      if (this.draft !== draft) return;
+      if (!attached) continue;
+      draft!.content.files.push(attached);
+      this.drawFiles();
+      await this.save();
+    }
+  }
+
+  /** Keeps a copy of a file until the email is sent. Says why if it can't. */
+  private async store(file: File, inline: boolean) {
+    const total = this.read().files.reduce((sum, f) => sum + f.size, file.size);
+    const problem = $("draft-message");
+    if (total > 18_000_000) {
+      problem.textContent = `${file.name} is too big. Gmail allows about 18 MB of attachments in total.`;
+      return;
+    }
+    try {
+      const url = await dataUrl(file);
+      return await invoke<Attached>("attach", { name: file.name, mime: file.type || "application/octet-stream", data: url.slice(url.indexOf(",") + 1), inline });
+    } catch (e) {
+      problem.textContent = `${file.name} could not be attached: ${e}`;
     }
   }
 
@@ -348,7 +360,9 @@ export class Composer {
         button.textContent = `${file.name} (${size(file.size)}) ×`;
         button.title = "Remove";
         button.onclick = () => {
-          content.files = content.files.filter((f) => f !== file);
+          // Saving replaces the content, so this may not be the one from above.
+          const now = this.draft!.content;
+          now.files = now.files.filter((f) => f !== file);
           this.drawFiles();
           void this.save();
         };
@@ -498,18 +512,82 @@ export class Composer {
     return document.activeElement === editor && !!element?.closest("li");
   }
 
-  /** Pasted HTML comes from anywhere, so it is cleaned before it touches Kite's own page. */
   private async paste(e: ClipboardEvent) {
+    const files = filesIn(e.clipboardData);
+    if (!editor.contains(e.target as Node)) {
+      if (!files.length) return;
+      e.preventDefault();
+      return this.addFiles(files);
+    }
     e.preventDefault();
-    const files = [...(e.clipboardData?.files ?? [])];
-    if (files.length) return this.addFiles(files);
-    const html = e.clipboardData?.getData("text/html");
-    const text = e.clipboardData?.getData("text/plain") ?? "";
-    if (!html) return this.format("insertText", text);
-    const range = this.selection();
-    const clean = await invoke<string>("clean_html", { html });
+    if (files.length) return this.addPictures(files, this.selection());
+    return this.insert(e.clipboardData, this.selection());
+  }
+
+  /** HTML comes from anywhere, so it is cleaned before it touches Kite's own page. */
+  private async insert(data: DataTransfer | null, range: Range | null) {
+    const html = data?.getData("text/html");
+    const text = data?.getData("text/plain") ?? "";
+    const clean = html && toShown(await invoke<string>("clean_html", { html: toStored(html) }));
     this.restore(range);
-    this.format("insertHTML", clean);
+    if (clean) this.format("insertHTML", clean);
+    else this.format("insertText", text);
+  }
+
+  /** Dropped on the text, pictures go into it. Anywhere else, and for other files, a drop attaches. */
+  private takeDrops() {
+    const inText = (e: DragEvent) => editor.contains(e.target as Node);
+    const show = (where?: "text" | "attach") => (where ? (form.dataset.drop = where) : delete form.dataset.drop);
+    editor.addEventListener("dragstart", () => (this.moving = true));
+    addEventListener("dragend", () => (this.moving = false));
+    addEventListener("dragover", (e) => {
+      const files = !!e.dataTransfer?.types.includes("Files");
+      if (this.moving || (!files && !inText(e))) return;
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = "copy";
+      if (files) show(inText(e) ? "text" : "attach");
+    });
+    addEventListener("dragleave", (e) => !e.relatedTarget && show());
+    addEventListener("drop", (e) => {
+      show();
+      const files = filesIn(e.dataTransfer);
+      if (this.moving || (!files.length && !inText(e))) return void (this.moving = false);
+      e.preventDefault();
+      if (!inText(e)) return void this.addFiles(files);
+      const range = document.caretRangeFromPoint(e.clientX, e.clientY);
+      const at = range && editor.contains(range.startContainer) ? range : null;
+      void (files.length ? this.addPictures(files, at) : this.insert(e.dataTransfer, at));
+    });
+  }
+
+  /** Puts pictures in the text. Files that can't go there are attached. */
+  private async addPictures(files: File[], range: Range | null) {
+    const draft = this.draft;
+    const others: File[] = [];
+    const found: string[] = [];
+    for (const file of files) {
+      const picture = await readPicture(file);
+      if (!picture) {
+        others.push(file);
+        continue;
+      }
+      const stored = await this.store(picture.file, true);
+      if (this.draft !== draft) return;
+      if (!stored) continue;
+      this.pictures.set(stored.contentId!, stored);
+      const image = document.createElement("img");
+      image.alt = stored.name;
+      image.width = picture.width;
+      image.style.cssText = "max-width: 100%; height: auto";
+      image.setAttribute("src", `cid:${stored.contentId}`);
+      found.push(toShown(image.outerHTML));
+    }
+    if (found.length) {
+      this.restore(range);
+      this.format("insertHTML", found.join("<br>"));
+      await this.save();
+    }
+    if (others.length) await this.addFiles(others);
   }
 
   /** `:tada:` becomes 🎉. */

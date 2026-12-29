@@ -237,20 +237,24 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("rows show attachments and labels", !invoice || (invoice.querySelector(".k-msg-att")?.textContent === "1" && invoice.querySelector(".k-chip")?.textContent === "Receipts"), invoice?.textContent ?? "");
 
     const other = rows[4].dataset.id!;
-    const cursor = row();
-    const point = () => rowOf(other).querySelector(".k-msg-sender")!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    const point = () => {
+      const { left, top } = rowOf(other).getBoundingClientRect();
+      const on = rowOf(other).querySelector(".k-msg-sender")!;
+      on.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, clientX: left + 60, clientY: top + 20 }));
+      for (const x of [60, 61]) on.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: left + x, clientY: top + 20 }));
+    };
     point();
-    check("pointing at a row offers quick actions", rowOf(other).querySelectorAll(".k-msg-actions button").length === 3 && getComputedStyle(rowOf(other).querySelector(".k-msg-meta")!).visibility === "hidden");
+    check("pointing at a row offers quick actions", row() === other && rowOf(other).querySelectorAll(".k-msg-actions button").length === 3 && getComputedStyle(rowOf(other).querySelector(".k-msg-meta")!).visibility === "hidden");
     const late = rowOf(other).querySelector(".k-msg-actions")!.getBoundingClientRect();
     const slip = { bubbles: true, clientX: late.left + 40, clientY: late.top + 14 };
     // The button appeared between press and release, so the browser gives the click to the row.
     rowOf(other).dispatchEvent(new MouseEvent("click", slip));
     await wait(300);
-    check("a click meant for a quick action never opens the email", page() === "list" && row() === cursor);
+    check("a click meant for a quick action never opens the email", page() === "list" && row() === other);
     rowOf(other).querySelector(".k-msg-sender")!.dispatchEvent(new MouseEvent("mouseover", slip));
     rowOf(other).querySelectorAll<HTMLElement>(".k-msg-actions button")[2].click();
     await wait(400);
-    check("the star works without opening the row", !!rowOf(other).querySelector(".k-star") && page() === "list" && row() === cursor);
+    check("the star works without opening the row", !!rowOf(other).querySelector(".k-star") && page() === "list" && row() === other);
     await type("z", 6);
     point();
     const next = rowOf(other).nextElementSibling as HTMLElement;
@@ -258,7 +262,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     rowOf(other).querySelectorAll<HTMLElement>(".k-msg-actions button")[0].click();
     await wait(400);
     check("the buttons follow to the row now under the pointer", !!next.querySelector(".k-msg-actions"));
-    check("so does archive, and the cursor stays", !rowOf(other) && row() === cursor && say().startsWith("Archived"));
+    check("so does archive, and the cursor goes to what took its place", !rowOf(other) && row() === next.dataset.id && say().startsWith("Archived"));
     await type("z", 6);
 
     await click(place("Starred"));
@@ -302,6 +306,21 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("and the command puts two lines back", at.offsetHeight === (at.querySelector(".k-file") ? 86 : 56) && (await invoke("compact")) === false);
     check("the title says how many are selected", $("place-about").textContent === "1 selected");
     await type("x", 7);
+
+    const start = row()!;
+    const others = [...list.querySelectorAll<HTMLElement>("li[data-id]")].filter((r) => r.dataset.id !== start && r.getBoundingClientRect().top > 200).slice(0, 2);
+    for (const each of others) {
+      const box = each.getBoundingClientRect();
+      each.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: box.left + 200, clientY: box.top + 20 }));
+    }
+    const pointed = others[1].dataset.id!;
+    check("the cursor follows the mouse", row() === pointed);
+    await type("x", 7);
+    check("and a shortcut is for that conversation", list.querySelectorAll('[aria-checked="true"]').length === 1 && rowOf(pointed).ariaChecked === "true");
+    await type("x", 7);
+    await type("k", 40);
+    check("J and K go on from there", row() !== pointed && list.hasAttribute("data-keys"));
+    while (row() !== start) await type(rowOf(start).offsetTop < rowOf(row()!).offsetTop ? "k" : "j", rowOf(start).offsetTop < rowOf(row()!).offsetTop ? 40 : 38);
   };
   /** The design's own conversation, and one with 60 emails. */
   const conversationView = async () => {
@@ -778,6 +797,38 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await type("z", 6);
   await wait(400);
   check("Z stops the send and reopens the email", (await see()).text === "jk");
+
+  // The real clipboard is yours, so these events are made up. The pictures are real.
+  const give = (kind: "paste" | "drop", target: string) => inPage(`
+    const canvas = document.createElement("canvas"); [canvas.width, canvas.height] = [900, 300];
+    const c = canvas.getContext("2d"); c.fillStyle = "#1f5fd0"; c.fillRect(0, 0, 900, 300); c.fillStyle = "#fbf0c9"; c.fillRect(60, 60, 300, 180);
+    canvas.toBlob((blob) => {
+      const data = new DataTransfer(); data.items.add(new File([blob], "${kind}.png", { type: "image/png" }));
+      const e = $("${target}"), box = e.getBoundingClientRect(), at = { bubbles: true, cancelable: true, clientX: box.left + 5, clientY: box.top + 20 };
+      if ("${kind}" === "paste") e.dispatchEvent(new ClipboardEvent("paste", { ...at, clipboardData: data }));
+      else for (const name of ["dragover", "drop"]) e.dispatchEvent(new DragEvent(name, { ...at, dataTransfer: data }));
+    });`);
+  interface Pictures { shown: number[][]; files: string; }
+  const pictures = async () => (await inPage<Pictures | null>(`return { shown: [...$("editor").querySelectorAll("img")].map((i) => [i.naturalWidth, i.clientWidth]), files: $("draft-files").textContent };`)) ?? { shown: [], files: "" };
+  await give("paste", "editor");
+  await wait(700);
+  let art = await pictures();
+  check("a pasted picture shows in the text", art.shown.length === 1 && art.shown[0][0] === 900 && art.shown[0][1] > 300 && !art.files, JSON.stringify(art));
+  await give("drop", "editor");
+  await wait(700);
+  await give("drop", "draft-subject");
+  await wait(700);
+  art = await pictures();
+  check("one dropped on the text does too, and one dropped on the subject is attached", art.shown.length === 2 && art.shown.every(([w]) => w === 900) && art.files.startsWith("drop.png"), JSON.stringify(art));
+  await pictureOf("compose-pictures");
+  await pen("\r", 36, "cmd");
+  await wait(300);
+  const kept = (await invoke<{ state: string; content: { html: string; files: { contentId: string | null }[] } }[]>("drafts", { account: null })).find((d) => d.state === "queued")!.content;
+  check("they are sent the way emails carry pictures", kept.files.length === 3 && kept.files.filter((f) => f.contentId && kept.html.includes(`src="cid:${f.contentId}"`)).length === 2 && !kept.html.includes("kite-image"), kept.html);
+  await type("z", 6);
+  await wait(700);
+  art = await pictures();
+  check("and are still there when you go back to the email", art.shown.length === 2 && art.shown.every(([w]) => w === 900) && art.files.startsWith("drop.png"), JSON.stringify(art));
   await pen("<", 43, "cmd+shift");
   check("Cmd+Shift+, discards", (await allClosed()) && say().includes("discarded"));
 

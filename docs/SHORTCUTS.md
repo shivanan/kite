@@ -13,7 +13,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Undo | Z | works |
 | Ask AI | none: Gmail uses its key, ? | not in version 1 |
 | **Navigation** | | |
-| Next / previous conversation | J / K | works |
+| Next / previous conversation | J / K | works. Moving the mouse over the list also moves the cursor, so shortcuts are for the conversation under it |
 | Next / previous message | N / P | works |
 | Open | Enter | works |
 | Back | Esc | works |

@@ -87,6 +87,8 @@ pub async fn write(handle: AppHandle, id: i64, target: Option<Target>, note: Opt
         .title("New email")
         .inner_size(SIZE.0, SIZE.1)
         .min_inner_size(460.0, 380.0)
+        // Tauri would keep dropped files to itself, and the page needs to know where they landed.
+        .disable_drag_drop_handler()
         .on_navigation(move |url| crate::allow_navigation(&links, url))
         // Shown once there is something in it.
         .visible(false)

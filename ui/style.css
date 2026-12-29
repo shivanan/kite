@@ -227,7 +227,8 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
   box-sizing: border-box; padding: 10px var(--space-3) 0 var(--space-2); border-radius: var(--radius-sm); cursor: default; -webkit-user-select: none; user-select: none;
   /* Rows out of sight cost nothing. The margin keeps the cursor clear of the heading. */
   content-visibility: auto; contain-intrinsic-size: auto 56px; scroll-margin-top: 42px; }
-.k-msg:hover { background: var(--surface-sunken); }
+:where(#list:not([data-keys])) .k-msg:hover { background: var(--surface-sunken); }
+#list[data-keys] .k-msg-actions { display: none; }
 .k-msg[aria-checked="true"] { background: var(--row-checked); }
 .k-msg[aria-selected="true"] { background: var(--row-cursor); }
 /* Both at once: the cursor's colour, with the selection's at its edge. */
@@ -258,7 +259,7 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 .k-msg .k-file:hover { color: var(--ink); }
 .k-msg.has-files .k-msg-att { display: none; }
 .k-msg-actions { position: absolute; right: var(--space-2); top: 14px; display: flex; gap: 2px; }
-.k-msg:has(.k-msg-actions) .k-msg-meta { visibility: hidden; }
+:where(#list:not([data-keys])) .k-msg:has(.k-msg-actions) .k-msg-meta { visibility: hidden; }
 .k-msg-actions .k-icon-btn { width: 28px; height: 28px; }
 .k-chip { display: inline-flex; align-items: center; flex: none; max-width: 160px; height: 16px; padding: 0 6px; border-radius: var(--radius-xs); font: var(--type-meta); font-weight: 600; white-space: nowrap; }
 /* Compact: one line, without pictures. */
@@ -317,6 +318,9 @@ dialog button, dialog input { margin: 4px 0; }
 .field select { flex: none; appearance: none; -webkit-appearance: none; padding-right: 18px; }
 .field select + .icon { --size: 10px; margin-left: -14px; transform: rotate(90deg); color: var(--ink-muted); pointer-events: none; }
 #editor { flex: 1 0 110px; min-height: 0; overflow: auto; outline: none; padding: 10px 0; overflow-wrap: anywhere; }
+#editor img { max-width: 100%; height: auto; border-radius: var(--radius-xs); }
+#compose[data-drop="text"] #editor, #compose[data-drop="attach"] .field { background: var(--accent-soft); }
+#compose[data-drop="attach"] #draft-files::before { content: "Drop to attach"; align-self: center; font: var(--type-snippet); color: var(--accent); }
 #editor blockquote { margin: 0 0 0 .8ex; border-left: 1px solid var(--line-strong); padding-left: 1ex; }
 #draft-files { display: flex; flex-wrap: wrap; gap: 6px; }
 #below { color: var(--ink-muted); padding: 4px 0; }

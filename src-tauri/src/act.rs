@@ -208,14 +208,15 @@ pub fn change_sender(app: State<App>, below: String, old: String, new_account: i
 }
 
 #[tauri::command(async)]
-pub fn attach(app: State<App>, name: String, mime: String, data: String) -> Answer<Attached> {
+pub fn attach(app: State<App>, name: String, mime: String, data: String, inline: bool) -> Answer<Attached> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let bytes = STANDARD.decode(data).map_err(text)?;
     let folder = app.folder.join("outgoing");
     std::fs::create_dir_all(&folder).map_err(text)?;
-    let path = folder.join(kite_core::send::new_send_id());
+    let id = kite_core::send::new_send_id();
+    let path = folder.join(&id);
     std::fs::write(&path, &bytes).map_err(text)?;
-    Ok(Attached { name, mime, size: bytes.len() as i64, content_id: None, source: Source::Copy { path: path.to_string_lossy().into() } })
+    Ok(Attached { name, mime, size: bytes.len() as i64, content_id: inline.then(|| compose::picture_id(&id)), source: Source::Copy { path: path.to_string_lossy().into() } })
 }
 
 /// Queues a saved draft, or schedules it for `at`. An error means it can't be sent as it is.

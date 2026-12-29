@@ -7,7 +7,7 @@ use crate::attachments::Listed;
 use crate::gmail::Message;
 use crate::mail::{addresses, html_to_text, File, Mail};
 use crate::store::StoredMail;
-use crate::{dates, people, quotes};
+use crate::{compose, dates, people, quotes};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -133,7 +133,17 @@ pub fn print_page(messages: &[StoredMail], show_images: bool) -> String {
 /// The signature and quoted email below a draft, or a draft that isn't open.
 pub fn preview_page(html: &str) -> String {
     let mail = Mail { html: Some(html.into()), ..Mail::default() };
-    page(&format!("<div class=\"kite-preview\">{}</div>", body(0, &mail, &[], false).0), false, "", "")
+    let html = body(0, &mail, &[], false).0;
+    // Pictures you put in the text yourself. The others belong to the quoted email.
+    let mut parts = html.split("src=\"cid:");
+    let mut shown = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        shown += &match part.split_once('"').and_then(|(id, rest)| Some((id.strip_suffix(compose::PICTURE)?, rest))) {
+            Some((name, rest)) => format!("src=\"{IMAGE_SCHEME}://localhost/outgoing/{name}\"{rest}"),
+            None => format!("src=\"cid:{part}"),
+        };
+    }
+    page(&format!("<div class=\"kite-preview\">{shown}</div>"), false, "", "")
 }
 
 fn text(s: &str) -> String {

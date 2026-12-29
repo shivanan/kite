@@ -22,7 +22,7 @@ Keys: `Cmd+K` runs any command or search, and `?` shows every shortcut. `Z` undo
 
 Every email you write, answer or forward has a window of its own, so you can keep reading. ``Cmd+` `` switches between windows. Closing one saves the email in Drafts.
 
-`Cmd+K` works there too: every way to send, removing people outside your organisation, and showing the quoted text. People in To, Cc and Bcc can be selected, dragged to another line and deleted.
+`Cmd+K` works there too: every way to send, removing people outside your organisation, and showing the quoted text. People in To, Cc and Bcc can be selected, dragged to another line and deleted. Pictures you paste or drop on the text go into it; files, and anything dropped above the text, are attached.
 
 While writing, `@` and a name or address mentions someone, and `+` also adds them to the email unless they are already on it.
 

@@ -75,6 +75,12 @@ const picked = new Map<number, Target>();
 /** While you select with Shift: where that started, and what was selected before. */
 let stretch: { from: number; kept: Set<number> } | null = null;
 let selected = 0;
+/** Where Shift and a click select from: the last conversation you went to, not just pointed at. */
+let anchor = 0;
+let pointing = false;
+let wheeled = false;
+/** Where the mouse last was over the list. */
+let mouse: { x: number; y: number } | null = null;
 let limit = PAGE;
 /** Results only Gmail knew about, shown below the local ones. */
 let fromGmail: Row[] = [];
@@ -124,6 +130,8 @@ function setRows(next: Row[], keepPlace: boolean, hold = false) {
   const index = keepPlace && current ? rows.findIndex((r) => r.id === current.id) : 0;
   // If the open conversation left the list, move to whatever took its place.
   selected = index >= 0 ? index : Math.max(0, Math.min(selected, rows.length - 1));
+  if (!keepPlace || !rows.some((r) => r.id === anchor)) anchor = rows[selected]?.id ?? 0;
+  if (!keepPlace) lead("keys");
   const shown = new Set(rows.map((r) => r.id));
   for (const id of elements.keys()) if (!shown.has(id)) elements.delete(id);
   for (const id of picked.keys()) if (!shown.has(id)) picked.delete(id);
@@ -172,6 +180,8 @@ function select(index: number) {
   stretch = null;
   elements.get(rows[selected].id)!.element.ariaSelected = "false";
   selected = Math.max(0, Math.min(rows.length - 1, index));
+  anchor = rows[selected].id;
+  lead("keys");
   const element = mark()!;
   // The first row brings its heading along.
   if (selected) element.scrollIntoView({ block: "nearest" });
@@ -180,6 +190,23 @@ function select(index: number) {
   if (screen === "list") return;
   void show();
   visit();
+}
+
+/** The conversation under the mouse becomes the current one, so shortcuts are for it. */
+function pointAt(index: number) {
+  if (index < 0) return;
+  lead("mouse");
+  if (index === selected) return;
+  elements.get(rows[selected].id)!.element.ariaSelected = "false";
+  selected = index;
+  mark();
+}
+
+/** Whichever you used last moves the cursor. While it's the keys, the row under a resting mouse doesn't light up. */
+function lead(by: "keys" | "mouse") {
+  pointing = by === "mouse";
+  if (!pointing) wheeled = false;
+  list.toggleAttribute("data-keys", !pointing);
 }
 
 async function loadMore() {
@@ -423,6 +450,9 @@ function leave() {
   showing = { id: 0, html: "" };
   finder.close(true);
   mark()?.scrollIntoView({ block: "nearest" });
+  // It may have gone anywhere since. The first news of it is where it is, not that it moved.
+  mouse = null;
+  lead("keys");
   list.focus();
 }
 
@@ -526,7 +556,15 @@ const loadAccounts = setUpAccounts((next) => {
   drawAbout();
 });
 
-const rowUnder = (e: MouseEvent) => rows.findIndex((r) => String(r.id) === (e.target as Element).closest<HTMLElement>("li")?.dataset.id);
+const rowAt = (element: Element | null) => rows.findIndex((r) => String(r.id) === element?.closest<HTMLElement>("li")?.dataset.id);
+const rowUnder = (e: MouseEvent) => rowAt(e.target as Element);
+list.addEventListener("mousemove", (e) => {
+  const before = mouse;
+  mouse = { x: e.clientX, y: e.clientY };
+  // The browser also reports a mouse at rest when the rows below it move.
+  if (before && (before.x !== mouse.x || before.y !== mouse.y) && !stretching) pointAt(rowUnder(e));
+});
+list.addEventListener("wheel", () => (wheeled = true), { passive: true });
 /** The mouse went down with Shift, so it is selecting, even if you let go of Shift first. */
 let stretching = false;
 let stretched = 0;
@@ -539,11 +577,11 @@ list.addEventListener("mousedown", (e) => {
   e.preventDefault();
   list.focus();
   const index = rowUnder(e);
-  if (index >= 0) stretchTo(index);
+  if (index >= 0) stretchTo(index, true);
 });
 list.addEventListener("mouseover", (e) => {
   const index = stretching && e.buttons & 1 ? rowUnder(e) : -1;
-  if (index >= 0 && index !== selected) stretchTo(index);
+  if (index >= 0 && index !== selected) stretchTo(index, true);
 });
 // After the click that follows, which mustn't open anything.
 addEventListener("mouseup", () => (stretched = window.setTimeout(() => (stretching = false))));
@@ -554,6 +592,7 @@ list.addEventListener("click", (e) => {
   openCurrent();
 });
 list.addEventListener("scroll", () => {
+  if (wheeled && mouse) pointAt(rowAt(document.elementFromPoint(mouse.x, mouse.y)));
   if (list.scrollTop + list.clientHeight * 3 > list.scrollHeight) void loadMore();
 });
 const rowActions = quickActions(list, {
@@ -811,14 +850,17 @@ function toggleSelected() {
   const row = current();
   if (!row || row.draft) return;
   stretch = null;
+  anchor = row.id;
   if (!picked.delete(row.id)) picked.set(row.id, { thread: row.id, newest: row.newest });
   drawPicked();
 }
 
 /** Moves to a conversation and selects everything from where you started. Coming back lets go again. */
-function stretchTo(index: number) {
+function stretchTo(index: number, byMouse = false) {
   if (!rows.length) return;
-  const start = stretch && rows.some((r) => r.id === stretch!.from) ? stretch : { from: rows[selected].id, kept: new Set(picked.keys()) };
+  // The keys go on from the row you point at. The mouse is on the last row already, so it needs to know the first.
+  const goesOn = stretch && rows.some((r) => r.id === stretch!.from) && (byMouse || !pointing);
+  const start = goesOn ? stretch! : { from: byMouse ? anchor : rows[selected].id, kept: new Set(picked.keys()) };
   select(index);
   stretch = start;
   const from = rows.findIndex((r) => r.id === start.from);

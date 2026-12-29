@@ -530,6 +530,20 @@ pub async fn image(handle: AppHandle, path: String) -> Response<Vec<u8>> {
 }
 
 async fn load_image(app: &App, id: &str) -> Answer<(String, Vec<u8>)> {
+    // A picture in an email you are writing.
+    if let Some(name) = id.strip_prefix("outgoing/") {
+        if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err("not a picture".into());
+        }
+        let bytes = std::fs::read(app.folder.join("outgoing").join(name)).map_err(text)?;
+        let mime = match bytes[..] {
+            [0x89, b'P', ..] => "image/png",
+            [0xff, 0xd8, ..] => "image/jpeg",
+            [b'G', b'I', b'F', ..] => "image/gif",
+            _ => "image/webp",
+        };
+        return Ok((mime.into(), bytes));
+    }
     let id: i64 = id.parse().map_err(text)?;
     let stored = app.store.file(id).map_err(text)?.filter(|f| is_image(&f.file)).ok_or("not an embedded image")?;
     if app.sample {

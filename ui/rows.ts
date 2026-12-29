@@ -148,7 +148,7 @@ export function quickActions(list: HTMLElement, actions: RowActions) {
     /** Whether this click was meant for a button. If one appears mid-press, the browser gives the click to the row. */
     covers: ({ clientX: x, clientY: y }: MouseEvent) => {
       const { left, right, top, bottom } = box.getBoundingClientRect();
-      return box.isConnected && x >= left && x <= right && y >= top && y <= bottom;
+      return box.isConnected && right > left && x >= left && x <= right && y >= top && y <= bottom;
     },
   };
 }

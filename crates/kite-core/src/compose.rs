@@ -13,7 +13,8 @@ use crate::mail::{addresses, html_to_lines, Headers};
 use crate::send::{PendingSend, SEND_ID_HEADER};
 use crate::store::{format_address, Sender, Store, StoredMail};
 use crate::{Error, Result};
-use mail_builder::headers::{message_id::MessageId, raw::Raw};
+use mail_builder::headers::{content_type::ContentType, message_id::MessageId, raw::Raw};
+use mail_builder::mime::MimePart;
 use mail_builder::MessageBuilder;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -111,6 +112,13 @@ pub struct LocalDraft {
     pub send_id: Option<String>,
     #[serde(skip)]
     pub pending: Option<PendingSend>,
+}
+
+/// How the content IDs of pictures you put in the text end. The rest is the name of their copy.
+pub const PICTURE: &str = "@kite.invalid";
+
+pub fn picture_id(copy: &str) -> String {
+    format!("{copy}{PICTURE}")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
@@ -241,9 +249,7 @@ pub fn build(content: &Content, sender_name: &str, send_id: &str, original: Opti
         .message_id(format!("{send_id}@kite.invalid"))
         .header(SEND_ID_HEADER, Raw::new(send_id.to_string()))
         .from((line(sender_name), line(&content.from)))
-        .subject(line(&content.subject))
-        .text_body(html_to_lines(&html))
-        .html_body(html);
+        .subject(line(&content.subject));
     for (list, add) in [(&content.to, 0), (&content.cc, 1), (&content.bcc, 2)] {
         let list = people(list);
         if !list.is_empty() {
@@ -261,14 +267,26 @@ pub fn build(content: &Content, sender_name: &str, send_id: &str, original: Opti
         chain.extend(answered.clone());
         email = email.in_reply_to(MessageId::new_list(answered.into_iter())).references(MessageId::new_list(chain.into_iter()));
     }
+    let words = MimePart::new("multipart/alternative", vec![MimePart::new("text/plain", html_to_lines(&html)), MimePart::new("text/html", html)]);
+    // Pictures sit next to the text that shows them. Otherwise some mail programs list them as attachments too.
+    let (mut shown, mut attached) = (vec![words], vec![]);
     for (file, bytes) in content.files.iter().zip(files) {
         let mime = if file.mime.contains('/') { line(&file.mime) } else { "application/octet-stream".into() };
-        email = match &file.content_id {
-            Some(id) => email.inline(mime, line(id), bytes),
-            None => email.attachment(mime, line(&file.name), bytes),
-        };
+        let part = MimePart::new(mime, bytes);
+        match &file.content_id {
+            Some(id) => {
+                let place = ContentType::new("inline").attribute("filename", line(&file.name));
+                shown.push(part.header("Content-Disposition", place).cid(line(id)));
+            }
+            None => attached.push(part.attachment(line(&file.name))),
+        }
     }
-    Ok(email.write_to_vec()?)
+    let mut body = if shown.len() > 1 { MimePart::new("multipart/related", shown) } else { shown.remove(0) };
+    if !attached.is_empty() {
+        attached.insert(0, body);
+        body = MimePart::new("multipart/mixed", attached);
+    }
+    Ok(email.body(body).write_to_vec()?)
 }
 
 const DRAFT: &str = "id, account_id, state, content, note, send_at, updated, send_id, pending";
@@ -577,5 +595,23 @@ mod tests {
         }
         assert!(!head.lines().any(|l| l.starts_with("Bcc: evil")), "{head}");
         assert!(raw.contains("text/plain") && raw.contains("text/html") && !raw.contains("x()"));
+    }
+
+    #[test]
+    fn pictures_sit_beside_the_text_and_files_after_it() {
+        let file = |name: &str, id: Option<String>| Attached { name: name.into(), mime: "image/png".into(), size: 3, content_id: id, source: Source::Copy { path: String::new() } };
+        let content = Content {
+            from: "me@x.test".into(), to: "ann@x.test".into(), html: format!("<p>See <img src=\"cid:{}\" width=\"600\"></p>", picture_id("a1")),
+            files: vec![file("plan.png", None), file("Skärm.png", Some(picture_id("a1")))], ..Content::default()
+        };
+        let raw = String::from_utf8(build(&content, "Me", "id1", None, vec![b"abc".to_vec(), b"def".to_vec()]).unwrap()).unwrap();
+        let at = |what: &str| raw.find(what).unwrap_or_else(|| panic!("no {what} in {raw}"));
+        let order = ["multipart/mixed", "multipart/related", "multipart/alternative", "text/plain", "text/html", "Content-ID: <a1@kite.invalid>", "plan.png"];
+        assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "{raw}");
+        assert!(raw.contains("inline") && raw.contains("src=\"cid:a1@kite.invalid\""), "{raw}");
+        let plain = build(&Content { files: vec![], ..content.clone() }, "Me", "id1", None, vec![]).unwrap();
+        assert!(!String::from_utf8(plain).unwrap().contains("multipart/related"));
+        let page = crate::email_html::preview_page(&(content.html + "<img src=\"cid:logo\">"));
+        assert!(page.contains("src=\"kite-image://localhost/outgoing/a1\"") && page.contains("src=\"cid:logo\""), "{page}");
     }
 }
