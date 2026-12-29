@@ -538,6 +538,38 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await type("z", 6);
   check("undo covers them all", list.querySelectorAll(".k-star").length === 0);
 
+  // Selecting with Shift.
+  const chosen = () => list.querySelectorAll('li[aria-checked="true"]').length;
+  const listed = (id: string | undefined) => !!list.querySelector(`li[data-id="${id}"]`);
+  const rowsNow = () => [...list.querySelectorAll<HTMLElement>("li[data-id]")];
+  const clickRow = async (index: number, shift: boolean) => {
+    const box = rowsNow()[index].getBoundingClientRect();
+    await invoke("selftest_click", { x: box.left + 200, y: box.top + box.height / 2, shift });
+    await wait(200);
+  };
+  await type("\uf700", 126, "cmd");
+  await type("J", 38, "shift");
+  await type("J", 38, "shift");
+  await type("\uf701", 125, "shift");
+  const four = chosen();
+  await type("K", 40, "shift");
+  check("Shift with J, K and arrows selects, and coming back lets go", four === 4 && chosen() === 3 && selected() === 2, `${four}, ${chosen()}, at ${selected()}`);
+  await clickRow(5, true);
+  const six = chosen();
+  await clickRow(1, true);
+  check("Shift+click selects up to there without opening it", six === 6 && chosen() === 2 && page() === "list", `${six}, ${chosen()}, ${page()}`);
+  await picture("selected");
+  await type("s", 1);
+  check("an action applies to everything selected", list.querySelectorAll(".k-star").length === 2 && !chosen());
+  await type("z", 6);
+  await type("\uf701", 125, "shift");
+  const archived = rowsNow().filter((r) => r.ariaChecked === "true").map((r) => r.dataset.id);
+  await type("e", 14);
+  check("and archives them together", archived.length === 2 && archived.every((id) => !listed(id)), archived.join());
+  await type("z", 6);
+  check("and one undo brings them back", archived.every((id) => listed(id)));
+  await type("\u001b", 53);
+
   // Looks at every frame while conversations change.
   let watching = true;
   let stale = 0;

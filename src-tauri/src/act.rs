@@ -114,15 +114,15 @@ pub fn undo(handle: AppHandle, app: State<App>) -> Answer<Option<Undone>> {
 #[derive(Serialize)]
 pub struct Choices {
     account: i64,
-    /// ID, name, and whether it is on any of the conversations.
-    labels: Vec<(String, String, bool)>,
+    /// ID, name, and whether it is on all of the conversations, or `None` if on none.
+    labels: Vec<(String, String, Option<bool>)>,
 }
 
 #[tauri::command(async)]
 pub fn label_choices(app: State<App>, targets: Vec<Target>) -> Answer<Choices> {
     let (account, on) = app.store.labels_on(&targets).map_err(text)?.ok_or("Labels belong to one account. Select conversations from just one.")?;
     let labels = app.store.labels(account).map_err(text)?;
-    Ok(Choices { account, labels: labels.into_iter().map(|(id, name)| (id.clone(), name, on.contains(&id))).collect() })
+    Ok(Choices { account, labels: labels.into_iter().map(|(id, name)| (id.clone(), name, on.get(&id).copied())).collect() })
 }
 
 #[tauri::command]

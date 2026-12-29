@@ -275,6 +275,18 @@ async fn quitting_sends_what_is_in_its_undo_window_but_nothing_scheduled() {
 }
 
 #[tokio::test]
+async fn labels_say_whether_they_are_on_every_conversation() {
+    let w = synced(|m| {
+        m.add(1, "t1", &["INBOX", "Label_red"], "one");
+        m.add(2, "t2", &["INBOX"], "two");
+    })
+    .await;
+    let (_, on) = w.store.labels_on(&[w.target("one"), w.target("two")]).unwrap().unwrap();
+    assert_eq!((on.get("INBOX"), on.get("Label_red")), (Some(&true), Some(&false)));
+    assert!(w.store.labels_on(&[w.target("one")]).unwrap().unwrap().1["Label_red"]);
+}
+
+#[tokio::test]
 async fn labels_are_created_once() {
     let w = synced(inbox).await;
     let first = w.syncer.ensure_label("Projects").await.unwrap();

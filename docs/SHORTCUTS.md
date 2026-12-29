@@ -39,6 +39,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Unsubscribe | Cmd+U | works |
 | Print | Cmd+P | works |
 | Select conversation | X | works |
+| Select several | Shift+J / K or Shift+Up / Down | works; so does Shift+click, or dragging with Shift held |
 | Clear selection | Esc | works |
 | Select all from here | Cmd+A | works |
 | Select all | Cmd+Shift+A | works |

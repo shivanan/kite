@@ -68,8 +68,10 @@ let splits: Split[] = [];
 let split = "";
 let filter: Filter | null = null;
 let rows: Row[] = [];
-/** Conversations selected with X, as they were on screen. */
+/** The selected conversations, as they were on screen. */
 const picked = new Map<number, Target>();
+/** While you select with Shift: where that started, and what was selected before. */
+let stretch: { from: number; kept: Set<number> } | null = null;
 let selected = 0;
 let limit = PAGE;
 /** Results only Gmail knew about, shown below the local ones. */
@@ -127,11 +129,19 @@ function setRows(next: Row[], keepPlace: boolean, hold = false) {
   drawPicked();
   if (searchNote || !rows.length) $("rows").append(el("li", "k-note", searchNote || nothing()));
   const element = mark();
-  if (!keepPlace) list.scrollTop = 0;
+  if (!keepPlace) {
+    list.scrollTop = 0;
+    stretch = null;
+  }
   // New mail above must not push what you're looking at off the screen.
   else if (list.scrollTop > 0 && index >= 0 && element && before !== undefined) list.scrollTop += element.offsetTop - before;
   rowActions.follow();
   void show();
+}
+
+function unpick() {
+  picked.clear();
+  stretch = null;
 }
 
 function drawPicked() {
@@ -147,6 +157,7 @@ function mark() {
 
 function select(index: number) {
   if (!rows.length) return;
+  stretch = null;
   elements.get(rows[selected].id)!.element.ariaSelected = "false";
   selected = Math.max(0, Math.min(rows.length - 1, index));
   const element = mark()!;
@@ -203,7 +214,7 @@ function drawSplits() {
 function showSplit(label: string) {
   split = label;
   limit = PAGE;
-  picked.clear();
+  unpick();
   void refresh(false);
   list.focus();
 }
@@ -482,7 +493,7 @@ function go(to: Partial<Place>) {
   leave();
   search.value = "";
   clearTimeout(gmailTimer);
-  picked.clear();
+  unpick();
   setFilter(null);
   drawAbout();
   list.focus();
@@ -503,10 +514,28 @@ const loadAccounts = setUpAccounts((next) => {
   drawAbout();
 });
 
+const rowUnder = (e: MouseEvent) => rows.findIndex((r) => String(r.id) === (e.target as Element).closest<HTMLElement>("li")?.dataset.id);
+/** The mouse went down with Shift, so it is selecting, even if you let go of Shift first. */
+let stretching = false;
+list.addEventListener("mousedown", (e) => {
+  stretching = e.shiftKey && e.button === 0 && !rowActions.covers(e);
+  if (!stretching) return;
+  // Or the text would be selected instead.
+  e.preventDefault();
+  list.focus();
+  const index = rowUnder(e);
+  if (index >= 0) stretchTo(index);
+});
+list.addEventListener("mouseover", (e) => {
+  const index = stretching && e.buttons & 1 ? rowUnder(e) : -1;
+  if (index >= 0 && index !== selected) stretchTo(index);
+});
+// After the click that follows, which mustn't open anything.
+addEventListener("mouseup", () => setTimeout(() => (stretching = false)));
 list.addEventListener("click", (e) => {
-  const id = (e.target as HTMLElement).closest("li")?.dataset.id;
-  if (!id || rowActions.covers(e)) return;
-  select(rows.findIndex((r) => r.id === Number(id)));
+  const index = rowUnder(e);
+  if (index < 0 || stretching || rowActions.covers(e)) return;
+  select(index);
   openCurrent();
 });
 list.addEventListener("scroll", () => {
@@ -529,9 +558,12 @@ addEventListener("focus", () => {
 
 const current = () => rows[selected];
 
-/** What an action is for: `only` this conversation, or else the selected ones, or else the current one. */
+/** Whether an action is for all the selected conversations. The buttons on a row are, if it is one of them. */
+const isForPicked = (only?: number) => picked.size > 0 && (!only || picked.has(only));
+
+/** What an action is for: the selected conversations, or else `only` this one, or else the current one. */
 function targets(only?: number): Target[] {
-  if (picked.size && !only) return [...picked.values()];
+  if (isForPicked(only)) return [...picked.values()];
   const row = only ? rows.find((r) => r.id === only) : current();
   return row && !row.draft ? [{ thread: row.id, newest: row.newest }] : [];
 }
@@ -553,10 +585,11 @@ function change(run: (targets: Target[]) => Promise<boolean>, what: string, step
   return attempt(async () => {
     const on = targets(only);
     if (!on.length) return;
+    const forPicked = isForPicked(only);
     const place = selected;
     const before = current()?.id;
     const changed = await run(on);
-    if (!only) picked.clear();
+    if (forPicked) unpick();
     await refresh(true);
     // What took its place is the next one already.
     if (step < 0 && place > 0) select(place - 1);
@@ -642,7 +675,8 @@ const removeSplit = () =>
 
 interface Choices {
   account: number;
-  labels: [string, string, boolean][];
+  /** ID, name, and whether it is on all of them, or `null` if on none. */
+  labels: [string, string, boolean | null][];
 }
 
 const isUserLabel = () => !isMailbox(place.label);
@@ -653,7 +687,7 @@ async function chooseLabel(title: string, then: (id: string, name: string, isOn:
     if (!on.length) return;
     const { account, labels } = await invoke<Choices>("label_choices", { targets: on });
     type Choice = { id: string | null; name: string; isOn: boolean };
-    const items: Item<Choice>[] = labels.map(([id, name, isOn]) => ({ name, hint: isOn ? "✓" : "", value: { id, name, isOn } }));
+    const items: Item<Choice>[] = labels.map(([id, name, isOn]) => ({ name, hint: isOn ? "✓" : isOn === false ? "on some" : "", value: { id, name, isOn: !!isOn } }));
     const choice = await pick(title, items, (name) => ({ name: `Create "${name}"`, value: { id: null, name, isOn: false } }));
     if (!choice) return;
     const id = choice.id ?? (await invoke<string>("create_label", { account, name: choice.name }));
@@ -680,7 +714,7 @@ function removeLabel(step = 1) {
 const removeAllLabels = () =>
   attempt(async () => {
     const { labels } = await invoke<Choices>("label_choices", { targets: targets() });
-    await act({ kind: "labels", add: [], remove: labels.filter(([, , isOn]) => isOn).map(([id]) => id) }, "Removed all labels");
+    await act({ kind: "labels", add: [], remove: labels.filter(([, , isOn]) => isOn !== null).map(([id]) => id) }, "Removed all labels");
   });
 
 async function goToLabel() {
@@ -761,18 +795,36 @@ async function draftsChanged() {
 function toggleSelected() {
   const row = current();
   if (!row || row.draft) return;
+  stretch = null;
   if (!picked.delete(row.id)) picked.set(row.id, { thread: row.id, newest: row.newest });
   drawPicked();
 }
 
+/** Moves to a conversation and selects everything from where you started. Coming back lets go again. */
+function stretchTo(index: number) {
+  if (!rows.length) return;
+  const start = stretch && rows.some((r) => r.id === stretch!.from) ? stretch : { from: rows[selected].id, kept: new Set(picked.keys()) };
+  select(index);
+  stretch = start;
+  const from = rows.findIndex((r) => r.id === start.from);
+  const [first, last] = [Math.min(from, selected), Math.max(from, selected)];
+  const before = new Map(picked);
+  picked.clear();
+  rows.forEach((row, i) => {
+    if (!row.draft && ((i >= first && i <= last) || start.kept.has(row.id))) picked.set(row.id, before.get(row.id) ?? { thread: row.id, newest: row.newest });
+  });
+  drawPicked();
+}
+
 function selectFrom(index: number) {
+  stretch = null;
   for (const row of rows.slice(index)) if (!row.draft) picked.set(row.id, { thread: row.id, newest: row.newest });
   drawPicked();
 }
 
 function back() {
   if (picked.size) {
-    picked.clear();
+    unpick();
     return drawPicked();
   }
   if (finder.isOpen) return finder.close();
@@ -911,6 +963,8 @@ const commands: Command[] = [
     { name: "Unsubscribe", keys: ["cmd+u"], where: both, run: unsubscribe },
     { name: "Print", keys: ["cmd+p"], where: both, run: print },
     { name: "Select conversation", keys: ["x"], where: both, run: toggleSelected },
+    { name: "Select down", keys: ["shift+j", "shift+arrowdown"], where: ["list"], run: () => stretchTo(selected + 1) },
+    { name: "Select up", keys: ["shift+k", "shift+arrowup"], where: ["list"], run: () => stretchTo(selected - 1) },
     { name: "Select all from here", keys: ["cmd+a"], where: ["list"], run: () => selectFrom(selected) },
     { name: "Select all loaded", keys: ["cmd+shift+a"], where: ["list"], run: () => selectFrom(0) },
   ]),

@@ -176,20 +176,23 @@ impl Store {
         Ok(self.read().query_row("SELECT count(*) FROM changes", [], |r| r.get(0))?)
     }
 
-    /// The account these conversations share, and each of its labels that is on any of them.
-    pub fn labels_on(&self, targets: &[Target]) -> Result<Option<(i64, HashSet<String>)>> {
+    /// The account these conversations share, and each label on any of them, with whether it is on them all.
+    pub fn labels_on(&self, targets: &[Target]) -> Result<Option<(i64, HashMap<String, bool>)>> {
         let mut db = self.read();
         let tx = db.transaction()?;
-        let (mut account, mut labels) = (None, HashSet::new());
+        let (mut account, mut labels, mut found) = (None, HashMap::<String, usize>::new(), 0);
         for target in targets {
             let Some((of, parts)) = parts(&tx, target)? else { continue };
             if account.is_some_and(|a| a != of) {
                 return Ok(None);
             }
             account = Some(of);
-            labels.extend(parts.into_iter().flat_map(|p| p.labels));
+            found += 1;
+            for label in parts.into_iter().flat_map(|p| p.labels).collect::<HashSet<_>>() {
+                *labels.entry(label).or_default() += 1;
+            }
         }
-        Ok(account.map(|a| (a, labels)))
+        Ok(account.map(|a| (a, labels.into_iter().map(|(label, on)| (label, on == found)).collect())))
     }
 }
 
