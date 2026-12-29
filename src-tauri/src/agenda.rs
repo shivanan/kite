@@ -1,11 +1,12 @@
 //! Commands for the calendar screen.
 
 use crate::act::{now, Undo};
-use crate::app::{text, Answer, App};
+use crate::app::{load, text, Answer, App};
 use crate::notify::{self, Allowed};
-use kite_core::agenda::{Calendar, Details, Showing};
+use kite_core::agenda::{Calendar, Details, Showing, Taken};
 use kite_core::calendar::About;
 use kite_core::event_changes::{Conflict, EventChange, Fields, Form, Which};
+use kite_core::event_emails::{self, Suggested};
 use kite_core::invitations::Invitation;
 use kite_core::google_calendar::{GoogleCalendar, API};
 use kite_core::sync::Status;
@@ -38,6 +39,11 @@ pub fn agenda(app: State<App>, from: String, to: String) -> Answer<Vec<Showing>>
 #[tauri::command(async)]
 pub fn busy_days(app: State<App>, from: String, to: String) -> Answer<BTreeMap<String, u32>> {
     app.store.busy_days(day(&from)?, day(&to)?).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn busy_times(app: State<App>, from: String, to: String) -> Answer<Vec<Taken>> {
+    app.store.busy_times(day(&from)?, day(&to)?).map_err(text)
 }
 
 #[tauri::command(async)]
@@ -75,10 +81,25 @@ fn changed(handle: &AppHandle, app: &App, changes: Vec<EventChange>, what: &str)
     true
 }
 
-/// `notify` is whether Google emails the guests, which is always for you to say.
+/// What an event about this conversation could be.
 #[tauri::command(async)]
-pub fn add_event(handle: AppHandle, app: State<App>, fields: Fields, notify: bool) -> Answer<bool> {
+pub fn suggest_event(app: State<App>, thread: i64) -> Answer<Suggested> {
+    let thread = load(&app, thread)?;
+    let mut me: Vec<String> = vec![];
+    for account in app.store.accounts().map_err(text)? {
+        me.extend(app.store.aliases(account.id).map_err(text)?.into_iter().map(|a| a.email.to_lowercase()));
+        me.push(account.email.to_lowercase());
+    }
+    Ok(event_emails::suggest(&thread, &me))
+}
+
+/// `email` is the conversation it was made from, if any. `notify` is whether Google emails the guests, which is always for you to say.
+#[tauri::command(async)]
+pub fn add_event(handle: AppHandle, app: State<App>, fields: Fields, notify: bool, email: Option<i64>) -> Answer<bool> {
     let changes = app.store.add_event(&fields, notify, now()).map_err(text)?;
+    if let (Some(thread), Some(added)) = (email, changes.first()) {
+        app.store.link_email(added.account, &added.event, thread).map_err(text)?;
+    }
     Ok(changed(&handle, &app, changes, "add the event"))
 }
 

@@ -149,6 +149,8 @@ button:is(.k-btn-primary, #send, #confirm-yes):hover { background: var(--accent-
 #cal-card h2 { margin: 0; font: var(--type-title); overflow-wrap: anywhere; }
 #cal-form { z-index: 5; width: 380px; }
 #cal-form[hidden] { display: none; }
+.event-suggested { display: flex; flex-wrap: wrap; gap: var(--space-1); max-height: 84px; margin-left: 64px; overflow: auto; }
+.event-suggested button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 #event-title { width: 100%; box-sizing: border-box; height: 32px; margin-bottom: var(--space-2); padding: 0; border: 0; outline: none; background: none; color: inherit; font: var(--type-title); }
 :is(#event-title, #event-notes, #event-guests, #event-place)::placeholder { color: var(--ink-faint); }
 .event-when { margin-bottom: var(--space-2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
@@ -172,6 +174,8 @@ button:is(.k-btn-primary, #send, #confirm-yes):hover { background: var(--accent-
 #cal-card .k-event-notes { -webkit-line-clamp: 8; }
 .cal-card-foot { display: flex; align-items: center; gap: var(--space-1); min-height: 24px; margin-top: var(--space-3); font: var(--type-meta); color: var(--ink-muted); }
 .cal-card-foot > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-from-email { max-width: 100%; margin-left: -8px; }
+.cal-from-email span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cal-card-acts { display: flex; gap: var(--space-1); margin: var(--space-2) 0 0 -8px; }
 /* Where an event will be. */
 .cal-ghost { z-index: 3; margin: 0; box-shadow: var(--shadow-popover); pointer-events: none; }
@@ -508,6 +512,28 @@ dialog button, dialog input { margin: 4px 0; }
 #snippet-name { width: 100%; }
 #snippet-text { min-height: 120px; max-height: 300px; overflow: auto; border-radius: var(--radius-sm); background: var(--surface-sunken); padding: 8px; overflow-wrap: anywhere; }
 #snippet p { color: var(--ink-muted); }
+
+/* Free times, from the window with an email in it. */
+#free { box-sizing: border-box; width: 580px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); padding: var(--space-4); overflow: hidden; }
+#free[open] { display: flex; flex-direction: column; gap: var(--space-2); }
+#free button { margin: 0; }
+#free p { margin: 0; font: var(--type-snippet); color: var(--ink-muted); }
+#free p:empty { display: none; }
+.free-top, .free-end { display: flex; flex: none; align-items: center; gap: var(--space-1); }
+.free-top strong { flex: 1; font: var(--type-title); }
+#free-grid { display: grid; grid-template-columns: 44px repeat(7, minmax(0, 1fr)); gap: 2px; min-height: 0; overflow: auto; outline: none; user-select: none; -webkit-user-select: none; font: var(--type-snippet); }
+#free-grid b { position: sticky; top: 0; z-index: 1; display: block; height: 20px; background: var(--surface-raised); color: var(--ink-muted); font-weight: 400; text-align: center; white-space: nowrap; }
+#free-grid b.is-today { color: var(--accent); font-weight: 600; }
+.free-hours span { display: block; box-sizing: border-box; height: 32px; color: var(--ink-faint); font-size: 10px; line-height: 12px; white-space: nowrap; }
+.free-cell { box-sizing: border-box; height: 15px; margin-bottom: 1px; padding: 0 3px; overflow: hidden; border-radius: 2px; background: var(--surface-sunken); color: var(--ink); font-size: 10px; line-height: 15px; white-space: nowrap; }
+.free-cell.is-busy { background: color-mix(in srgb, var(--ink-faint) 40%, var(--surface-raised)); }
+.free-cell.is-past { opacity: 0.35; }
+.free-cell[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
+#free-insert:disabled { opacity: .5; }
+#free-grid:focus .is-at { box-shadow: inset 0 0 0 2px var(--accent-strong); }
+#free-grid:focus .is-at[aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--on-accent); }
+#free-text { flex: none; max-height: 80px; overflow: auto; white-space: pre-line; }
+#free #free-text { color: var(--ink); }
 
 #confirm-text { white-space: pre-line; margin-top: 0; overflow-wrap: anywhere; }
 #health { width: 620px; max-width: none; }

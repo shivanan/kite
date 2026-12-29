@@ -11,6 +11,7 @@ export const writingCommands = (composer?: Composer, close: () => unknown = () =
   { name: "Send later", menuGroup: "Sending", keys: ["cmd+shift+l"], run: () => composer!.sendLater() },
   { name: "Remind me", menuGroup: "Sending", keys: ["cmd+shift+h"], run: () => composer!.remind() },
   { name: "Use snippet", menuGroup: "Email", keys: ["cmd+;"], run: () => composer!.snippet() },
+  { name: "Insert free times", menuGroup: "Email", keys: [], run: () => composer!.freeTimes() },
   { name: "To", menuGroup: "Go to", keys: ["cmd+shift+o"], run: () => composer!.focus("to") },
   { name: "Cc", menuGroup: "Go to", keys: ["cmd+shift+c"], run: () => composer!.focus("cc") },
   { name: "Bcc", menuGroup: "Go to", keys: ["cmd+shift+b"], run: () => composer!.focus("bcc") },

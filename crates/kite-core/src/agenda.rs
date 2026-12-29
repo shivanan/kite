@@ -8,6 +8,7 @@
 //!
 //! Times leave here as the clock on the wall in your own time zone, so the screen never has to do sums with them.
 
+use crate::event_emails::Email;
 use crate::calendar::{About, self, Event, Guest, Moment};
 use crate::event_changes::{self, is_moving, is_waiting, set_google};
 use crate::links::{meeting_in, Link};
@@ -121,6 +122,8 @@ pub struct Details {
     /// Its page in Google Calendar.
     pub url: Option<String>,
     pub yours: bool,
+    /// The one you made it from.
+    pub email: Option<Email>,
     /// Your answer if somebody asked you, as in `Showing`.
     pub answer: &'static str,
     pub unsure: bool,
@@ -423,6 +426,27 @@ pub(crate) fn instance(series: &str, at: &Moment) -> String {
     }
 }
 
+/// Time that is taken, as `Showing` writes it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Taken {
+    pub title: String,
+    pub start: String,
+    pub end: String,
+}
+
+fn wall(at: &Moment) -> String {
+    match at {
+        Moment::Day(day) => day.to_string(),
+        Moment::At(at, _) => at.strftime("%Y-%m-%dT%H:%M").to_string(),
+    }
+}
+
+impl Row {
+    fn takes_time(&self) -> bool {
+        self.yours && self.body.transparency != "transparent" && self.body.answer() != "no"
+    }
+}
+
 impl Store {
     /// Replaces the list of an account's calendars. Which ones you show stays as it was. Returns whether it looks any different.
     pub fn set_calendars(&self, account: i64, listed: &[Listed]) -> Result<bool> {
@@ -533,10 +557,6 @@ impl Store {
 
     fn agenda_in(&self, from: Date, to: Date, now: i64, here: &TimeZone) -> Result<Vec<Showing>> {
         let (rows, found) = self.find(from, to, here)?;
-        let wall = |at: &Moment| match at {
-            Moment::Day(day) => day.to_string(),
-            Moment::At(at, _) => at.strftime("%Y-%m-%dT%H:%M").to_string(),
-        };
         let today = Timestamp::from_millisecond(now).map(|t| t.to_zoned_datetime(here.clone()).date()).unwrap_or(from);
         let mut shown: Vec<Showing> = vec![];
         let mut known: HashMap<(&str, String), usize> = HashMap::new();
@@ -643,6 +663,18 @@ impl Store {
         Ok((rows, found))
     }
 
+    /// When you can't be somewhere else, for offering your free times: on your own calendars that are shown,
+    /// without what you declined and what Google counts as free, which whole days are unless you say otherwise.
+    pub fn busy_times(&self, from: Date, to: Date) -> Result<Vec<Taken>> {
+        self.busy_times_in(from, to, &TimeZone::system())
+    }
+
+    fn busy_times_in(&self, from: Date, to: Date, here: &TimeZone) -> Result<Vec<Taken>> {
+        let (rows, found) = self.find(from, to, here)?;
+        Ok(found.iter().filter(|f| rows[f.row].takes_time())
+            .map(|f| Taken { title: rows[f.row].body.title(), start: wall(&f.span.start), end: wall(&f.span.end) }).collect())
+    }
+
     /// What else takes up your time during `span`. Another whole day counts only against a whole day.
     pub(crate) fn busy(&self, span: &Span, except: &str, here: &TimeZone) -> Result<Vec<(Body, Span)>> {
         let whole = matches!(span.start, Moment::Day(_));
@@ -656,7 +688,7 @@ impl Store {
         };
         let mut busy: Vec<(Body, Span)> = found.into_iter().filter(|f| {
             let row = &rows[f.row];
-            row.yours && row.body.uid != except && row.body.transparency != "transparent" && row.body.answer() != "no" && overlaps(&f.span) && known.insert((row.body.uid.clone(), key(&f.span.start)))
+            row.takes_time() && row.body.uid != except && overlaps(&f.span) && known.insert((row.body.uid.clone(), key(&f.span.start)))
         }).map(|f| (rows[f.row].body.clone(), f.span)).collect();
         busy.sort_by_key(|(_, span)| rough(&span.start));
         Ok(busy)
@@ -666,10 +698,10 @@ impl Store {
     pub fn event_details(&self, id: i64, date: &str, now: i64) -> Result<Option<Details>> {
         let here = TimeZone::system();
         let db = self.read();
-        type Known = (String, i64, Option<String>, bool, bool);
-        let known: Option<Known> = db.query_row("SELECT body, calendar_id, zone, access IN ('owner', 'writer'), google IS NOT NULL FROM events JOIN calendars c ON c.id=calendar_id WHERE events.id=?", [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
-        let Some((json, calendar, zone, yours, waiting)) = known else { return Ok(None) };
+        type Known = (String, i64, Option<String>, bool, bool, i64);
+        let known: Option<Known> = db.query_row("SELECT body, calendar_id, zone, access IN ('owner', 'writer'), google IS NOT NULL, account_id FROM events JOIN calendars c ON c.id=calendar_id WHERE events.id=?", [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))).optional()?;
+        let Some((json, calendar, zone, yours, waiting, account)) = known else { return Ok(None) };
         let zone = zone_named(zone);
         let Some((body, first)) = Body::read(&json).and_then(|b| b.span(&zone).map(|s| (b, s))) else { return Ok(None) };
         let series = body.series(&first.start);
@@ -693,6 +725,7 @@ impl Store {
             names
         };
         drop(db);
+        let email = self.event_email(account, body.recurring_event_id.as_deref().unwrap_or(&body.id))?;
         let answer = if body.organizer.me { "" } else { body.answer() };
         Ok(Some(Details {
             event: describe(&body, &Span { start, end }, rule.unwrap_or_default(), now, &here),
@@ -700,6 +733,7 @@ impl Store {
             url: body.html_link.filter(|u| u.starts_with("https://")),
             yours,
             answer,
+            email,
             unsure: series.unsure,
             waiting,
         }))
@@ -862,6 +896,23 @@ mod tests {
         assert_eq!(agenda(&store, "2028-02-29", "2028-02-29"), ["02-29 to 03-01 birthday", "02-29 to 03-01 rent"]);
         let busy = store.busy_days_in("2026-12-29".parse().unwrap(), "2027-01-02".parse().unwrap(), &TimeZone::get("Asia/Singapore").unwrap()).unwrap();
         assert_eq!(busy.into_iter().collect::<Vec<_>>(), [("2026-12-30".into(), 1), ("2026-12-31".into(), 3), ("2027-01-01".into(), 2), ("2027-01-02".into(), 2)]);
+    }
+
+    #[test]
+    fn only_what_takes_your_time_is_busy() {
+        let (_dir, store) = store();
+        let on = |id: &str, more: Value| timed(id, "2026-12-29T10:00:00+08:00", "2026-12-29T11:00:00+08:00", "Asia/Singapore", more);
+        let me = |answer: &str| json!({"attendees": [{"email": "me@x.test", "self": true, "responseStatus": answer}]});
+        store.save_events(1, &[on("asked", me("needsAction")), on("declined", me("declined")), on("free", json!({"transparency": "transparent"})),
+            timed("late", "2026-12-29T23:00:00+08:00", "2026-12-30T01:00:00+08:00", "Asia/Singapore", json!({})),
+            json!({"id": "leave", "status": "confirmed", "summary": "leave", "start": {"date": "2026-12-30"}, "end": {"date": "2026-12-31"}})]).unwrap();
+        let busy = |day: &str| store.busy_times_in(day.parse().unwrap(), day.parse().unwrap(), &TimeZone::get("Asia/Tokyo").unwrap()).unwrap().into_iter().map(|t| format!("{} {} {}", t.title, t.start, t.end)).collect::<Vec<_>>();
+        assert_eq!(busy("2026-12-29"), ["asked 2026-12-29T11:00 2026-12-29T12:00"]);
+        let mut next = busy("2026-12-30");
+        next.sort();
+        assert_eq!(next, ["late 2026-12-30T00:00 2026-12-30T02:00", "leave 2026-12-30 2026-12-31"]);
+        store.show_calendar(1, false).unwrap();
+        assert!(busy("2026-12-29").is_empty());
     }
 
     #[test]

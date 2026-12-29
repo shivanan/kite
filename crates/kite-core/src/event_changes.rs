@@ -1078,6 +1078,10 @@ impl Store {
             if let Some(rule) = fields.rule.as_ref().filter(|r| !r.is_empty()) {
                 body["recurrence"] = json!([format!("RRULE:{}", checked_rule(rule, &span.start)?)]);
             }
+            // As in Google Calendar, a whole day doesn't mean you are busy all day.
+            if matches!(span.start, Moment::Day(_)) {
+                body["transparency"] = "transparent".into();
+            }
             let mut body = change.apply(&body);
             let id = new_id();
             body["id"] = id.as_str().into();
@@ -1128,6 +1132,7 @@ impl Store {
                     let new_id = body["id"].as_str().unwrap_or_default().to_string();
                     // First, so that stopping halfway leaves some dates twice rather than not at all.
                     done.push(add(Edit::Add { body }, &new_id, &Value::Null, None)?);
+                    crate::event_emails::copy_email(tx, t.account, series["id"].as_str().unwrap_or_default(), &new_id)?;
                     let cut = Change { set: Map::from_iter([("recurrence".to_string(), before.into())]), cut: Some(place(&t.original)), twin: Some(new_id.clone()), ..Change::default() };
                     done.push(add(Edit::Change(cut), series["id"].as_str().unwrap_or_default(), series, Some(done[0].op))?);
                     note(tx, Some(t.account), "user", "Changed an event", None, None)?;

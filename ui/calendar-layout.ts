@@ -174,3 +174,14 @@ export function bars(events: Showing[], first: string, count: number): Bar[] {
       return bar;
     });
 }
+
+/** The day weeks start on where you live, unless you chose another. */
+export function usualStart() {
+  type Week = { firstDay: number };
+  try {
+    const locale = new Intl.Locale(navigator.language) as Intl.Locale & { getWeekInfo?: () => Week; weekInfo?: Week };
+    return ((locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay ?? 7) % 7;
+  } catch {
+    return 0;
+  }
+}

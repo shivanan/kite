@@ -269,6 +269,7 @@ pub fn calendars(store: &Store, now: i64, more: usize) -> Result<()> {
     };
     let days = |title: &str, day: i32, length: i32, more: Value| event(title, day, 0, 0, {
         let mut more = more;
+        more["transparency"] = "transparent".into();
         (more["start"], more["end"]) = (json!({"date": on(day).to_string()}), json!({"date": on(day + length).to_string()}));
         more
     });

@@ -36,6 +36,20 @@
       <input id="menu-search" aria-label="Filter" autocomplete="off" spellcheck="false" />
       <ul id="menu-list" role="listbox"></ul>
     </dialog>
+    <dialog id="free" aria-label="Insert free times">
+      <div class="free-top">
+        <strong id="free-week"></strong>
+        <button type="button" id="free-before" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Earlier · K" aria-label="Earlier"></button>
+        <button type="button" id="free-after" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Later · J" aria-label="Later"></button>
+      </div>
+      <p id="free-note"></p>
+      <div id="free-grid" tabindex="0" role="listbox" aria-multiselectable="true" aria-label="Your week. Arrows move, Space chooses, Shift with an arrow chooses more."></div>
+      <p id="free-text" role="status"></p>
+      <div class="free-end">
+        <button type="button" id="free-insert" class="k-btn k-btn-primary">Insert</button>
+        <button type="button" id="free-cancel" class="k-btn k-btn-ghost">Cancel</button>
+      </div>
+    </dialog>
     <dialog id="confirm">
       <p id="confirm-text"></p>
       <button id="confirm-yes"></button>

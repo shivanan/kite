@@ -29,7 +29,9 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     });
   addEventListener("error", (e) => stop(e.message));
   addEventListener("unhandledrejection", (e) => stop(String(e.reason)));
-  setTimeout(() => stop("timed out"), 160_000);
+  setTimeout(() => stop("timed out"), 240_000);
+  /** Pictures are for looking at, not checks, and each takes a second. */
+  const wanted = await invoke<boolean>("selftest_pictures");
   let pageKeys = 0;
   let escaped = false;
   addEventListener("keydown", () => pageKeys++);
@@ -154,6 +156,11 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   const row = () => list.querySelector<HTMLElement>('li[aria-selected="true"]')?.dataset.id;
   const title = () => $("place-name").textContent;
   let paused: Promise<unknown> = Promise.resolve();
+  const typeInMenu = async (words: string) => {
+    $<HTMLInputElement>("menu-search").value = words;
+    $("menu-search").dispatchEvent(new Event("input"));
+    await wait(60);
+  };
   const type = async (key: string, code: number, mods = "") => {
     await paused;
     stage = `typing ${mods}${key}`;
@@ -179,6 +186,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     return [ok, boxes.map((b) => `${b.top.toFixed(0)}-${b.bottom.toFixed(0)}`).join(", ") + ` of ${innerHeight}`] as const;
   };
   const picture = async (name: string) => {
+    if (!wanted) return;
     for (const dark of [false, true]) {
       await invoke("selftest_theme", { dark });
       await wait(400);
@@ -253,7 +261,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("a click meant for a quick action never opens the email", page() === "list" && row() === other);
     rowOf(other).querySelector(".k-msg-sender")!.dispatchEvent(new MouseEvent("mouseover", slip));
     rowOf(other).querySelectorAll<HTMLElement>(".k-msg-actions button")[2].click();
-    await wait(400);
+    for (let i = 0; i < 60 && !rowOf(other).querySelector(".k-star"); i++) await wait(50);
     check("the star works without opening the row", !!rowOf(other).querySelector(".k-star") && page() === "list" && row() === other);
     await type("z", 6);
     point();
@@ -384,6 +392,21 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await type("z", 6);
     await wait(300);
     check("Z twice puts it back where it was", called("Dinner with Farid")?.closest<HTMLElement>(".cal-day")!.dataset.day === dinner, toast());
+
+    await type("q", 12);
+    await typeInMenu("Tea with Ben at Nobu tomorrow 4pm for 45 min");
+    check("typing an event shows what Kite made of it", $("menu-list").textContent!.startsWith("Tea with Ben") && $("menu-list").textContent!.includes("4 – 4:45 PM") && $("menu-list").textContent!.includes("Nobu"), $("menu-list").textContent ?? "");
+    await picture("event-typed");
+    await type("\r", 36);
+    await wait(300);
+    check("and puts it in the form before anything is saved", !form.hidden && value("event-title") === "Tea with Ben" && value("event-from") === "16:00" && value("event-to") === "16:45" && value("event-place") === "Nobu" && !called("Tea with Ben"), `${value("event-title")} ${value("event-from")} ${value("event-place")}`);
+    await click($("event-cancel"));
+    await wait(100);
+    check("leaving asks first", $<HTMLDialogElement>("menu").open);
+    await type("\uf701", 125);
+    await type("\r", 36);
+    await wait(150);
+    check("and drops it", form.hidden && !called("Tea with Ben"));
 
     const reminders = () => invoke<{ on: boolean; allowed: string }>("reminders");
     const usual = await reminders();
@@ -613,6 +636,13 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     const edge = (e: Element) => e.getBoundingClientRect().right;
     check("emails fill the space up to the attachments", reader.clientWidth - edge(cards()[6]) < 48 && Math.abs(edge(reader) - $("rail").getBoundingClientRect().left) < 1 && $("rail").offsetWidth === 272, `${edge(cards()[6])} of ${reader.clientWidth}`);
 
+    // In one go, so that nothing has noticed the scrolling yet.
+    await scroll(0);
+    reader.contentWindow!.scrollTo({ top: 115_000, behavior: "instant" });
+    dispatchEvent(new KeyboardEvent("keydown", { key: "p", code: "KeyP", bubbles: true, cancelable: true }));
+    check("P right after scrolling starts from where you are", now() === 5, `stop ${now()}`);
+    await wait(900);
+    await scroll(115_000);
     await type("p", 35);
     check("P points out the email before", !!cards()[5].classList.contains("kite-flash") && now() === 5);
     await wait(900);
@@ -766,6 +796,34 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await type("z", 6);
     await wait(300);
     check("Z takes it back", mine() === "", toast());
+    await type("k", 40, "cmd");
+    await typeInMenu("make an event");
+    await type("\r", 36);
+    await wait(500);
+    const offered = () => [...document.querySelectorAll<HTMLElement>("#event-suggested button")];
+    check("an email can become an event", !$("cal-form").hidden && $<HTMLInputElement>("event-title").value === "Site visit and handover" && offered().length > 2 && !document.querySelector("#cal-form .k-person"), `${$<HTMLInputElement>("event-title").value}, ${offered().map((b) => b.textContent)}`);
+    await picture("event-from-email");
+    await at(offered()[0]);
+    await wait(100);
+    check("its people become guests only if you say so", document.querySelectorAll("#cal-form .k-person").length === 1, String(document.querySelectorAll("#cal-form .k-person").length));
+    await at($("event-save"));
+    await wait(150);
+    await at([...$("menu-list").children].find((i) => i.textContent!.includes("Don't send")) as HTMLElement);
+    await wait(400);
+    const made = () => [...document.querySelectorAll<HTMLElement>("#cal-body [data-event]")].find((b) => b.textContent!.includes("Site visit and handover"));
+    check("it is on the calendar", !!made(), toast());
+    made()?.scrollIntoView({ block: "center" });
+    await wait(100);
+    if (made()) await at(made()!);
+    await wait(300);
+    await picture("event-with-email");
+    const from = document.querySelector<HTMLElement>("#cal-card .cal-from-email");
+    check("and leads back to the email", from?.textContent === "Site visit and handover", from?.textContent ?? "no link");
+    if (from) await at(from);
+    await wait(500);
+    check("which opens it", !("calendar" in document.body.dataset) && page() === "conversation" && $("rail-count").textContent === "13", `${page()} ${$("rail-count").textContent}`);
+    await type("z", 6);
+    await wait(200);
     $("rail-list").scrollTop = 9999;
     await picture("meetings");
     await type("u", 32);
@@ -890,6 +948,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await wait(250);
   };
   const pictureOf = async (name: string) => {
+    if (!wanted) return;
     const label = await lastOpened();
     for (const dark of [false, true]) {
       await invoke("selftest_theme", { dark, label });
@@ -964,6 +1023,27 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("Backspace removes them and Cmd+Z brings them back", wasGone && (await see()).bcc === someone, (await see()).bcc);
   await drag('$("bcc").parentElement.querySelector(".k-person")', '$("to")');
   await inPage(`$("editor").focus();`);
+  await pen("k", 40, "cmd");
+  await chooseCommand("insert free");
+  await wait(400);
+  type Free = { open: boolean; days: number; busy: number; text: string; focus: string };
+  const free = async () => (await inPage<Free | null>(`return JSON.stringify({ open: $("free").open, days: document.querySelectorAll(".free-day").length, busy: document.querySelectorAll(".free-cell.is-busy").length, text: $("free-text").textContent, focus: document.activeElement.id })`.replace("JSON.stringify(", "(")))!;
+  let week = await free();
+  check("free times show your week", week.open && week.days === 7 && week.busy > 3 && week.focus === "free-grid", JSON.stringify(week));
+  await pictureOf("free-times");
+  await pen("j", 38);
+  await pen(" ", 49);
+  await pen("\uf700", 126, "shift");
+  week = await free();
+  check("Space and Shift with an arrow choose half hours", /: 8:30 – 9:30 AM\nTimes are in /.test(week.text), JSON.stringify(week));
+  const offered = week.text.split("\n");
+  const wrote = (await see()).text;
+  await pen("\r", 36);
+  await wait(150);
+  mail = await see();
+  check("Enter puts them in the email as text", mail.focus === "editor" && offered.every((line) => mail.text.includes(line)), mail.text);
+  await pen("z", 6, "cmd");
+  check("and Cmd+Z takes them out", (await see()).text === wrote, (await see()).text);
   await pen("k", 40, "cmd");
   await chooseCommand("remove external");
   mail = await see();

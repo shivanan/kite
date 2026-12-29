@@ -15,7 +15,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const TABLES: [&str; 7] = ["accounts", "drafts", "timers", "splits", "snippets", "settings", "image_senders"];
+const TABLES: [&str; 8] = ["accounts", "drafts", "timers", "splits", "snippets", "settings", "image_senders", "event_emails"];
 /// Daily copies to keep.
 const DAYS: usize = 14;
 /// Exists while the database needs repair.
@@ -204,6 +204,7 @@ impl Store {
                 format!("DELETE FROM files WHERE message_id IN {OF}"),
                 format!("DELETE FROM message_labels WHERE message_id IN {OF}"),
                 format!("DELETE FROM search WHERE rowid IN {OF}"),
+                "DELETE FROM event_emails WHERE ?1 IN (account_id, mail_account)".into(),
                 "DELETE FROM events WHERE calendar_id IN (SELECT id FROM calendars WHERE account_id=?)".into(),
             ] {
                 tx.execute(&sql, [account])?;

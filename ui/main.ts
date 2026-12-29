@@ -986,7 +986,25 @@ function page(step: 1 | -1) {
   }
   select(to === selected ? selected + step : to);
 }
-const calendar = new CalendarScreen(() => (screen === "list" ? list : reader).focus());
+const calendar = new CalendarScreen(() => (screen === "list" ? list : reader).focus(), openConversation);
+
+/** Opens a conversation that may not be in the list. It stays there while you read it. */
+async function openConversation(id: number) {
+  const row = await invoke<Row | null>("thread_row", { id });
+  if (!row) return say("That conversation is no longer in Gmail.");
+  calendar.close();
+  if (!rows.some((r) => r.id === id)) setRows([...rows.slice(0, selected), row, ...rows.slice(selected)], true);
+  select(rows.findIndex((r) => r.id === id));
+  openCurrent();
+}
+
+async function eventFromEmail() {
+  const row = current();
+  if (!row || row.draft) return;
+  clearTimeout(readTimer);
+  const { account, title, people } = await invoke<{ account: number; title: string; people: string[] }>("suggest_event", { thread: row.id });
+  await calendar.addFrom({ fields: { title }, suggested: people, email: row.id, account });
+}
 function openCalendar() {
   // An email you can't see isn't being read.
   clearTimeout(readTimer);
@@ -1065,6 +1083,7 @@ const commands: Command[] = [
     { name: "Collapse all emails", keys: [":"], where: ["reader"], run: () => conversation.setAll(false) },
     { name: "Show all pictures", keys: [], where: ["reader"], run: showPictures },
     { name: "Show or hide email details", keys: ["shift+h"], where: ["reader"], run: () => conversation.toggleHeaders().then((filled) => filled && finder.refresh(), () => {}) },
+    { name: "Make an event from this email", keys: [], where: both, run: () => attempt(eventFromEmail) },
     { name: "View source", keys: [], where: ["reader"], run: viewSource },
   ]),
   ...group("Attachments", [
@@ -1084,6 +1103,7 @@ const commands: Command[] = [
   ...group("Go to", [
     { name: "Go to inbox", keys: ["g i"], where: both, run: () => showPart("first") },
     { name: "Go to calendar", keys: ["g c"], where: both, run: openCalendar },
+    { name: "Type an event", keys: [], where: both, run: () => calendar.type() },
     { name: "Go to other", keys: ["g o"], where: both, run: () => showPart("other") },
     { name: "Go to snoozed", keys: ["g h"], where: anywhere, run: goTo("REMINDERS") },
     { name: "Snippets", keys: ["g ;"], where: both, run: () => attempt(manageSnippets) },

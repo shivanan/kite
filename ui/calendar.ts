@@ -1,12 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Account } from "./accounts";
-import { addDays, addMonths, bars, blocks, clock, dayNumber, daysBetween, heading, isLong, longDay, monthName, monthOf, move, range, times, today, touches, weekdayName, type Bar, type Showing, type View } from "./calendar-layout";
+import { addDays, addMonths, bars, blocks, clock, dayNumber, daysBetween, heading, isLong, longDay, monthName, monthOf, move, range, times, today, touches, usualStart, weekdayName, type Bar, type Showing, type View } from "./calendar-layout";
 import type { Command } from "./commands";
 import { drawEvent, type CalendarEvent } from "./event-card";
 import { answerButtons, sendAnswer, type Answer, type Asked } from "./answers";
-import { askGuests, askWhich, EventEditor, type EventForm, type Group, type Target, type Which } from "./event-form";
-import { isDay, later, moveBy, startAt, stretchTo, timeOn, type Span } from "./event-times";
-import { pick } from "./menu";
+import { askGuests, askWhich, EventEditor, type EventForm, type Group, type Start, type Target, type Which } from "./event-form";
+import { isDay, later, moveBy, startAt, stretchTo, timeOn, until, type Span } from "./event-times";
+import { parseEvent, ruleInWords, type Typed } from "./event-words";
+import { pick, type Item } from "./menu";
 import { count, el, icon, kbd } from "./parts";
 import { say } from "./toast";
 
@@ -31,6 +32,8 @@ interface Details {
   calendars: string[];
   url: string | null;
   yours: boolean;
+  /** The conversation it was made from. */
+  email: { id: number; subject: string } | null;
   /** Yours, if somebody asked you. */
   answer: Asked["answer"];
   unsure: boolean;
@@ -66,17 +69,6 @@ const VIEWS: View[] = ["day", "week", "month", "year"];
 const HOUR = 48;
 const LINE = 20;
 
-/** The day weeks start on where you live, unless you chose another. */
-function usualStart() {
-  type Week = { firstDay: number };
-  try {
-    const locale = new Intl.Locale(navigator.language) as Intl.Locale & { getWeekInfo?: () => Week; weekInfo?: Week };
-    return ((locale.getWeekInfo?.() ?? locale.weekInfo)?.firstDay ?? 7) % 7;
-  } catch {
-    return 0;
-  }
-}
-
 /** Your calendars, over the mail, which stays just as it was underneath. */
 export class CalendarScreen {
   private view: View = "week";
@@ -105,7 +97,7 @@ export class CalendarScreen {
   /** What was drawn last, so a change of size can draw it again. */
   private redraw = () => {};
 
-  constructor(private readonly back: () => void) {
+  constructor(private readonly back: () => void, private readonly openEmail: (thread: number) => unknown) {
     const saved = localStorage.getItem("calendar-view") as View | null;
     if (saved && VIEWS.includes(saved)) this.view = saved;
     $("cal-views").replaceChildren(...VIEWS.map((view) => {
@@ -541,7 +533,7 @@ export class CalendarScreen {
     }
     if (mine !== this.question || !from.isConnected) return;
     if (!details) return void this.load();
-    const { event: about, calendars, url, unsure, yours, waiting, answer } = details;
+    const { event: about, calendars, url, unsure, yours, waiting, answer, email } = details;
     const drawn = drawEvent(about);
     if (unsure) drawn.append(el("p", "k-event-notes", "Kite can't work out when this repeats, so only its first date is shown."));
     const foot = el("div", "cal-card-foot", el("i", `cal-swatch k-dot-${this.tone(event)}`), el("span", "", calendars.map((name) => (this.accounts.length === 1 && name === this.accounts[0].email ? "Calendar" : name)).join(", ")));
@@ -552,6 +544,11 @@ export class CalendarScreen {
       foot.append(open);
     }
     if (waiting) drawn.append(el("p", "k-event-notes", "Waiting to reach Google Calendar."));
+    if (email) {
+      const from = el("button", "k-btn k-btn-ghost k-btn-sm cal-from-email", icon("mail", 12), el("span", "", email.subject || "The email it came from"));
+      Object.assign(from, { type: "button", title: "Open the email this came from", onclick: () => this.openEmail(email.id) });
+      drawn.append(from);
+    }
     if (yours && answer) drawn.append(answerButtons(answer, (chosen) => this.answer({ ...event, answer, owner: about.organizer }, chosen)));
     const title = el("h2", "", about.title);
     const act = (name: string, key: string, run: () => unknown) => {
@@ -609,20 +606,44 @@ export class CalendarScreen {
     return { start, end: later(start, 60) };
   }
 
+  /** Opens the calendar where a new event would be, with what is known about it filled in. */
+  async addFrom({ fields, account, ...more }: Start) {
+    if (this.editor.isOpen) return this.editor.focus();
+    if (fields.start) [this.at, this.month] = [fields.start.slice(0, 10), monthOf(fields.start)];
+    if (this.view === "year") this.view = "week";
+    if (this.isOpen) await this.load();
+    else await this.open();
+    this.add(fields.start && fields.end ? { start: fields.start, end: fields.end } : undefined, fields, account, more);
+  }
+
+  /** From words such as "Lunch with Ann Friday 1pm for 45 min". You see it in the form before it is saved. */
+  async type() {
+    const shown = (typed: string): Item<Typed> => {
+      const found = parseEvent(typed);
+      const day = isDay(found.start) ? [longDay(found.start), ...(addDays(found.start, 1) < found.end ? [longDay(addDays(found.end, -1))] : [])].join(" – ") : `${longDay(found.start.slice(0, 10))}, ${times(found)}`;
+      return { name: found.title || "New event", hint: [found.guessed ? "No time given" : day, ruleInWords(found.rule), found.place].filter(Boolean).join(" · "), value: found };
+    };
+    const typed = await pick<Typed>("Such as: Lunch with Ann Friday 1pm for 45 min", [], shown);
+    if (!typed) return;
+    const { title, start, end, place, rule, guessed } = typed;
+    await this.addFrom({ fields: { title, place, rule, repeating: ruleInWords(until(rule, "")), ...(guessed ? {} : { start, end }) } });
+  }
+
   /** A new event, in the calendar you used last. */
-  add(span = this.usualTime()) {
+  add(span = this.usualTime(), known: Partial<EventForm> = {}, account = 0, more: Pick<Start, "suggested" | "email"> = {}) {
     if (this.editor.isOpen) return this.editor.focus();
     const groups = this.groups();
     const own = groups.flatMap((g) => g.calendars);
     if (!own.length) return say(this.calendars.length ? "There is no calendar here that you may change." : "Connect a calendar first.");
     this.closeCard();
     const last = Number(localStorage.getItem("calendar-add"));
-    const calendar = own.find((c) => c.id === last) ?? own[0];
-    this.openEditor(null, { calendar: calendar.id, title: "", ...span, rule: "", repeating: "", place: "", notes: "", guests: [], repeats: false, first: true, owner: null }, groups);
+    const theirs = this.calendars.filter((c) => c.accountId === account).map((c) => c.id);
+    const calendar = (account && (own.find((c) => c.id === last && theirs.includes(c.id)) ?? own.find((c) => theirs.includes(c.id)))) || (own.find((c) => c.id === last) ?? own[0]);
+    this.openEditor(null, { title: "", rule: "", repeating: "", place: "", notes: "", guests: [], ...known, ...span, calendar: calendar.id, repeats: false, first: true, owner: null }, groups, more);
   }
 
-  private openEditor(target: Target, event: EventForm, groups: Group[]) {
-    this.editor.open(target, event, groups);
+  private openEditor(target: Target, event: EventForm, groups: Group[], more: Pick<Start, "suggested" | "email"> = {}) {
+    this.editor.open(target, event, groups, more);
     this.drawGhost(event);
     const near = body.querySelector(".cal-ghost") ?? (target && this.buttonOf(target)) ?? [...body.querySelectorAll(".is-target")].at(-1);
     const box = near?.getBoundingClientRect() ?? body.getBoundingClientRect();
@@ -950,6 +971,7 @@ export class CalendarScreen {
       { name: "Next event", keys: ["n"], where, run: () => this.nextEvent(1) },
       { name: "Previous event", keys: ["p"], where, run: () => this.nextEvent(-1) },
       { name: "New event", keys: ["c"], where, run: () => this.add() },
+      { name: "Type an event", keys: ["q"], where, run: () => this.type() },
       { name: "Edit event", keys: ["e"], where, run: () => this.edit() },
       { name: "Delete event", keys: ["#"], where, run: () => this.remove() },
       { name: "Answer yes", keys: [], where, run: () => this.answerChosen("yes") },

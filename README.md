@@ -42,6 +42,10 @@ A conversation fills the window: a stop for each email on the left (`N` and `P` 
 
 `C` adds an event, or drag across empty time. Drag an event to move it, or its lower edge to change how long it is. `E` edits and `#` deletes the open event, or the one under the mouse. If it repeats, Kite asks which dates you mean; if it has guests, whether Google should email them. Nobody is emailed without that. Every change shows at once, waits 10 seconds for `Z`, then goes to Google. `Z` still works afterwards, unless guests were told or the event was deleted. Without a connection changes wait, marked with an arrow. If somebody else changed the same thing meanwhile, the sidebar asks whose version to keep.
 
+`Q` adds an event from words, such as "Lunch with Ann Friday 1pm for 45 min". It shows what it understood as you type, then opens the form, and nothing is saved until you save it there. **Make an event from this email** in the command menu takes the subject as the title and offers the people as guests; nobody is added until you click them. The event then has a link back to the email, which stays on this Mac.
+
+While writing, **Insert free times** in the command menu shows your week. Drag over the times you can offer, and they go into the email as text with your time zone. Only your own calendars that are shown count as busy, and whole-day events marked "free" in Google don't.
+
 An invitation has Yes, Maybe and No beside the email, with what else you have then. They appear once Google has put the event on your calendar.
 
 Kite reminds you of events at the times set in Google Calendar, for the calendars you show and only while it is running. macOS asks once whether it may. **Status** has the switch, and says if macOS doesn't allow them. They need the installed app; from the project folder they only show inside Kite. If Google Calendar or another app reminds you too, turn one of them off.
@@ -89,6 +93,6 @@ Sign in with one personal Gmail and one Workspace account. Logins are kept in th
 ## Layout
 - `crates/kite-core`: everything without a user interface. `sync.rs` keeps `store.rs` (SQLite) matching `gmail.rs`, and `calendar_sync.rs` does the same for `google_calendar.rs`. Both send their requests through `google.rs`, paced by `quota.rs`.
 - `src-tauri`: the Mac app. `app.rs` holds the commands the interface calls; `act.rs` holds those that change mail; `health.rs` holds status, backups and removing accounts; `reader_keys.rs` handles key presses inside emails.
-- Email pages are built by `email_html.rs`; `attachments.rs` decides what counts as an attachment, `links.rs` finds shared files and meetings, `calendar.rs` reads invitations, `agenda.rs` keeps the events of your calendars, `reminders.rs` works out when to remind you, `event_changes.rs` queues what you change on them and `event_sender.rs` takes that to Google, `repeats.rs` works out when they repeat and `quotes.rs` folds quoted emails.
+- Email pages are built by `email_html.rs`; `attachments.rs` decides what counts as an attachment, `links.rs` finds shared files and meetings, `calendar.rs` reads invitations, `event_emails.rs` remembers which email an event came from, `agenda.rs` keeps the events of your calendars, `reminders.rs` works out when to remind you, `event_changes.rs` queues what you change on them and `event_sender.rs` takes that to Google, `repeats.rs` works out when they repeat and `quotes.rs` folds quoted emails.
 - `ui`: the interface. Every shortcut is in the table in `main.ts`; `rows.ts` and `sidebar.ts` make up the inbox; `strip.ts` and `rail.ts` are the two sides of a conversation.
 - `docs/design`: the design. Colours, type and sizes come from its `tokens.json`; after changing it, run `bun run tokens`.

@@ -2,8 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { addDays } from "./calendar-layout";
 import { asDays, asHours, isDay, lastDay, repeats, startAt, until, type Span } from "./event-times";
 import { pick, type Item } from "./menu";
-import { count } from "./parts";
-import { isComplete, nameOf } from "./people";
+import { count, el } from "./parts";
+import { addressOf, isComplete, nameOf } from "./people";
 import { Recipients } from "./recipients";
 import { Suggestions } from "./suggestions";
 
@@ -69,6 +69,17 @@ export async function askWhich(event: Pick<EventForm, "repeats" | "first">, what
 
 const INVITE = "Send invitation";
 
+/** What a new event starts out with, when it comes from words or from an email. */
+export interface Start {
+  fields: Partial<EventForm>;
+  /** People to offer as guests. Nobody is invited until you choose them. */
+  suggested?: string[];
+  /** The conversation it is made from. */
+  email?: number;
+  /** Whose calendar to use, if you may. */
+  account?: number;
+}
+
 /** Whether Google emails the guests. Nobody is emailed without this. `null` means don't do it after all. */
 export async function askGuests(guests: string[], owner: string | null, send = "Send update"): Promise<boolean | null> {
   const people = new Set(owner ? [...guests, owner] : guests);
@@ -91,10 +102,12 @@ export class EventEditor {
   /** The way it repeated at first. */
   private repeated = 0;
   private readonly guests: Recipients;
+  private suggested: string[] = [];
+  private email: number | null = null;
 
   /** `moved` is told whenever the time changes, `closed` when it is over, and `done` what was saved. */
   constructor(private readonly on: { moved: (span: Span) => void; closed: () => void; done: (what: string) => void }) {
-    this.guests = new Recipients($<HTMLInputElement>("event-guests"), () => {}, () => {});
+    this.guests = new Recipients($<HTMLInputElement>("event-guests"), () => {}, () => this.drawSuggested());
     const { input } = this.guests;
     const typed = () => input.value.trim();
     const list = new Suggestions(input, typed, (person) => this.guests.complete(person));
@@ -159,9 +172,12 @@ export class EventEditor {
     return isDay(this.span.start);
   }
 
-  open(target: Target, event: EventForm, groups: Group[]) {
+  open(target: Target, event: EventForm, groups: Group[], { suggested = [], email = null }: { suggested?: string[]; email?: number | null } = {}) {
     this.target = target;
-    this.before = event;
+    // What a new event starts out with is worth asking about before it is dropped.
+    this.before = target ? event : { ...event, title: "", place: "", notes: "", guests: [] };
+    this.suggested = suggested;
+    this.email = email;
     problem.textContent = "";
     field.title.value = event.title;
     field.place.value = event.place;
@@ -169,6 +185,7 @@ export class EventEditor {
     field.until.value = lastDay(event.rule);
     field.ends.value = field.until.value ? "day" : "";
     this.guests.value = event.guests.join(", ");
+    this.drawSuggested();
     const options = (calendars: Group["calendars"]) => calendars.map((c) => new Option(c.name, String(c.id)));
     field.calendar.replaceChildren(...groups.flatMap((g) => {
       if (groups.length === 1) return options(g.calendars);
@@ -207,6 +224,18 @@ export class EventEditor {
       if (answer !== "go") return this.focus();
     }
     this.close();
+  }
+
+  private drawSuggested() {
+    const chosen = this.guests.people.map(addressOf);
+    const left = this.suggested.filter((p) => !chosen.includes(addressOf(p)));
+    const offer = (name: string, title: string, people: string[]) => {
+      const button = el("button", "k-btn k-btn-ghost k-btn-sm", name);
+      Object.assign(button, { type: "button", title, onclick: () => this.guests.add(people) });
+      return button;
+    };
+    $("event-suggested").replaceChildren(...left.map((p) => offer(`+ ${nameOf(p)}`, `Add ${p}`, [p])), ...(left.length > 2 ? [offer("Add all", "Add everyone in the conversation", left)] : []));
+    $("event-suggested").hidden = !left.length;
   }
 
   private move(span: Span) {
@@ -291,7 +320,7 @@ export class EventEditor {
       calendar: Number(field.calendar.value), title: field.title.value, ...this.span, rule: until(field.repeat.value, this.lastDay),
       place: field.place.value, notes: field.notes.value, guests,
     };
-    await invoke("add_event", { fields, notify });
+    await invoke("add_event", { fields, notify, email: this.email });
     localStorage.setItem("calendar-add", field.calendar.value);
     return notify ? "Added. The invitation goes out in 10 seconds." : "Added.";
   }

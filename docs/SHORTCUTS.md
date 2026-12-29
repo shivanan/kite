@@ -78,6 +78,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Instant intro (sender to Bcc) | Cmd+Shift+I | works |
 | Remind me | Cmd+Shift+H | works |
 | Send later | Cmd+Shift+L | works |
+| Insert free times | none | in the command menu of the email. Arrows move, Space or Shift with an arrow chooses, J / K change the week, Enter inserts |
 | Use snippet inline | ; | works |
 | Name someone in the text | @name or @address | works; it does not add them, but offers to |
 | Add someone to the email | +name or +address | works; adds them to Cc, or to To if that is empty |
@@ -124,6 +125,8 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Next / previous event | N / P | works (Kite) |
 | Open / close an event | Enter / Esc | works |
 | New event | C, or drag across empty time | works (Google Calendar) |
+| Type an event, such as "Lunch with Ann Friday 1pm for 45 min" | Q | works (Google Calendar). From the mail, in the command menu |
+| Make an event from an email | none | in the command menu, from the list or a conversation |
 | Edit / delete the open event, or the one under the mouse | E / # | works (Google Calendar has E and Delete) |
 | Answer an invitation | none | in the command menu, beside the email or on the event |
 | Save an event | Cmd+Enter | works |

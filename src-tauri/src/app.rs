@@ -388,6 +388,13 @@ pub fn threads(app: State<App>, account: Option<i64>, label: String, filter: Opt
     app.store.place(account, &label, filter, keep, limit).map_err(text)
 }
 
+/// One conversation as the list shows it. `None` if it is gone.
+#[tauri::command(async)]
+pub fn thread_row(app: State<App>, id: i64) -> Answer<Option<ThreadRow>> {
+    let Some(thread) = app.store.thread(id).map_err(text)? else { return Ok(None) };
+    Ok(app.store.thread_rows(thread.account_id, &[thread.gmail_id]).map_err(text)?.pop())
+}
+
 /// Unread conversations in each account's inbox, by account ID.
 #[tauri::command(async)]
 pub fn inbox_unread(app: State<App>) -> Answer<Vec<(i64, i64)>> {

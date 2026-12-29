@@ -418,6 +418,45 @@ async fn what_you_may_not_change_says_so() {
     assert!(w.store.change_event(id, &key, Which::One, &title("lunch"), false, NOW).unwrap().is_empty(), "nothing is different");
 }
 
+#[tokio::test]
+async fn whole_days_you_add_leave_you_free_as_in_google() {
+    let w = ready().await;
+    let add = |name: &str, start: &str, end: &str| {
+        w.store.add_event(&Fields { calendar: Some(w.calendar_id(ME)), start: Some(start.into()), end: Some(end.into()), ..title(name) }, false, NOW).unwrap();
+    };
+    add("holiday", "2027-01-12", "2027-01-13");
+    add("call", "2027-01-12T10:00", "2027-01-12T11:00");
+    w.send(LATER).await.0.unwrap();
+    let mut google = w.google();
+    let mut free = |name: &str| google.calendar(ME).events.values().find(|e| e["summary"] == name).unwrap()["transparency"].clone();
+    assert_eq!((free("holiday"), free("call")), ("transparent".into(), serde_json::Value::Null));
+}
+
+#[tokio::test]
+async fn the_email_an_event_came_from_is_known_here_only() {
+    let w = ready().await;
+    w.store.save(w.account, &[kite_core::mail::Mail { gmail_id: "m1".into(), thread_id: "secret-thread".into(), subject: "The plan".into(), ..Default::default() }]).unwrap();
+    let thread = w.store.place(None, "ALL", None, None, 9).unwrap()[0].id;
+    let fields = Fields { calendar: Some(w.calendar_id(ME)), rule: Some("FREQ=WEEKLY;COUNT=3".into()), ..title("plan") };
+    let added = w.store.add_event(&Fields { start: day(12).start, end: day(12).end, ..fields }, false, NOW).unwrap();
+    w.store.link_email(w.account, &added[0].event, thread).unwrap();
+    let subject = |name: &str, on: u32| {
+        let (id, key) = w.find(name, on);
+        w.store.event_details(id, &key, NOW).unwrap().unwrap().email.map(|e| (e.id, e.subject))
+    };
+    let known = Some((thread, "The plan".to_string()));
+    assert_eq!(subject("plan", 12), known);
+    w.send(LATER).await.0.unwrap();
+    w.sync().await.unwrap();
+    change(&w, "plan", 19, Which::One, &title("moved"), false);
+    change(&w, "plan", 26, Which::Following, &title("rest"), false);
+    w.send(LATER).await.0.unwrap();
+    assert_eq!([subject("plan", 12), subject("moved", 19), subject("rest", 26)], [known.clone(), known.clone(), known]);
+    assert_eq!(subject("lunch", 5), None);
+    let all = format!("{:?}", w.google().calendar(ME).events);
+    assert!(!all.contains("secret-thread") && !all.contains("The plan"), "Google isn't told");
+}
+
 /// What each guest of an event at Google answered.
 fn answers(w: &World, id: &str) -> Vec<String> {
     w.google().calendar(ME).events[id]["attendees"].as_array().unwrap().iter().map(|g| g["responseStatus"].as_str().unwrap().to_string()).collect()

@@ -240,6 +240,12 @@ pub async fn selftest_look(app: AppHandle) -> bool {
     answer.recv().unwrap()
 }
 
+/// Whether somebody wants to look at pictures of this run.
+#[tauri::command]
+pub fn selftest_pictures() -> bool {
+    std::env::var_os("KITE_PICTURES").is_some()
+}
+
 /// Saves a picture of Kite's window to the file named by KITE_PICTURES and `name`.
 #[tauri::command]
 pub async fn selftest_preview(window: WebviewWindow, name: String, label: Option<String>) {

@@ -4,6 +4,7 @@ import { count, size } from "./parts";
 import { addressOf, companyOf, isOutside, mentionIn, nameOf, whoMatches } from "./people";
 import { dataUrl, filesIn, isOwnPicture, readPicture, toShown, toStored } from "./pictures";
 import { Recipients } from "./recipients";
+import { pickFreeTimes } from "./free-times";
 import { fill, firstBlank, loadSnippets, selectBlank, snippetItems } from "./snippets";
 import { Suggestions } from "./suggestions";
 import type { say } from "./toast";
@@ -267,6 +268,14 @@ export class Composer {
     const first = (name.includes(",") ? name.split(",")[1] : name).trim().split(/\s+/)[0] ?? "";
     this.format("insertHTML", fill(chosen.html, first));
     selectBlank(editor, true);
+  }
+
+  /** Times you are free, chosen from your week, as text. */
+  async freeTimes() {
+    if (document.activeElement !== editor) editor.focus();
+    const lines = await this.keepingPlace(pickFreeTimes);
+    // Every line is made here, from numbers and names of days.
+    if (lines) this.format("insertHTML", `${lines.join("<br>")}<br>`);
   }
 
   /** Tab goes to the next blank while there is one. */

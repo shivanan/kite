@@ -12,6 +12,7 @@ pub mod demo;
 pub mod email_html;
 pub mod error;
 pub mod event_changes;
+pub mod event_emails;
 pub mod event_sender;
 pub mod gmail;
 pub mod google;
