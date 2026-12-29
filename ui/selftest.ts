@@ -339,6 +339,12 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("copies of a file get no version", names.filter((n) => n === "Purchase order 7730.pdf").length === 2);
     check("signature images appear nowhere", !names.concat([doc().body.textContent]).some((n) => n?.includes("image001")) && $("rail-hidden-count").textContent === "7 signature images hidden", $("rail-hidden-count").textContent ?? "");
     check("quoted emails are folded", doc().querySelectorAll(".kite-quote:not([open])").length === 6, `${doc().querySelectorAll(".kite-quote").length}`);
+    const quote = doc().querySelector<HTMLDetailsElement>(".kite-quote")!;
+    const waiting = quote.childElementCount === 1;
+    quote.open = true;
+    for (let i = 0; quote.childElementCount === 1 && quote.childNodes.length === 1 && i < 20; i++) await wait(50);
+    check("a quoted email arrives once you open it", waiting && quote.textContent!.length > 20 && !quote.dataset.quote, quote.textContent!.slice(0, 40));
+    quote.open = false;
     const total = Number(/of ([\d,]+)$/.exec($("position").textContent ?? "")?.[1].replace(",", ""));
     check("the toolbar says where you are", $("position").textContent!.startsWith(`${selected() + 1} of `) && total > 200, $("position").textContent ?? "");
     await picture("conversation-end");
@@ -486,17 +492,25 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await type("\u001b", 53);
 
   // Every email being written has a window of its own.
-  interface Page { focus: string; front: boolean; title: string; text: string; html: string; to: string; cc: string; subject: string; message: string; offered: string[]; menu: string; asks: boolean; selected: string; tidy: boolean; borders: string[]; x: number }
+  interface Page { focus: string; front: boolean; title: string; text: string; html: string; to: string; cc: string; subject: string; message: string; offered: string[]; menu: string; asks: boolean; selected: string; tidy: boolean; borders: string[]; }
   const windows = () => invoke<string[]>("selftest_windows");
   const lastOpened = async () => (await windows()).at(-1);
-  const inPage = async <T>(script: string, label?: string): Promise<T> =>
-    JSON.parse((await invoke<string | null>("selftest_ask", { label: label ?? (await lastOpened()) ?? "", script: `(() => { const $ = (id) => document.getElementById(id); ${script} })()` })) ?? "null");
+  const inPage = async <T>(script: string): Promise<T> => {
+    // It answers nothing until its page is there.
+    for (let i = 0; ; i++) {
+      const label = await lastOpened();
+      const said = label && (await invoke<string | null>("selftest_ask", { label, script: `(() => { const $ = (id) => document.getElementById(id); if ($("compose").hidden) return; ${script}; return null })()` }));
+      if (said) return JSON.parse(said);
+      if (!label || i === 40) return JSON.parse("null");
+      await wait(50);
+    }
+  };
   const see = async () =>
     (await inPage<Page | null>(`
       const editor = $("editor"), menu = $("menu"), form = $("compose").getBoundingClientRect(), send = $("send").getBoundingClientRect();
       return { focus: document.activeElement.id, front: document.hasFocus(), title: document.title, text: editor.textContent, html: editor.innerHTML, to: $("to").value, cc: $("cc").value,
         subject: $("draft-subject").value, message: $("draft-message").textContent, offered: $("suggestions").hidden ? [] : [...$("suggestions").children].map((li) => li.firstChild.textContent),
-        menu: menu.open ? $("menu-search").placeholder : "", asks: $("confirm").open, selected: String(getSelection()), x: screenX,
+        menu: menu.open ? $("menu-search").placeholder : "", asks: $("confirm").open, selected: String(getSelection()),
         tidy: form.top >= $("grip").getBoundingClientRect().bottom && send.height > 0 && send.bottom <= innerHeight && editor.clientHeight > 100, borders: (${bordered})(document) };`)) ??
     ({ focus: "no window", text: "", html: "", to: "", cc: "", subject: "", message: "", offered: [], menu: "", selected: "", title: "", borders: [] } as unknown as Page);
   /** Types in the lastOpened of those windows. */
@@ -534,22 +548,24 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("the email stays in view beside it", ...laidOut("toolbar", "about", "reader"));
   check("its title is the subject", mail.title.length > 0 && mail.title === mail.subject, mail.title);
   check("everything fits in it, without borders", mail.tidy && !mail.borders.length, mail.borders.join("; "));
-  notes.push(`the email starts at ${Math.round(screenX + reader.getBoundingClientRect().left)}, the reply at ${mail.x}, the screen ends at ${screen.width}`);
+  const [reachable, x] = (await invoke<[boolean, number] | null>("selftest_reachable", { label: await lastOpened() })) ?? [false, 0];
+  check("macOS can switch to it with Cmd+`", reachable);
+  notes.push(`the main window starts at ${(await invoke<[boolean, number]>("selftest_reachable", { label: "main" }))[1]}, the reply at ${x}, the screen ends at ${screen.width}`);
   await pictureOf("reply");
   await pen("j", 38);
   await pen("b", 11, "cmd");
   await pen("k", 40);
   mail = await see();
   check("letters typed in an email are text, and Cmd+B is bold", mail.text === "jk" && /<b>k<\/b>|font-weight/.test(mail.html) && row() === reading, mail.html);
-  await pen("`", 50, "cmd");
-  const toMain = document.hasFocus();
+  await invoke("selftest_focus");
   await type("j", 38);
   const moved = row() !== reading;
   await type("k", 40);
-  check("Cmd+` goes to the main window, where J and K still move", toMain && moved && row() === reading, `to main ${toMain}, moved ${moved}`);
-  await type("`", 50, "cmd");
+  check("J and K still move in the main window while a reply is open", moved && row() === reading);
+  await invoke("selftest_focus", { label: await lastOpened() });
+  await wait(200);
   mail = await see();
-  check("Cmd+` goes back to the reply, just as it was", mail.front && mail.text === "jk", JSON.stringify(mail));
+  check("going back to the reply finds it as it was", mail.front && mail.focus === "editor" && mail.text === "jk", JSON.stringify(mail));
   await pen("k", 40, "cmd");
   check("Cmd+K adds a link while writing", (await see()).menu.includes("web address"));
   await pen("\u001b", 53);

@@ -4,7 +4,7 @@
 //! and the frame's sandbox (no scripts, no access to Kite).
 
 use crate::attachments::Listed;
-use crate::mail::{File, Mail};
+use crate::mail::{html_to_text, File, Mail};
 use crate::store::StoredMail;
 use crate::{dates, people, quotes};
 use std::collections::{HashMap, HashSet};
@@ -73,6 +73,22 @@ pub fn thread_page(messages: &[StoredMail], view: &View) -> String {
     page(&format!("<main>{}</main><i id=\"kite-end\"></i>", cards.concat()), view.show_images, view.clip, "")
 }
 
+/// The quoted email folded away in message `i`. It isn't in the page, because in a long conversation
+/// these are nearly all of it: every reply carries all the earlier ones.
+pub fn quote(messages: &[StoredMail], i: usize) -> Option<String> {
+    body(i, &messages.get(i)?.mail, &embedded(messages)[i], true).1
+}
+
+/// The folded quotes that contain `words`, by position.
+pub fn quotes_with(messages: &[StoredMail], words: &str) -> Vec<(usize, String)> {
+    let words = words.to_lowercase();
+    let quotes = in_parallel(messages, |i, images| {
+        let quote = body(i, &messages[i].mail, images, true).1.unwrap_or_default();
+        if html_to_text(&quote).to_lowercase().contains(&words) { quote } else { String::new() }
+    });
+    quotes.into_iter().enumerate().filter(|(_, quote)| !quote.is_empty()).collect()
+}
+
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
@@ -93,7 +109,7 @@ pub fn print_page(messages: &[StoredMail], show_images: bool) -> String {
     let parts = in_parallel(messages, |i, images| {
         let m = &messages[i].mail;
         format!("<section><p class=\"kite-print\"><b>{}</b> &lt;{}&gt;<br>To: {}<br>{}<br><b>{}</b></p>{}</section>",
-            text(&m.from_name), text(&m.from_addr), text(&m.to), dates::full(m.date), text(&m.subject), body(i, m, images, false))
+            text(&m.from_name), text(&m.from_addr), text(&m.to), dates::full(m.date), text(&m.subject), body(i, m, images, false).0)
     });
     page(&parts.concat(), show_images, "", " data-theme=\"light\"")
 }
@@ -101,7 +117,7 @@ pub fn print_page(messages: &[StoredMail], show_images: bool) -> String {
 /// The signature and quoted email below a draft, or a draft that isn't open.
 pub fn preview_page(html: &str) -> String {
     let mail = Mail { html: Some(html.into()), ..Mail::default() };
-    page(&format!("<div class=\"kite-preview\">{}</div>", body(0, &mail, &[], false)), false, "", "")
+    page(&format!("<div class=\"kite-preview\">{}</div>", body(0, &mail, &[], false).0), false, "", "")
 }
 
 fn text(s: &str) -> String {
@@ -150,10 +166,11 @@ fn card(i: usize, m: &StoredMail, view: &View, images: &[(String, String)]) -> S
          <div class=\"kite-head\">From: {} &lt;{}&gt;<br>To: {}</div><div class=\"k-card-body\">{}</div>{pills}</details>",
         people::sender_tone(mail, view.me), text(&people::initials(&mail.from_name)), text(&mail.from_addr), text(&mail.from_name),
         text(&people::recipients(&mail.to, view.me)), text(&mail.snippet), dates::full(mail.date), dates::day_and_time(mail.date, view.now),
-        text(&mail.from_name), text(&mail.from_addr), text(&mail.to), body(i, mail, images, true))
+        text(&mail.from_name), text(&mail.from_addr), text(&mail.to), body(i, mail, images, true).0)
 }
 
-fn body(i: usize, mail: &Mail, images: &[(String, String)], fold: bool) -> String {
+/// An email's text, and the quoted email left out of it if it should `fold`.
+fn body(i: usize, mail: &Mail, images: &[(String, String)], fold: bool) -> (String, Option<String>) {
     let forwarded = quotes::is_forward(&mail.subject);
     match &mail.html {
         Some(html) => {
@@ -163,17 +180,17 @@ fn body(i: usize, mail: &Mail, images: &[(String, String)], fold: bool) -> Strin
             match quotes::split(&html).filter(|_| fold && !forwarded) {
                 Some((before, quote, after)) => {
                     let own = if has_colours(before) { before } else { after };
-                    let quote = quotes::folded(&format!("<div class=\"kite-paper\"{}>{quote}</div>", paper(quote)));
-                    format!("<div class=\"kite-mail kite-paper\" id=\"kite-{i}\"{}>{before}{quote}{after}</div>", paper(own))
+                    (format!("<div class=\"kite-mail kite-paper\" id=\"kite-{i}\"{}>{before}{}{after}</div>", paper(own), quotes::folded(i)),
+                        Some(format!("<div class=\"kite-paper\"{}>{quote}</div>", paper(quote))))
                 }
-                None => format!("<div class=\"kite-mail kite-paper\" id=\"kite-{i}\"{}>{html}</div>", paper(&html)),
+                None => (format!("<div class=\"kite-mail kite-paper\" id=\"kite-{i}\"{}>{html}</div>", paper(&html)), None),
             }
         }
         None => {
             let escaped = |s: &str| text(s).replace("&#32;", " ").replace("&#10;", "\n");
             let (own, quoted) = if fold && !forwarded { quotes::split_text(&mail.text) } else { (mail.text.as_str(), "") };
-            let quoted = if quoted.is_empty() { String::new() } else { quotes::folded(&escaped(quoted)) };
-            format!("<div class=\"kite-mail kite-text\" id=\"kite-{i}\">{}{quoted}</div>", escaped(own))
+            let (place, quote) = if quoted.is_empty() { (String::new(), None) } else { (quotes::folded(i), Some(escaped(quoted))) };
+            (format!("<div class=\"kite-mail kite-text\" id=\"kite-{i}\">{}{place}</div>", escaped(own)), quote)
         }
     }
 }
@@ -328,7 +345,11 @@ mod tests {
         assert!(page.contains("secret/file/1\"") && page.contains("a&amp;b.pdf</span><small>2 KB") && !page.contains("logo.png"));
         assert!(counts(&messages, &files).starts_with("1 email · 1 attachment · ") && !page.contains("<b>Lee"));
         assert!(page.contains("<div class=\"kite-mail kite-paper\" id=\"kite-0\"><p>new</p><details"), "only the quote needs white paper");
-        assert!(page.contains("<div class=\"kite-paper\" data-theme=\"light\"><div class=\"gmail_quote\">"));
+        assert!(!page.contains(">old<") && page.contains("<details class=\"kite-quote\" data-quote=\"0\">"), "folded quotes wait until they're opened");
+        assert!(quote(&messages, 0).unwrap().starts_with("<div class=\"kite-paper\" data-theme=\"light\"><div class=\"gmail_quote\">"));
+        assert_eq!(quotes_with(&messages, "OLD").len(), 1);
+        assert!(quotes_with(&messages, "new").is_empty() && quotes_with(&messages, "color").is_empty() && quote(&messages, 9).is_none());
+        assert!(print_page(&messages, false).contains(">old<"));
         assert!(!print_page(&messages, false).contains("<details"));
     }
 

@@ -63,6 +63,20 @@ pub fn selftest_windows(app: AppHandle) -> Vec<String> {
     all
 }
 
+/// Whether Cmd+` can reach a window, and where its left edge is. macOS handles that key before any app sees it,
+/// so pretend key presses can't try it.
+#[tauri::command]
+pub async fn selftest_reachable(app: AppHandle, label: String) -> Option<(bool, f64)> {
+    let window = app.get_webview_window(&label)?;
+    let (send, answer) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        let ns = unsafe { &*(window.ns_window().unwrap() as *const NSWindow) };
+        let skipped = ns.collectionBehavior().contains(objc2_app_kit::NSWindowCollectionBehavior::IgnoresCycle);
+        let _ = send.send((!skipped && !ns.isExcludedFromWindowsMenu() && ns.canBecomeKeyWindow(), ns.frame().origin.x));
+    }).ok()?;
+    answer.recv().ok()
+}
+
 /// What a script in another window's page returns, as JSON.
 #[tauri::command]
 pub async fn selftest_ask(app: AppHandle, label: String, script: String) -> Option<String> {

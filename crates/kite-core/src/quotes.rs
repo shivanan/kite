@@ -24,8 +24,9 @@ pub fn is_forward(subject: &str) -> bool {
     subject.starts_with("fw:") || subject.starts_with("fwd:")
 }
 
-pub fn folded(quote: &str) -> String {
-    format!("<details class=\"kite-quote\"><summary title=\"Show or hide the quoted email\">…</summary>{quote}</details>")
+/// Where message `i` had a quote. Kite puts the quote in when you open it; no email can have `data-` attributes.
+pub fn folded(i: usize) -> String {
+    format!("<details class=\"kite-quote\" data-quote=\"{i}\"><summary title=\"Show or hide the quoted email\">…</summary></details>")
 }
 
 /// The first quoted email in `html`, with everything it quotes in turn, and what comes before and after it.

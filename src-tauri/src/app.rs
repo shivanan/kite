@@ -1,7 +1,7 @@
 //! Commands the interface can call, and the syncs behind them.
 
 use kite_core::attachments::{self, Listed};
-use kite_core::email_html::{counts, has_remote_images, is_image, thread_page, View};
+use kite_core::email_html::{self, counts, has_remote_images, is_image, thread_page, View};
 use kite_core::gmail::{Gmail, API};
 use kite_core::oauth::{self, OAuthClient};
 use crate::act::{now, Undo};
@@ -419,6 +419,20 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
         }
     }).collect();
     Ok(ThreadView { html, subject, account, account_tone: people::account_tone(at), counts, blocked, messages, files })
+}
+
+/// The quoted email folded away in one message, once you open it.
+#[tauri::command(async)]
+pub fn quote(app: State<App>, thread: i64, message: i64) -> Answer<Option<String>> {
+    let messages = load(&app, thread)?.messages;
+    Ok(messages.iter().position(|m| m.id == message).and_then(|i| email_html::quote(&messages, i)))
+}
+
+/// The folded quotes with these words in them, by message.
+#[tauri::command(async)]
+pub fn quotes_with(app: State<App>, thread: i64, words: String) -> Answer<Vec<(i64, String)>> {
+    let messages = load(&app, thread)?.messages;
+    Ok(email_html::quotes_with(&messages, &words).into_iter().map(|(i, quote)| (messages[i].id, quote)).collect())
 }
 
 /// How many conversations are in the list on screen.

@@ -37,7 +37,10 @@ const list = $("list");
 const reader = $<HTMLIFrameElement>("reader");
 const strip = new Strip((index) => jumpTo(index));
 const rail = new Rail((index) => jumpTo(index));
-const conversation = new Reader(reader, (index) => strip.mark(index));
+const conversation = new Reader(reader, (index) => strip.mark(index), {
+  of: (message) => invoke("quote", { thread: showing.id, message }),
+  containing: (words) => invoke("quotes_with", { thread: showing.id, words }),
+});
 const search = $<HTMLInputElement>("search");
 const sidebar = new Sidebar((to) => go(to), () => void openStatus());
 /** The list fills the window, and so does a conversation. */
@@ -820,13 +823,16 @@ function closeFind() {
   reader.focus();
 }
 
-function findNext(backwards = false) {
-  const found = conversation.find(findBox.value, backwards);
+async function findNext(backwards = false) {
+  const { value } = findBox;
+  const found = await conversation.find(value, backwards);
+  // You typed on, or closed it.
+  if (value !== findBox.value || findBox.hidden) return;
   findBox.setAttribute("aria-invalid", String(!!findBox.value && !found));
   findBox.focus();
 }
 
-findBox.addEventListener("input", () => findNext());
+findBox.addEventListener("input", () => void findNext());
 
 const print = () =>
   attempt(async () => {
@@ -1009,7 +1015,7 @@ await onKey(reader, (chord) => {
   if (document.querySelector("dialog[open]")) return false;
   const focus = document.activeElement;
   if (focus === findBox) {
-    if (chord === "enter" || chord === "shift+enter") findNext(chord === "shift+enter");
+    if (chord === "enter" || chord === "shift+enter") void findNext(chord === "shift+enter");
     else if (chord === "escape") closeFind();
     else return false;
     return true;

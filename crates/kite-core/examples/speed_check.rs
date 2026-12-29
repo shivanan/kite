@@ -39,17 +39,18 @@ fn main() -> Result<()> {
         thread_page(&thread.messages, &View::default());
         Ok(())
     })?;
-    // Like a real one: 35 replies, each quoting everything before it, 3.5 MB in all.
-    let long: Vec<StoredMail> = (0..35)
+    // Like a real one: 39 replies, each quoting everything before it, 9 MB in all.
+    let long: Vec<StoredMail> = (0..39)
         .map(|i| {
             let quote = "<div style=\"margin:0 0 0 4px\"><p class=\"m\"><span style=\"font-size:11pt\">please review the attached numbers</span></p></div>";
-            let mail = Mail { html: Some(quote.repeat(1 + i * 50)), ..Mail::default() };
+            let mail = Mail { html: Some(format!("<p>Reply {i}</p><div class=\"gmail_quote\">{}</div>", quote.repeat(1 + i * 107))), ..Mail::default() };
             StoredMail { id: i as i64, unread: false, mail, file_ids: vec![] }
         })
         .collect();
     println!("INFO  long conversation: {} KB", long.iter().map(|m| m.mail.html.as_ref().unwrap().len()).sum::<usize>() / 1000);
     measure("build a very long conversation", 100.0, &mut || {
-        thread_page(&long, &View::default());
+        // The quotes stay behind, or the window would take a second to show them.
+        assert!(thread_page(&long, &View::default()).len() < 100_000);
         Ok(())
     })?;
     // Common words, a prefix, one exact match, a filter and no match at all.

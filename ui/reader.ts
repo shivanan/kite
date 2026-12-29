@@ -19,14 +19,21 @@ export class Reader {
   private place: (() => void) | null = null;
   private placedAt = -1;
 
-  /** `moved` hears which email you're reading. */
-  constructor(readonly frame: HTMLIFrameElement, private readonly moved: (index: number) => void) {
+  /** `moved` hears which email you're reading. `quotes` fetches folded quotes: one message's, or those with some words. */
+  constructor(
+    readonly frame: HTMLIFrameElement,
+    private readonly moved: (index: number) => void,
+    private readonly quotes: { of(message: number): Promise<string | null>; containing(words: string): Promise<[number, string][]> },
+  ) {
     frame.addEventListener("load", () => {
       if (this.placedAt < 0 || this.placedAt === this.top) this.place?.();
       this.place = null;
     });
     // The page can't report scrolling: nothing in it may run scripts, not even Kite's.
-    setInterval(() => this.watch(), 100);
+    setInterval(() => {
+      this.fillOpened();
+      this.watch();
+    }, 100);
   }
 
   /** Shows a page. The same conversation keeps your place; a new one starts at email `start`. `ready` runs once it is in place. */
@@ -115,6 +122,25 @@ export class Reader {
     this.go(Math.max(0, Math.min(this.parts().length - 1, this.at + step)));
   }
 
+  /** Quotes aren't in the page until they're opened, or long conversations would take seconds. */
+  private fillOpened() {
+    for (const quote of this.page?.querySelectorAll<HTMLDetailsElement>("details[data-quote][open]") ?? []) {
+      const message = this.messages[Number(quote.dataset.quote)];
+      // Taken first, so that it is fetched only once.
+      const place = quote.dataset.quote!;
+      delete quote.dataset.quote;
+      this.quotes.of(message).then((html) => this.fill(quote, html ?? ""), () => {
+        quote.dataset.quote = place;
+        quote.open = false;
+      });
+    }
+  }
+
+  /** Kite cleaned this like the rest of the page, whose policy applies to it too. */
+  private fill(quote: HTMLDetailsElement, html: string) {
+    if (quote.isConnected && quote.childElementCount === 1) quote.insertAdjacentHTML("beforeend", html);
+  }
+
   toggle() {
     const part = this.parts()[this.at];
     if (part) part.open = !part.open;
@@ -151,11 +177,20 @@ export class Reader {
     return !!link;
   }
 
-  find(text: string, backwards = false) {
+  async find(text: string, backwards = false) {
     // Not in the standard, but WebKit has it.
     const page = this.frame.contentWindow as unknown as { find(t: string, matchCase: boolean, back: boolean, wrap: boolean): boolean };
     if (!text || page.find(text, false, backwards, true)) return !!text;
     // It may be in a folded email or quote.
+    const before = this.page;
+    const found = await this.quotes.containing(text);
+    if (this.page !== before) return false;
+    for (const [message, html] of found) {
+      const quote = before?.querySelector<HTMLDetailsElement>(`details[data-quote="${this.messages.indexOf(message)}"]`);
+      if (!quote) continue;
+      delete quote.dataset.quote;
+      this.fill(quote, html);
+    }
     const folded = [...(this.page?.querySelectorAll<HTMLDetailsElement>("details:not([open])") ?? [])].filter((d) => d.textContent?.toLowerCase().includes(text.toLowerCase()));
     folded.forEach((d) => (d.open = true));
     return folded.length > 0 && page.find(text, false, backwards, true);
