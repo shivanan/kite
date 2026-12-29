@@ -1,6 +1,6 @@
 # The calendar as it is built
 
-How the calendar in Kite looks and behaves today. The design to work towards is in `design/HANDOFF.md`.
+How the calendar in Kite looks and behaves today.
 
 Added after the first two, in the same style. It covers the mail, which is left just as it was underneath.
 
