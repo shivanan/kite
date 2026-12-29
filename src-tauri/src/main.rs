@@ -2,6 +2,8 @@
 
 mod act;
 mod app;
+#[cfg(all(debug_assertions, target_os = "macos"))]
+mod backstage;
 mod health;
 mod later;
 mod quick_look;
@@ -129,7 +131,7 @@ fn main() {
         selftest::selftest_ask,
         selftest::selftest_reachable,
         selftest::selftest_key,
-        selftest::selftest_click,
+        selftest::selftest_drag, selftest::selftest_note, selftest::selftest_click,
         selftest::selftest_render,
         selftest::selftest_remote_loads,
         selftest::selftest_image_loads,
@@ -138,7 +140,7 @@ fn main() {
     #[cfg(not(debug_assertions))]
     let builder = builder.invoke_handler(commands![]);
 
-    builder
+    let app = builder
         .manage(app)
         .menu(later::menu)
         .on_menu_event(|handle, event| later::on_menu(handle, event.id().as_ref()))
@@ -216,8 +218,17 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("Kite could not start")
-        .run(move |handle, event| match event {
+        .expect("Kite could not start");
+    #[cfg(all(debug_assertions, target_os = "macos"))]
+    let app = {
+        let mut app = app;
+        if backstage::enabled() {
+            app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+            backstage::hide();
+        }
+        app
+    };
+    app.run(move |handle, event| match event {
             RunEvent::Exit => {
                 app::tidy_preview();
                 if let Some(folder) = &sample_folder {

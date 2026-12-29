@@ -144,6 +144,34 @@ pub fn selftest_click(window: WebviewWindow, x: f64, y: f64, shift: Option<bool>
     }
 }
 
+/// Drags the mouse from one place to another. Page coordinates from the top left.
+#[tauri::command]
+pub async fn selftest_drag(window: WebviewWindow, from: (f64, f64), to: (f64, f64), label: String) {
+    assert!(enabled());
+    let Some(window) = aim(window, Some(label)) else { return };
+    let middle = ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0);
+    for (kind, (x, y)) in [
+        (NSEventType::LeftMouseDown, from), (NSEventType::LeftMouseDragged, middle), (NSEventType::LeftMouseDragged, to), (NSEventType::LeftMouseUp, to),
+    ] {
+        post(&window, move |ns, now| {
+            let height = ns.contentView().unwrap().frame().size.height;
+            let pressure = if kind == NSEventType::LeftMouseUp { 0.0 } else { 1.0 };
+            NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind, NSPoint::new(x, height - y), NSEventModifierFlags::empty(), now, ns.windowNumber(), None, 0, 1, pressure,
+            )
+        });
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+}
+
+/// Where the test has got to, for when it hangs. Run with KITE_TRACE=1 to see it.
+#[tauri::command]
+pub fn selftest_note(stage: String) {
+    if std::env::var_os("KITE_TRACE").is_some() {
+        eprintln!("{stage}");
+    }
+}
+
 /// The check to pause after, for taking a picture.
 #[tauri::command]
 pub fn selftest_pause() -> Option<String> {
@@ -217,6 +245,9 @@ pub async fn selftest_look(app: AppHandle) -> bool {
 pub async fn selftest_preview(window: WebviewWindow, name: String, label: Option<String>) {
     let Some(window) = aim(window, label) else { return };
     let Some(folder) = std::env::var_os("KITE_PICTURES") else { return };
+    if crate::backstage::enabled() {
+        return crate::backstage::picture(&window, std::path::Path::new(&folder).join(format!("{name}.png")));
+    }
     let (send, number) = std::sync::mpsc::channel();
     let target = window.clone();
     window.run_on_main_thread(move || {
