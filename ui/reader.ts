@@ -128,6 +128,8 @@ export class Reader {
   }
 
   move(step: number) {
+    // You may have scrolled since the last look.
+    this.watch();
     this.go(Math.max(0, Math.min(this.parts.length - 1, this.at + step)));
   }
 
