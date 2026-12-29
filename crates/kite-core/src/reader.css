@@ -7,7 +7,7 @@ body { margin: 0; font: var(--type-body); background: var(--surface); color: var
 ::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: var(--radius-pill); background: var(--line-strong) padding-box; }
 ::-webkit-scrollbar-thumb:hover { background-color: var(--ink-faint); }
 
-main { display: flex; flex-direction: column; gap: var(--space-6); max-width: 720px; padding: var(--space-3) var(--space-8) var(--space-6); }
+main { display: flex; flex-direction: column; gap: var(--space-6); padding: var(--space-3) var(--space-8) var(--space-6); }
 .kite-last { box-sizing: border-box; min-height: calc(100vh - 16px - var(--space-6)); }
 .k-card { flex: none; box-sizing: border-box; border-radius: var(--radius-md); transition: background-color 400ms ease-out; }
 .k-card.kite-flash { background: var(--accent-soft); }
@@ -51,7 +51,7 @@ main { display: flex; flex-direction: column; gap: var(--space-6); max-width: 72
 .kite-quote > summary::-webkit-details-marker { display: none; }
 .kite-quote > summary:hover { color: var(--ink); }
 .kite-link { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 2px; }
-.kite-preview { max-width: 720px; padding: var(--space-4) calc(var(--space-8) + var(--space-2)); }
+.kite-preview { padding: var(--space-4) calc(var(--space-8) + var(--space-2)); }
 .kite-print { margin: 0 0 var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 
 /* An email in its own colours keeps light paper around it in dark mode. */

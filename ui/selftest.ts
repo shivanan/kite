@@ -416,6 +416,9 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("Escape leaves the conversation as it was", document.activeElement === reader && $("strip-count").textContent === "7 emails" && !lit("kite-hit") && !doc().querySelector(".kite-quote[open], .kite-miss") && page() === "conversation");
     await scroll(115_000);
 
+    const edge = (e: Element) => e.getBoundingClientRect().right;
+    check("emails fill the space up to the attachments", reader.clientWidth - edge(cards()[6]) < 48 && Math.abs(edge(reader) - $("rail").getBoundingClientRect().left) < 1 && $("rail").offsetWidth === 272, `${edge(cards()[6])} of ${reader.clientWidth}`);
+
     await type("p", 35);
     check("P points out the email before", !!cards()[5].classList.contains("kite-flash") && now() === 5);
     await wait(900);

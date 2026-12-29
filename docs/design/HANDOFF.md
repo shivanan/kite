@@ -35,7 +35,7 @@ Window grid: message strip 76pt | reader (fills) | attachment rail `rail-width` 
 
 - **Toolbar** (spans strip + reader): traffic lights; **← All inboxes** (U) back to the list, restoring scroll position and cursor; Archive E, Delete #, Label L, Snooze B (ghost icon buttons); then "1 of 13" (position in the list; J/K move to the next/previous conversation from here); Reply all (A) and Forward (F).
 - **Message strip** (NEW component, not yet in the design system; spec below).
-- **Reader**: subject (`title-xl`), account chip + "7 emails · 7 attachments · 6 people", then **every email expanded** as an unboxed `MessageCard` in a column capped at 720pt. Clicking a card header collapses or expands it. Bottom padding lets the last email scroll to the top.
+- **Reader**: subject (`title-xl`), account chip + "7 emails · 7 attachments · 6 people", then **every email expanded** as an unboxed `MessageCard` in a column that fills the space left of the attachment rail, which keeps its width. Clicking a card header collapses or expands it. Bottom padding lets the last email scroll to the top.
 - **Attachment rail**: `AttachmentRail` exactly as its README describes. It lists all real attachments in the conversation with type tile, name, sender (dot in sender's tone + name) and date, grouped by day, newest first, filterable. Below it is a 48pt footer: "N signature images hidden · Show".
 
 ### Message strip spec (new)
@@ -57,7 +57,7 @@ The screens are deliberately borderless. Where `bundle.css` or a component READM
 
 - **No borders or dividers anywhere.** That includes pane edges, toolbar bottoms, list rows, sticky headings, cards, file pills, keycaps, and the rail footer. Panes are told apart only by background: `sidebar` tint for the mailbox sidebar and the attachment rail, `surface` for content.
 - **Message list rows** have no separators. They are 56pt tall with a `radius-sm` hover (`surface-sunken`) and cursor (`row-cursor`) fill, inset 24pt from the window edge. The page title "All inboxes" (`title-xl`) sits at the top of the list, not in the toolbar. The toolbar holds only search. There's no shortcut strip; shortcuts live in tooltips, menus and ⌘K.
-- **Emails in a conversation are not cards.** Each is avatar + name/recipients + time, then the body in `reading` type indented 44pt to line up with the name. Emails are separated by 24pt of space, with the column capped at 720pt. The jump highlight is an `accent-soft` background that fades over 400ms, not a ring.
+- **Emails in a conversation are not cards.** Each is avatar + name/recipients + time, then the body in `reading` type indented 44pt to line up with the name. Emails are separated by 24pt of space, with the column filling the space beside the attachment rail. The jump highlight is an `accent-soft` background that fades over 400ms, not a ring.
 - **Toolbar actions** are all ghost buttons (icon or icon + label), with no visible keycaps; the shortcut is in each tooltip.
 - **Message strip** sits on `surface` with no fill of its own; the connecting line is `line`, and avatar rings use `surface`.
 - **Keycaps** (where shown: the strip footer, the rail footer, search) are `surface-sunken` fills with no border.
