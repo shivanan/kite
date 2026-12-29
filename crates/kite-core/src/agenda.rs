@@ -172,6 +172,8 @@ pub(crate) struct Body {
     pub(crate) guests_can_modify: bool,
     /// `transparent` if you are free then all the same.
     pub(crate) transparency: String,
+    pub(crate) created: String,
+    pub(crate) reminders: crate::reminders::Settings,
 }
 
 impl When {
@@ -366,20 +368,20 @@ pub(crate) fn after(start: &Moment, like: &Span) -> Option<Moment> {
 }
 
 /// An event on the days asked for.
-struct Found {
-    row: usize,
-    span: Span,
-    key: String,
+pub(crate) struct Found {
+    pub(crate) row: usize,
+    pub(crate) span: Span,
+    pub(crate) key: String,
 }
 
-struct Row {
-    id: i64,
-    calendar: i64,
-    google_id: String,
-    body: Body,
-    unsure: bool,
-    yours: bool,
-    waiting: bool,
+pub(crate) struct Row {
+    pub(crate) id: i64,
+    pub(crate) calendar: i64,
+    pub(crate) google_id: String,
+    pub(crate) body: Body,
+    pub(crate) unsure: bool,
+    pub(crate) yours: bool,
+    pub(crate) waiting: bool,
 }
 
 pub(crate) fn zone_named(name: Option<String>) -> TimeZone {
@@ -600,7 +602,7 @@ impl Store {
     }
 
     /// The events that touch these days, with their times in the zone `here`.
-    fn find(&self, from: Date, to: Date, here: &TimeZone) -> Result<(Vec<Row>, Vec<Found>)> {
+    pub(crate) fn find(&self, from: Date, to: Date, here: &TimeZone) -> Result<(Vec<Row>, Vec<Found>)> {
         let db = self.read();
         let calendars: Vec<(i64, TimeZone, bool)> = db.prepare_cached("SELECT id, zone, access IN ('owner', 'writer') FROM calendars WHERE shown
             ORDER BY access IN ('owner', 'writer') DESC, main DESC, account_id, id")?

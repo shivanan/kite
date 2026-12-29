@@ -44,6 +44,8 @@ A conversation fills the window: a stop for each email on the left (`N` and `P` 
 
 An invitation has Yes, Maybe and No beside the email, with what else you have then. They appear once Google has put the event on your calendar.
 
+Kite reminds you of events at the times set in Google Calendar, for the calendars you show and only while it is running. macOS asks once whether it may. **Status** has the switch, and says if macOS doesn't allow them. They need the installed app; from the project folder they only show inside Kite. If Google Calendar or another app reminds you too, turn one of them off.
+
 ## Looking after it
 **Status**, opened by the line at the bottom of the sidebar or with `Cmd+K`, shows how each account is doing, the last backup and what Kite did to your mail. It lists actions, not every email you opened.
 
@@ -87,6 +89,6 @@ Sign in with one personal Gmail and one Workspace account. Logins are kept in th
 ## Layout
 - `crates/kite-core`: everything without a user interface. `sync.rs` keeps `store.rs` (SQLite) matching `gmail.rs`, and `calendar_sync.rs` does the same for `google_calendar.rs`. Both send their requests through `google.rs`, paced by `quota.rs`.
 - `src-tauri`: the Mac app. `app.rs` holds the commands the interface calls; `act.rs` holds those that change mail; `health.rs` holds status, backups and removing accounts; `reader_keys.rs` handles key presses inside emails.
-- Email pages are built by `email_html.rs`; `attachments.rs` decides what counts as an attachment, `links.rs` finds shared files and meetings, `calendar.rs` reads invitations, `agenda.rs` keeps the events of your calendars, `event_changes.rs` queues what you change on them and `event_sender.rs` takes that to Google, `repeats.rs` works out when they repeat and `quotes.rs` folds quoted emails.
+- Email pages are built by `email_html.rs`; `attachments.rs` decides what counts as an attachment, `links.rs` finds shared files and meetings, `calendar.rs` reads invitations, `agenda.rs` keeps the events of your calendars, `reminders.rs` works out when to remind you, `event_changes.rs` queues what you change on them and `event_sender.rs` takes that to Google, `repeats.rs` works out when they repeat and `quotes.rs` folds quoted emails.
 - `ui`: the interface. Every shortcut is in the table in `main.ts`; `rows.ts` and `sidebar.ts` make up the inbox; `strip.ts` and `rail.ts` are the two sides of a conversation.
 - `docs/design`: the design. Colours, type and sizes come from its `tokens.json`; after changing it, run `bun run tokens`.

@@ -23,6 +23,18 @@ interface Entry {
   problem: string | null;
 }
 
+interface Reminders {
+  on: boolean;
+  allowed: "yes" | "no" | "unasked" | "notInstalled";
+}
+
+const NOTES: Record<Reminders["allowed"], string> = {
+  yes: "At the times set in Google Calendar, while Kite is running.",
+  no: "macOS doesn't let Kite show them. Allow it in System Settings, under Notifications.",
+  unasked: "macOS will ask whether Kite may show them.",
+  notInstalled: "They only show inside Kite's window, because this copy of Kite isn't installed as an app.",
+};
+
 interface Overview {
   accounts: Health[];
   activity: Entry[];
@@ -132,7 +144,10 @@ export async function showStatus(beforeRemoving: () => Promise<unknown>, removed
   }
 
   async function draw() {
-    const all = await invoke<Overview>("overview");
+    const [all, reminders] = await Promise.all([invoke<Overview>("overview"), invoke<Reminders>("reminders")]);
+    $("health-reminders").hidden = !all.accounts.some((a) => a.calendar);
+    $<HTMLInputElement>("reminders-on").checked = reminders.on;
+    $("reminders-note").textContent = reminders.on ? NOTES[reminders.allowed] : "";
     const key = JSON.stringify(all.accounts.map((a) => a.id));
     // Updates arrive often; replacing a button mid-click would lose the click.
     if ($("health-accounts").dataset.key !== key) {
@@ -163,6 +178,7 @@ export async function showStatus(beforeRemoving: () => Promise<unknown>, removed
 
   message.textContent = "";
   await draw();
+  $("reminders-on").onchange = () => void attempt("", () => invoke("set_reminders", { on: $<HTMLInputElement>("reminders-on").checked }));
   $("health-check").onclick = () => void attempt("", () => invoke("check_now"));
   $("health-backup").onclick = () => void attempt("Backing up…", () => invoke("back_up"));
   $("health-retry").onclick = () => void attempt("", () => invoke("retry_downloads"));

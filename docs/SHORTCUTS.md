@@ -127,6 +127,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Edit / delete the open event, or the one under the mouse | E / # | works (Google Calendar has E and Delete) |
 | Answer an invitation | none | in the command menu, beside the email or on the event |
 | Save an event | Cmd+Enter | works |
+| Turn reminders on or off | none | in the command menu, from the calendar, and in Status |
 | Start weeks on Monday or Sunday | none | in the command menu, from the calendar |
 | Superhuman's calendar keys | 0, 2, -, =, Cmd+Shift+A, B, Shift+B | not used: Google Calendar's win |
 

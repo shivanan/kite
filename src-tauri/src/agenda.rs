@@ -2,6 +2,7 @@
 
 use crate::act::{now, Undo};
 use crate::app::{text, Answer, App};
+use crate::notify::{self, Allowed};
 use kite_core::agenda::{Calendar, Details, Showing};
 use kite_core::calendar::About;
 use kite_core::event_changes::{Conflict, EventChange, Fields, Form, Which};
@@ -11,7 +12,8 @@ use kite_core::sync::Status;
 use kite_core::{keychain, logins, oauth, Error};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use tauri::{AppHandle, Emitter, State};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 fn day<T: std::str::FromStr>(value: &str) -> Answer<T> {
     value.parse().map_err(|_| "That isn't a date.".into())
@@ -117,6 +119,72 @@ pub fn resolve_conflict(handle: AppHandle, app: State<App>, id: i64, mine: bool)
     app.wake_event_senders();
     let _ = handle.emit("calendar-changed", ());
     Ok(())
+}
+
+#[derive(Serialize)]
+pub struct Reminders {
+    on: bool,
+    /// Whether macOS lets Kite show them.
+    allowed: Allowed,
+}
+
+#[tauri::command(async)]
+pub fn reminders(app: State<App>) -> Answer<Reminders> {
+    Ok(Reminders { on: app.store.reminders_on().map_err(text)?, allowed: notify::allowed() })
+}
+
+#[tauri::command(async)]
+pub fn set_reminders(app: State<App>, on: bool) -> Answer<()> {
+    app.store.set_reminders(on, now()).map_err(text)?;
+    if on {
+        notify::ask();
+    }
+    Ok(())
+}
+
+/// Shows reminders as they come due, while Kite runs.
+pub fn remind(handle: AppHandle) {
+    std::thread::spawn(move || {
+        let (mut look_at, mut asked, mut last) = (0, false, String::new());
+        loop {
+            // Short, because a sleeping Mac stops this clock too.
+            std::thread::sleep(Duration::from_secs(5));
+            // Google may have sent new events, so once a minute at least.
+            if now() < look_at {
+                continue;
+            }
+            look_at = now() + 60_000;
+            let app = handle.state::<App>();
+            if !app.store.calendars().is_ok_and(|all| !all.is_empty()) {
+                continue;
+            }
+            match app.store.due_reminders(now()) {
+                Ok((due, next)) => {
+                    look_at = next.map_or(look_at, |next| next.min(look_at));
+                    if !asked && app.store.reminders_on().unwrap_or_default() {
+                        asked = true;
+                        notify::ask();
+                    }
+                    let shown = due.is_empty() || notify::allowed() == Allowed::Yes;
+                    for reminder in due {
+                        if shown {
+                            notify::show(&reminder);
+                        } else {
+                            // Better than nothing, if Kite is in view.
+                            let _ = handle.emit("notice", format!("{}: {}", reminder.title, reminder.about));
+                        }
+                    }
+                }
+                Err(e) => {
+                    let e = e.to_string();
+                    if e != last {
+                        let _ = app.store.log(None, "kite", "Could not work out reminders", Some(&e));
+                    }
+                    last = e;
+                }
+            }
+        }
+    });
 }
 
 #[derive(Serialize)]

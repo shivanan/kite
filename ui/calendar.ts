@@ -923,6 +923,20 @@ export class CalendarScreen {
     await this.load();
   }
 
+  private async toggleReminders() {
+    const { on } = await invoke<{ on: boolean }>("reminders");
+    await invoke("set_reminders", { on: !on });
+    say(on ? "Reminders are off." : "Reminders are on, while Kite is running.");
+  }
+
+  /** From a reminder. */
+  async openDay(day: string) {
+    this.at = day;
+    this.month = monthOf(day);
+    if (this.isOpen) return this.go(day);
+    await this.open();
+  }
+
   commands(): Omit<Command, "group">[] {
     const where: Command["where"] = ["calendar"];
     return [
@@ -942,6 +956,7 @@ export class CalendarScreen {
       { name: "Answer maybe", keys: [], where, run: () => this.answerChosen("maybe") },
       { name: "Answer no", keys: [], where, run: () => this.answerChosen("no") },
       { name: "Close the event", keys: ["escape"], where, run: () => this.closeCard() || void this.editor.cancel(), hidden: true },
+      { name: "Turn reminders on or off", keys: [], where, run: () => this.toggleReminders() },
       { name: "Start weeks on Monday", keys: [], where, run: () => this.setStart(1) },
       { name: "Start weeks on Sunday", keys: [], where, run: () => this.setStart(0) },
       { name: "Back to mail", keys: ["g i", "u"], where, run: () => this.close() },

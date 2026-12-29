@@ -113,7 +113,7 @@ CREATE INDEX unshown ON messages(id) WHERE shown IS NULL;
 ALTER TABLE threads ADD COLUMN shown TEXT NOT NULL DEFAULT '[0,[]]';
 PRAGMA user_version = 7;
 ";
-const UPGRADES: [&str; 10] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, crate::agenda::SCHEMA, crate::event_changes::SCHEMA, crate::invitations::SCHEMA];
+const UPGRADES: [&str; 11] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, crate::agenda::SCHEMA, crate::event_changes::SCHEMA, crate::invitations::SCHEMA, crate::reminders::SCHEMA];
 
 /// Sync stops when less than this is free, in bytes, so the Mac itself doesn't run out.
 const KEEP_FREE: u64 = 1_000_000_000;

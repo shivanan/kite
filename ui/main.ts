@@ -1198,6 +1198,10 @@ await listen<{ message: string | null; options: Parameters<typeof say>[1] | null
   if (message) say(message, { time: 10_000, ...options });
   void draftsChanged();
 });
+await listen<string>("open-day", ({ payload }) => {
+  clearTimeout(readTimer);
+  void calendar.openDay(payload);
+});
 await listen<string>("notice", ({ payload }) => say(payload, { time: 10_000 }));
 await listen<number>("quit-asked", async ({ payload: count }) => {
   const emails = count === 1 ? "An email is" : `${count} emails are`;

@@ -385,6 +385,15 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await wait(300);
     check("Z twice puts it back where it was", called("Dinner with Farid")?.closest<HTMLElement>(".cal-day")!.dataset.day === dinner, toast());
 
+    const reminders = () => invoke<{ on: boolean; allowed: string }>("reminders");
+    const usual = await reminders();
+    await invoke("set_reminders", { on: false });
+    const off = await reminders();
+    await invoke("set_reminders", { on: true });
+    // macOS only answers a real app, see notify.rs.
+    check("reminders are on until you turn them off", usual.on && !off.on && (await reminders()).on && ["notInstalled", "unasked"].includes(usual.allowed), JSON.stringify([usual, off]));
+    notes.push(`notifications ${usual.allowed}`);
+
     const focusTimes = () => events().filter((e) => e.textContent!.includes("Focus time")).length;
     called("Focus time").scrollIntoView({ block: "center" });
     await wait(100);
