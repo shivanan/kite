@@ -123,6 +123,9 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Today | T | works (Google Calendar) |
 | Next / previous event | N / P | works (Kite) |
 | Open / close an event | Enter / Esc | works |
+| New event | C, or drag across empty time | works (Google Calendar) |
+| Edit / delete the open event, or the one under the mouse | E / # | works (Google Calendar has E and Delete) |
+| Save an event | Cmd+Enter | works |
 | Start weeks on Monday or Sunday | none | in the command menu, from the calendar |
 | Superhuman's calendar keys | 0, 2, -, =, Cmd+Shift+A, B, Shift+B | not used: Google Calendar's win |
 

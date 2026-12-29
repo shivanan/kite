@@ -402,9 +402,14 @@ fn guest(line: &Line) -> Guest {
     Guest { name: name.chars().take(100).collect(), answer }
 }
 
+/// Everything that was written, as plain text.
+pub(crate) fn all_notes(text: &str) -> String {
+    if text.contains("</") || text.contains("<br") { html_to_text(text) } else { text.into() }
+}
+
 /// What the organiser wrote, without the joining instructions that Google, Zoom and Teams add.
 pub(crate) fn notes(text: &str) -> String {
-    let plain = if text.contains("</") || text.contains("<br") { html_to_text(text) } else { text.into() };
+    let plain = all_notes(text);
     let added = ["-::~:~::~", "______", "──────", "Join Zoom Meeting", "Join with Google Meet", "Microsoft Teams meeting", "is inviting you to a scheduled Zoom meeting"];
     let end = added.iter().filter_map(|mark| plain.find(mark)).min().unwrap_or(plain.len());
     // The line that names whoever is inviting you goes too.

@@ -1,0 +1,440 @@
+//! Adding, changing and deleting events against a fake Google Calendar, with a failure at every step.
+
+mod fake_calendar;
+
+use fake_calendar::{on, Server, Trouble, World};
+use kite_core::event_changes::{EventChange, Fields, Undone, Which, UNDO};
+use kite_core::Error;
+use serde_json::{json, Value};
+
+const ME: &str = "me@x.test";
+const FAMILY: &str = "family";
+const NOW: i64 = 1_000_000;
+const LATER: i64 = NOW + UNDO;
+
+fn guests() -> Value {
+    json!([{"email": ME, "self": true, "organizer": true, "responseStatus": "accepted"}, {"email": "ann@x.test", "displayName": "Ann Lee", "responseStatus": "needsAction"}])
+}
+
+fn some(s: &mut Server) {
+    s.page = 50;
+    s.calendar(FAMILY);
+    let etag = |mut event: Value, etag: &str| {
+        event["etag"] = etag.into();
+        event["organizer"] = json!({"self": true});
+        event
+    };
+    s.calendar(ME).put("lunch", etag(on(5, "lunch"), "a"));
+    let mut review = etag(on(6, "review"), "b");
+    review["attendees"] = guests();
+    s.calendar(ME).put("review", review);
+    let mut weekly = etag(on(4, "weekly"), "c");
+    weekly["recurrence"] = json!(["RRULE:FREQ=WEEKLY;COUNT=4"]);
+    s.calendar(ME).put("weekly", weekly);
+    let mut theirs = etag(on(7, "theirs"), "d");
+    theirs["organizer"] = json!({"email": "bo@y.test", "displayName": "Bo"});
+    theirs["attendees"] = guests();
+    s.calendar(ME).put("theirs", theirs);
+    s.calendar("holidays").access = "reader";
+    s.calendar("holidays").put("day", on(1, "New Year"));
+}
+
+async fn ready() -> World {
+    let w = World::new(some).await;
+    w.sync().await.unwrap();
+    w
+}
+
+fn title(title: &str) -> Fields {
+    Fields { title: Some(title.into()), ..Fields::default() }
+}
+
+fn day(from: u32) -> Fields {
+    Fields { start: Some(format!("2027-01-{from:02}")), end: Some(format!("2027-01-{:02}", from + 1)), ..Fields::default() }
+}
+
+fn change(w: &World, name: &str, on: u32, which: Which, fields: &Fields, notify: bool) -> Vec<EventChange> {
+    let (id, key) = w.find(name, on);
+    w.store.change_event(id, &key, which, fields, notify, NOW).unwrap()
+}
+
+fn delete(w: &World, name: &str, on: u32, which: Which, notify: bool) -> Vec<EventChange> {
+    let (id, key) = w.find(name, on);
+    w.store.delete_event(id, &key, which, notify, NOW).unwrap()
+}
+
+/// What somebody else sees: the titles on each day, worked out by a second Kite that has only read.
+async fn at_google(w: &World) -> Vec<String> {
+    let other = World::new(|s| {
+        s.page = 50;
+        for (id, from) in &w.google().calendars {
+            let to = s.calendar(id);
+            to.access = from.access;
+            for (id, event) in &from.events {
+                to.put(id, event.clone());
+            }
+        }
+    }).await;
+    other.sync().await.unwrap();
+    other.january()
+}
+
+type Step = fn(&World);
+
+/// Everything you can do, what should be left, and what guests should hear.
+const STEPS: [(&str, Step, &[&str], &[&str]); 12] = [
+    ("add", |w| {
+        let fields = Fields { calendar: Some(w.calendar_id(ME)), title: Some("new".into()), guests: Some(vec!["Ann <ann@x.test>".into()]), ..day(12) };
+        w.store.add_event(&fields, true, NOW).unwrap();
+    }, &["01 New Year", "04 weekly", "05 lunch", "06 review", "07 theirs", "11 weekly", "12 new", "18 weekly", "25 weekly"], &["invited to new"]),
+    ("change", |w| drop(change(w, "review", 6, Which::One, &Fields { title: Some("better".into()), ..day(8) }, true)),
+        &["01 New Year", "04 weekly", "05 lunch", "07 theirs", "08 better", "11 weekly", "18 weekly", "25 weekly"], &["change to better"]),
+    ("change quietly", |w| drop(change(w, "review", 6, Which::One, &title("quiet"), false)),
+        &["01 New Year", "04 weekly", "05 lunch", "06 quiet", "07 theirs", "11 weekly", "18 weekly", "25 weekly"], &[]),
+    ("delete", |w| drop(delete(w, "review", 6, Which::One, true)),
+        &["01 New Year", "04 weekly", "05 lunch", "07 theirs", "11 weekly", "18 weekly", "25 weekly"], &["cancelled review"]),
+    ("move this one", |w| drop(change(w, "weekly", 11, Which::One, &day(13), false)),
+        &["01 New Year", "04 weekly", "05 lunch", "06 review", "07 theirs", "13 weekly", "18 weekly", "25 weekly"], &[]),
+    ("delete this one", |w| drop(delete(w, "weekly", 18, Which::One, false)),
+        &["01 New Year", "04 weekly", "05 lunch", "06 review", "07 theirs", "11 weekly", "25 weekly"], &[]),
+    ("this and following", |w| drop(change(w, "weekly", 18, Which::Following, &Fields { title: Some("later".into()), ..day(19) }, false)),
+        &["01 New Year", "04 weekly", "05 lunch", "06 review", "07 theirs", "11 weekly", "19 later", "26 later"], &[]),
+    ("delete this and following", |w| drop(delete(w, "weekly", 18, Which::Following, false)),
+        &["01 New Year", "04 weekly", "05 lunch", "06 review", "07 theirs", "11 weekly"], &[]),
+    ("move all", |w| drop(change(w, "weekly", 11, Which::All, &day(12), false)),
+        &["01 New Year", "05 lunch", "05 weekly", "06 review", "07 theirs", "12 weekly", "19 weekly", "26 weekly"], &[]),
+    ("delete all", |w| drop(delete(w, "weekly", 11, Which::All, false)),
+        &["01 New Year", "05 lunch", "06 review", "07 theirs"], &[]),
+    ("another calendar and title", |w| drop(change(w, "lunch", 5, Which::One, &Fields { calendar: Some(w.calendar_id(FAMILY)), ..title("picnic") }, false)),
+        &["01 New Year", "04 weekly", "05 picnic", "06 review", "07 theirs", "11 weekly", "18 weekly", "25 weekly"], &[]),
+    ("several, one after the other", |w| {
+        change(w, "weekly", 11, Which::One, &title("odd"), false);
+        change(w, "weekly", 4, Which::All, &title("series"), false);
+        change(w, "lunch", 5, Which::One, &day(9), false);
+        change(w, "lunch", 9, Which::One, &title("late lunch"), false);
+    }, &["01 New Year", "04 series", "06 review", "07 theirs", "09 late lunch", "11 odd", "18 series", "25 series"], &[]),
+];
+
+#[tokio::test]
+async fn everything_shows_at_once_and_reaches_google_after_ten_seconds() {
+    for (what, step, left, emails) in STEPS {
+        let w = ready().await;
+        let before = w.january();
+        step(&w);
+        assert_eq!(w.january(), left, "{what}: shown at once");
+        w.send(LATER - 1).await.0.unwrap();
+        assert!(w.google().writes.is_empty(), "{what}: too early");
+        assert_eq!(at_google(&w).await, before, "{what}");
+        // Reading meanwhile, even from the beginning, must not bring the old version back.
+        w.google().calendar(ME).oldest = usize::MAX;
+        w.sync().await.unwrap();
+        w.google().calendar(ME).oldest = 0;
+        assert_eq!(w.january(), left, "{what}: after reading everything again");
+
+        let (sent, said) = w.send(LATER).await;
+        sent.unwrap();
+        assert!(said.is_empty(), "{what}: {said:?}");
+        assert_eq!(w.january(), left, "{what}: once sent");
+        assert_eq!(at_google(&w).await, left, "{what}: at Google");
+        assert_eq!(w.google().emails, emails, "{what}");
+        assert_eq!(w.store.event_changes_waiting(None).unwrap(), 0);
+        w.sync().await.unwrap();
+        assert_eq!(w.january(), left, "{what}: after reading it back");
+        assert!(w.store.agenda("2027-01-01".parse().unwrap(), "2027-01-31".parse().unwrap(), 0).unwrap().iter().all(|e| !e.waiting), "{what}");
+    }
+}
+
+#[tokio::test]
+async fn a_failure_at_any_request_loses_doubles_and_emails_nothing_wrong() {
+    let all = STEPS.map(|(what, step, left, emails)| async move {
+        for trouble in [Trouble::Before, Trouble::After] {
+            for at in 0..20 {
+                let w = ready().await;
+                step(&w);
+                w.google().trouble = Some((at, trouble));
+                let (first, _) = w.send(LATER).await;
+                if w.google().trouble.take().is_some() {
+                    first.unwrap();
+                    assert!(at > 0);
+                    break;
+                }
+                assert!(first.is_err(), "{what}");
+                assert_eq!(w.january(), left, "{what}: still shown after {trouble:?} at {at}");
+                // Kite may read in between, or not.
+                if at % 2 == 0 {
+                    w.sync().await.unwrap();
+                    assert_eq!(w.january(), left, "{what}: read after {trouble:?} at {at}");
+                }
+                let (second, said) = w.send(LATER).await;
+                second.unwrap();
+                assert!(said.is_empty(), "{what}: {said:?} after {trouble:?} at {at}");
+                assert_eq!(at_google(&w).await, left, "{what}: {trouble:?} at {at}");
+                assert_eq!(w.google().emails, emails, "{what}: {trouble:?} at {at}");
+                w.sync().await.unwrap();
+                assert_eq!(w.january(), left, "{what}: {trouble:?} at {at}");
+            }
+        }
+    });
+    futures_util::future::join_all(all).await;
+}
+
+/// Those of `STEPS` that return what they did, for undo.
+async fn undoing(sent: bool) {
+    type Do = fn(&World) -> Vec<EventChange>;
+    let all: [(&str, Do); 6] = [
+        ("add", |w| w.store.add_event(&Fields { calendar: Some(w.calendar_id(ME)), ..day(12) }, false, NOW).unwrap()),
+        ("change", |w| change(w, "review", 6, Which::One, &Fields { title: Some("x".into()), guests: Some(vec!["cy@x.test".into()]), ..day(8) }, false)),
+        ("this one", |w| change(w, "weekly", 11, Which::One, &day(13), false)),
+        ("following", |w| change(w, "weekly", 18, Which::Following, &title("later"), false)),
+        ("all", |w| change(w, "weekly", 18, Which::All, &day(19), false)),
+        ("calendar", |w| change(w, "lunch", 5, Which::One, &Fields { calendar: Some(w.calendar_id(FAMILY)), ..title("y") }, false)),
+    ];
+    for (what, act) in all {
+        let w = ready().await;
+        let before = w.january();
+        let done = act(&w);
+        assert_ne!(w.january(), before, "{what}");
+        if sent {
+            w.send(LATER).await.0.unwrap();
+        }
+        assert_eq!(w.store.undo_events(&done, LATER).unwrap(), Undone::Yes, "{what}");
+        assert_eq!(w.january(), before, "{what}: undone here");
+        let (result, said) = w.send(LATER).await;
+        result.unwrap();
+        assert!(said.is_empty(), "{what}: {said:?}");
+        assert_eq!(at_google(&w).await, before, "{what}: undone at Google");
+        assert_eq!(w.google().writes.is_empty(), !sent, "{what}");
+        assert!(w.google().emails.is_empty(), "{what}");
+        w.sync().await.unwrap();
+        assert_eq!(w.january(), before, "{what}: read back");
+        let review = w.google().calendar(ME).events["review"].clone();
+        assert!(review["attendees"].as_array().unwrap().iter().any(|g| g["email"] == "ann@x.test"), "{what}: {review}");
+    }
+}
+
+#[tokio::test]
+async fn undo_in_time_means_google_never_hears_of_it() {
+    undoing(false).await;
+}
+
+#[tokio::test]
+async fn undo_after_sending_puts_it_back() {
+    undoing(true).await;
+}
+
+#[tokio::test]
+async fn undo_says_when_it_is_too_late() {
+    let w = ready().await;
+    let told = change(&w, "review", 6, Which::One, &title("told"), true);
+    let gone = delete(&w, "lunch", 5, Which::One, false);
+    let mine = change(&w, "weekly", 4, Which::All, &title("mine"), false);
+    w.send(LATER).await.0.unwrap();
+    w.google().calendar(ME).events.get_mut("weekly").unwrap()["summary"] = "somebody's".into();
+    let again = w.google().calendar(ME).events["weekly"].clone();
+    w.google().calendar(ME).put("weekly", again);
+    w.sync().await.unwrap();
+    for (changes, says) in [(told, "guests"), (gone, "deleted"), (mine, "changed since")] {
+        let Undone::TooLate(why) = w.store.undo_events(&changes, LATER).unwrap() else { panic!("{says}") };
+        assert!(why.contains(says), "{why}");
+    }
+    assert_eq!(w.store.event_changes_waiting(None).unwrap(), 0);
+}
+
+/// Somebody else changes an event in Google Calendar.
+fn elsewhere(w: &World, id: &str, etag: &str, fields: Value) {
+    let mut g = w.google();
+    let mut event = g.calendar(ME).events[id].clone();
+    event.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+    event["etag"] = etag.into();
+    g.calendar(ME).put(id, event);
+}
+
+#[tokio::test]
+async fn changes_to_different_things_are_both_kept() {
+    for read_first in [false, true] {
+        let w = ready().await;
+        change(&w, "review", 6, Which::One, &Fields { guests: Some(vec!["ann@x.test".into(), "cy@x.test".into()]), ..title("mine") }, false);
+        let mut answered = guests();
+        answered[1]["responseStatus"] = "accepted".into();
+        elsewhere(&w, "review", "z", json!({"location": "Room 4", "attendees": answered}));
+        if read_first {
+            w.sync().await.unwrap();
+        }
+        let (result, said) = w.send(LATER).await;
+        result.unwrap();
+        assert!(said.is_empty(), "{said:?}");
+        let event = w.google().calendar(ME).events["review"].clone();
+        assert_eq!((event["summary"].as_str(), event["location"].as_str()), (Some("mine"), Some("Room 4")));
+        assert_eq!(event["attendees"].as_array().unwrap().len(), 3);
+        assert_eq!(event["attendees"][1]["responseStatus"], "accepted", "Ann's answer isn't lost: {event}");
+    }
+}
+
+#[tokio::test]
+async fn changes_to_the_same_thing_are_for_you_to_choose() {
+    for (mine, left) in [(true, "05 mine"), (false, "05 theirs too")] {
+        let w = ready().await;
+        change(&w, "lunch", 5, Which::One, &title("mine"), false);
+        elsewhere(&w, "lunch", "z", json!({"summary": "theirs too"}));
+        let (result, said) = w.send(LATER).await;
+        result.unwrap();
+        assert_eq!(said, ["conflict"]);
+        assert!(w.january().contains(&"05 theirs too".to_string()), "theirs is shown until you choose");
+        let conflict = w.store.event_conflicts().unwrap().remove(0);
+        assert_eq!(conflict.fields, [("Title", "mine".to_string(), "theirs too".to_string())]);
+        assert!(w.google().writes.is_empty());
+        // It is still there after a restart, and nothing goes out by itself.
+        w.send(LATER * 2).await.0.unwrap();
+        assert_eq!(w.store.event_conflicts().unwrap().len(), 1);
+
+        w.store.resolve_conflict(conflict.id, mine).unwrap();
+        w.send(LATER).await.0.unwrap();
+        assert!(w.store.event_conflicts().unwrap().is_empty());
+        assert!(w.january().contains(&left.to_string()), "{:?}", w.january());
+        assert_eq!(at_google(&w).await, w.january());
+    }
+}
+
+#[tokio::test]
+async fn deleting_something_that_changed_asks_first() {
+    let w = ready().await;
+    delete(&w, "lunch", 5, Which::One, false);
+    elsewhere(&w, "lunch", "z", json!({"start": {"date": "2027-01-15"}, "end": {"date": "2027-01-16"}}));
+    assert_eq!(w.send(LATER).await.1, ["conflict"]);
+    let conflict = w.store.event_conflicts().unwrap().remove(0);
+    assert!(conflict.deleted && w.january().contains(&"15 lunch".to_string()));
+    w.store.resolve_conflict(conflict.id, true).unwrap();
+    w.send(LATER).await.0.unwrap();
+    assert!(!at_google(&w).await.iter().any(|e| e.contains("lunch")));
+}
+
+#[tokio::test]
+async fn a_split_that_cannot_be_finished_leaves_no_doubles() {
+    // Somebody ends the series earlier while Kite splits it, and you keep their version.
+    let w = ready().await;
+    change(&w, "weekly", 18, Which::Following, &title("later"), false);
+    elsewhere(&w, "weekly", "z", json!({"recurrence": ["RRULE:FREQ=WEEKLY;COUNT=2"]}));
+    assert_eq!(w.send(LATER).await.1, ["conflict"]);
+    let id = w.store.event_conflicts().unwrap().remove(0).id;
+    w.store.resolve_conflict(id, false).unwrap();
+    w.send(LATER).await.0.unwrap();
+    let left = ["01 New Year", "04 weekly", "05 lunch", "06 review", "07 theirs", "11 weekly"];
+    assert_eq!(at_google(&w).await, left);
+    assert_eq!(w.january(), left);
+
+    // Or deletes it.
+    let w = ready().await;
+    change(&w, "weekly", 18, Which::Following, &title("later"), false);
+    w.google().calendar(ME).delete("weekly");
+    let (result, said) = w.send(LATER).await;
+    result.unwrap();
+    assert!(said[0].contains("deleted"), "{said:?}");
+    assert_eq!(at_google(&w).await, ["01 New Year", "05 lunch", "06 review", "07 theirs"]);
+    assert_eq!(w.january(), at_google(&w).await);
+}
+
+#[tokio::test]
+async fn dates_changed_earlier_go_with_the_part_they_belong_to() {
+    for following in ["delete", "change"] {
+        let w = ready().await;
+        change(&w, "weekly", 11, Which::One, &title("early"), false);
+        change(&w, "weekly", 25, Which::One, &day(26), false);
+        w.send(LATER).await.0.unwrap();
+        assert!(w.january().contains(&"26 weekly".to_string()));
+        let left: &[&str] = if following == "delete" {
+            delete(&w, "weekly", 18, Which::Following, false);
+            &["01 New Year", "04 weekly", "05 lunch", "06 review", "07 theirs", "11 early"]
+        } else {
+            change(&w, "weekly", 18, Which::Following, &title("later"), false);
+            &["01 New Year", "04 weekly", "05 lunch", "06 review", "07 theirs", "11 early", "18 later", "25 later"]
+        };
+        assert_eq!(w.january(), left, "{following}: at once");
+        w.send(LATER).await.0.unwrap();
+        assert_eq!(w.january(), left, "{following}: once sent");
+    }
+}
+
+#[tokio::test]
+async fn what_google_refuses_is_put_back_and_explained() {
+    for (what, step, ..) in STEPS {
+        let w = ready().await;
+        let before = w.january();
+        step(&w);
+        for name in [ME, FAMILY] {
+            w.google().calendar(name).access = "reader";
+        }
+        let (result, said) = w.send(LATER).await;
+        result.unwrap();
+        assert!(said.iter().all(|s| s.contains("refused")) && !said.is_empty(), "{what}: {said:?}");
+        assert_eq!(w.january(), before, "{what}");
+        assert_eq!(w.store.event_changes_waiting(None).unwrap(), 0, "{what}");
+        let activity = format!("{:?}", w.store.activity(20).unwrap());
+        assert!(activity.contains("refused"), "{activity}");
+        for secret in ["better", "review", "lunch", "ann@", "picnic", "weekly"] {
+            assert!(!activity.contains(secret), "{what}: the activity list says {secret}: {activity}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_event_deleted_elsewhere_stays_deleted() {
+    let w = ready().await;
+    change(&w, "lunch", 5, Which::One, &title("mine"), false);
+    delete(&w, "review", 6, Which::One, false);
+    w.google().calendar(ME).delete("lunch");
+    w.google().calendar(ME).delete("review");
+    let (result, said) = w.send(LATER).await;
+    result.unwrap();
+    assert_eq!(said.len(), 1, "deleting something that is gone needs no words: {said:?}");
+    assert_eq!(w.january(), at_google(&w).await);
+    assert!(w.google().writes.is_empty());
+}
+
+#[tokio::test]
+async fn what_you_may_not_change_says_so() {
+    let w = ready().await;
+    let says = |result: kite_core::Result<Vec<EventChange>>, words: &str| match result {
+        Err(Error::Unusable(why)) => assert!(why.contains(words), "{why}"),
+        other => panic!("{words}: {other:?}"),
+    };
+    let (id, key) = w.find("New Year", 1);
+    says(w.store.change_event(id, &key, Which::One, &title("x"), false, NOW), "only look");
+    says(w.store.delete_event(id, &key, Which::One, false, NOW), "only look");
+    says(w.store.add_event(&Fields { calendar: Some(w.calendar_id("holidays")), ..day(2) }, false, NOW), "only look");
+    let (id, key) = w.find("theirs", 7);
+    says(w.store.change_event(id, &key, Which::One, &title("x"), false, NOW), "person who made");
+    assert_eq!(w.store.event_form(id, &key).unwrap().owner.as_deref(), Some("Bo"));
+    let (id, key) = w.find("lunch", 5);
+    says(w.store.change_event(id, &key, Which::One, &Fields { guests: Some(vec!["nobody".into()]), ..title("x") }, false, NOW), "email address");
+    says(w.store.change_event(id, &key, Which::One, &Fields { start: Some("2027-01-09".into()), end: Some("2027-01-09".into()), ..title("x") }, false, NOW), "end after");
+    assert_eq!(w.store.event_changes_waiting(None).unwrap(), 0);
+    assert!(w.store.change_event(id, &key, Which::One, &title("lunch"), false, NOW).unwrap().is_empty(), "nothing is different");
+}
+
+#[tokio::test]
+async fn hidden_guests_are_never_removed() {
+    let w = World::new(|s| {
+        some(s);
+        let event = s.calendar(ME).events.get_mut("review").unwrap();
+        event["attendeesOmitted"] = true.into();
+    }).await;
+    w.sync().await.unwrap();
+    let (id, key) = w.find("review", 6);
+    assert!(matches!(w.store.change_event(id, &key, Which::One, &Fields { guests: Some(vec![]), ..Fields::default() }, false, NOW), Err(Error::Unusable(_))));
+    w.store.change_event(id, &key, Which::One, &title("fine"), false, NOW).unwrap();
+    w.send(LATER).await.0.unwrap();
+    assert_eq!(w.google().calendar(ME).events["review"]["attendees"], guests());
+}
+
+#[tokio::test]
+async fn removing_the_account_or_quitting_leaves_nothing_behind() {
+    let w = ready().await;
+    change(&w, "lunch", 5, Which::One, &title("mine"), false);
+    assert_eq!(w.store.next_event_change_at(w.account).unwrap(), Some(LATER));
+    w.store.send_events_now().unwrap();
+    w.send(NOW).await.0.unwrap();
+    assert!(at_google(&w).await.contains(&"05 mine".to_string()), "quitting sends it without the wait");
+    change(&w, "mine", 5, Which::One, &title("again"), false);
+    w.store.remove_account(w.account).unwrap();
+    assert_eq!(w.store.event_changes_waiting(None).unwrap(), 0);
+}

@@ -129,6 +129,7 @@ fn save_and_quit(handle: &AppHandle) {
 /// Quitting again doesn't wait for this.
 pub async fn send_rest(handle: &AppHandle) -> Answer<()> {
     let app = handle.state::<App>();
+    send_events(handle).await;
     let waiting = app.store.send_all_now(crate::act::now()).map_err(text)?;
     if waiting.is_empty() {
         return Ok(());
@@ -151,6 +152,22 @@ pub async fn send_rest(handle: &AppHandle) -> Answer<()> {
         }
     }
     Err("Your email hasn't gone out yet, so Kite stayed open. Check your connection, or quit again to quit anyway.".into())
+}
+
+/// Changes to events go out as well. They are kept if they can't, so they never hold Kite open for long.
+async fn send_events(handle: &AppHandle) {
+    let app = handle.state::<App>();
+    let left = || app.store.event_changes_waiting(None).unwrap_or(0) > 0;
+    if !left() || app.store.send_events_now().is_err() {
+        return;
+    }
+    app.wake_event_senders();
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        if !left() {
+            return;
+        }
+    }
 }
 
 /// The answer to the warning.

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { addMonths, bars, blocks, heading, move, range, times, touches, type Showing } from "./calendar-layout";
 
 const event = (title: string, start: string, end: string): Showing =>
-  ({ id: 1, key: "", calendars: [1], title, start, end, allDay: start.length === 10, place: "", answer: "", repeats: false, unsure: false, past: false });
+  ({ id: 1, key: "", calendars: [1], title, start, end, allDay: start.length === 10, place: "", answer: "", repeats: false, unsure: false, past: false, yours: true, waiting: false });
 const at = (title: string, from: string, to: string) => event(title, `2026-12-29T${from}`, `2026-12-29T${to}`);
 
 test("views cover whole weeks, whichever day they start on", () => {

@@ -18,6 +18,9 @@ pub struct AccountHealth {
     counts: Counts,
     /// `None` if its calendar isn't connected.
     calendar: Option<Status>,
+    /// Changes to events that Google hasn't received.
+    #[serde(rename = "eventChanges")]
+    event_changes: i64,
 }
 
 #[derive(Serialize)]
@@ -42,6 +45,7 @@ pub fn overview(app: State<App>) -> Answer<Overview> {
             status: app.status.lock().unwrap().get(&a.id).cloned(),
             checked: app.checked.lock().unwrap().get(&a.id).copied(),
             counts: app.store.counts(a.id).map_err(text)?,
+            event_changes: app.store.event_changes_waiting(Some(a.id)).map_err(text)?,
             calendar: app.calendar_status.lock().unwrap().get(&a.id).cloned(),
             id: a.id,
             email: a.email,

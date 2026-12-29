@@ -24,6 +24,9 @@ pub enum Error {
     /// Google no longer knows what changed since the last look, so everything has to be read again.
     #[error("Google has forgotten where Kite had read up to.")]
     Forgotten,
+    /// Somebody changed it since Kite last looked.
+    #[error("It was changed by someone else meanwhile.")]
+    Changed,
     #[error("Kite wasn't given permission for this. Sign in again and leave every box ticked.")]
     NotAllowed,
     #[error("The Google Calendar API is turned off for this Google Cloud project. Turn it on at console.cloud.google.com, then wait a few minutes.")]

@@ -3,6 +3,7 @@
 use crate::app::{load, text, Answer, App};
 use kite_core::actions::{Action, Edit, Target};
 use kite_core::compose::{self, Attached, Content, Kind, LocalDraft, Source};
+use kite_core::event_changes::{self, EventChange};
 use kite_core::email_html::{clean_outgoing, preview_page, print_page, IMAGE_SCHEME};
 use kite_core::store::{Sender, MUTED};
 use kite_core::timers::TimerBefore;
@@ -22,6 +23,7 @@ pub enum Undo {
     /// A snooze or reminder that was set or removed.
     Timers { edits: Vec<Edit>, timers: Vec<TimerBefore>, what: String },
     Discard { account: i64, content: Box<Content> },
+    Event { changes: Vec<EventChange>, what: String },
 }
 
 #[derive(Serialize)]
@@ -105,6 +107,15 @@ pub fn undo(handle: AppHandle, app: State<App>) -> Answer<Option<Undone>> {
         Undo::Discard { account, content } => {
             let id = app.store.new_draft(account, &content, now()).map_err(text)?;
             Undone { what: "Draft restored.".into(), draft: Some(id) }
+        }
+        Undo::Event { changes, what } => {
+            let what = match app.store.undo_events(&changes, now()).map_err(text)? {
+                event_changes::Undone::Yes => format!("Undone: {what}"),
+                event_changes::Undone::TooLate(why) => why.into(),
+            };
+            app.wake_event_senders();
+            let _ = handle.emit("calendar-changed", ());
+            return Ok(Some(Undone { what, draft: None }));
         }
     };
     changed(&handle);

@@ -113,6 +113,7 @@ fn main() {
                 later::snippets, later::save_snippet, later::delete_snippet, later::quit,
                 writing::write, writing::name_window, writing::written, writing::put_away,
                 agenda::calendars, agenda::show_calendar, agenda::agenda, agenda::busy_days, agenda::event_details, agenda::week_start, agenda::set_week_start, agenda::calendar_accounts, agenda::connect_calendar,
+                agenda::event_form, agenda::add_event, agenda::change_event, agenda::delete_event, agenda::event_conflicts, agenda::resolve_conflict,
                 health::overview, health::startup_note, health::back_up, health::retry_downloads, health::remove_account, $($extra),*
             ]
         };

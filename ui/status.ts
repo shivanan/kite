@@ -8,6 +8,7 @@ interface Health {
   status: Account["status"];
   checked: number | null;
   calendar: Account["status"];
+  eventChanges: number;
   counts: { messages: number; downloading: number; failed: number; changes: number; drafts: number; scheduled: number; snoozed: number };
 }
 
@@ -74,7 +75,7 @@ function calendarState(status: Account["status"]) {
   }
 }
 
-function detail({ counts: c, calendar }: Health) {
+function detail({ counts: c, calendar, eventChanges }: Health) {
   return [
     `${some(c.messages, "email")} on this computer`,
     c.changes && `${some(c.changes, "action")} waiting for Gmail`,
@@ -82,6 +83,7 @@ function detail({ counts: c, calendar }: Health) {
     c.snoozed && `${c.snoozed} snoozed`,
     c.failed && `${c.failed} could not be downloaded`,
     calendarState(calendar),
+    eventChanges && `${some(eventChanges, "change")} waiting for Google Calendar`,
   ].filter(Boolean).join(" · ");
 }
 
@@ -109,13 +111,14 @@ export async function showStatus(beforeRemoving: () => Promise<unknown>, removed
     await draw();
   }
 
-  async function remove({ id, email, counts: c }: Health) {
+  async function remove({ id, email, counts: c, eventChanges }: Health) {
     const losses = [
       `Remove ${email} from Kite? This deletes its mail and its login from this computer. Gmail keeps everything. You would have to sign in again to add it back.`,
       c.drafts - c.scheduled > 0 && `${some(c.drafts - c.scheduled, "unsent draft")} will be deleted.`,
       c.scheduled > 0 && `${some(c.scheduled, "scheduled email")} will not be sent. Look for it in Gmail's drafts.`,
       c.snoozed > 0 && `${some(c.snoozed, "snoozed conversation")} will not come back by itself. Look under the label Kite/Snoozed in Gmail.`,
       c.changes > 0 && `${some(c.changes, "action")} that Gmail hasn't received yet will be lost.`,
+      eventChanges > 0 && `${some(eventChanges, "change")} to your calendar that Google hasn't received yet will be lost.`,
     ];
     if (!(await confirm(losses.filter(Boolean).join("\n\n"), "Remove"))) return;
     await attempt(`Removing ${email}…`, async () => {

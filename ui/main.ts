@@ -1162,6 +1162,7 @@ await onKey(reader, (chord) => {
   if (document.querySelector("dialog[open]")) return false;
   const focus = document.activeElement;
   if (calendar.isOpen) {
+    if (calendar.isTyping) return false;
     if (focus instanceof HTMLButtonElement && (chord === "enter" || chord === "space")) return false;
     return shortcuts.press("calendar", chord);
   }

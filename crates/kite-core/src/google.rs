@@ -101,6 +101,7 @@ fn api_error(status: u16, body: &serde_json::Value) -> Error {
     match (status, reason) {
         (401, _) => Error::Unauthorized,
         (410, _) => Error::Forgotten,
+        (412, _) => Error::Changed,
         (404, _) => Error::NotFound,
         (429, _) | (403, "rateLimitExceeded" | "userRateLimitExceeded" | "quotaExceeded") => Error::RateLimited,
         (403, "domainPolicy") => Error::BlockedByAdmin,

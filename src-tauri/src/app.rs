@@ -3,6 +3,7 @@
 use kite_core::attachments::{self, Listed};
 use kite_core::email_html::{self, counts, has_remote_images, is_image, thread_page, View};
 use kite_core::calendar_sync::{self, CalendarSyncer};
+use kite_core::event_sender::{self, EventSender};
 use kite_core::gmail::{Gmail, API};
 use kite_core::google_calendar::{self, GoogleCalendar};
 use kite_core::oauth::{self, OAuthClient};
@@ -55,7 +56,11 @@ pub struct App {
     pub symbols: HashMap<&'static str, String>,
 }
 
-type RunningCalendar = (Arc<Control>, tauri::async_runtime::JoinHandle<()>);
+struct RunningCalendar {
+    control: Arc<Control>,
+    sender_wake: Arc<Notify>,
+    tasks: [tauri::async_runtime::JoinHandle<()>; 2],
+}
 
 struct Running {
     syncer: Syncer,
@@ -99,9 +104,14 @@ impl App {
         self.running.lock().unwrap().values().for_each(|r| r.outbox_wake.notify_one());
     }
 
+    /// Something is waiting to go to Google Calendar.
+    pub fn wake_event_senders(&self) {
+        self.calendars.lock().unwrap().values().for_each(|c| c.sender_wake.notify_one());
+    }
+
     pub fn wake_syncs(&self) {
         self.running.lock().unwrap().values().for_each(|r| r.control.wake.notify_one());
-        self.calendars.lock().unwrap().values().for_each(|(control, _)| control.wake.notify_one());
+        self.calendars.lock().unwrap().values().for_each(|c| c.control.wake.notify_one());
     }
 
     /// Checks for mail more often while the window is in front.
@@ -114,10 +124,11 @@ impl App {
                 r.outbox_wake.notify_one();
             }
         }
-        for (control, _) in self.calendars.lock().unwrap().values() {
-            control.in_use.store(in_use, Ordering::Relaxed);
+        for c in self.calendars.lock().unwrap().values() {
+            c.control.in_use.store(in_use, Ordering::Relaxed);
             if in_use {
-                control.wake.notify_one();
+                c.control.wake.notify_one();
+                c.sender_wake.notify_one();
             }
         }
     }
@@ -215,15 +226,31 @@ impl App {
         let control = Arc::new(Control::default());
         control.in_use.store(self.in_use.load(Ordering::Relaxed), Ordering::Relaxed);
         let (id, reporter) = (account.id, handle.clone());
-        let syncer = CalendarSyncer::new(self.store.clone(), id, google);
+        let syncer = CalendarSyncer::new(self.store.clone(), id, google.clone());
         let task = tauri::async_runtime::spawn(syncer.run(control.clone(), move |event| match event {
             calendar_sync::Event::Status(status) => reporter.state::<App>().set_calendar_status(&reporter, id, status),
             calendar_sync::Event::Changed => {
                 let _ = reporter.emit("calendar-changed", ());
             }
         }));
-        if let Some((_, old)) = self.calendars.lock().unwrap().insert(id, (control, task)) {
-            old.abort();
+        let sender_wake = Arc::new(Notify::new());
+        let (reporter, sync) = (handle.clone(), control.clone());
+        let sender = EventSender::new(self.store.clone(), id, google).run(sender_wake.clone(), now, move |event| {
+            let notice = match event {
+                event_sender::Event::Delivered => {
+                    sync.wake.notify_one();
+                    let _ = reporter.emit("calendar-changed", ());
+                    return;
+                }
+                event_sender::Event::Problem(problem) => problem,
+                event_sender::Event::Conflict => "Somebody else changed an event that you changed too. Open your calendar to choose.".into(),
+                event_sender::Event::Waiting(reason) => format!("Your changes are saved here and will reach Google Calendar later. {reason}"),
+            };
+            let _ = reporter.emit("notice", notice);
+        });
+        let tasks = [task, tauri::async_runtime::spawn(sender)];
+        if let Some(old) = self.calendars.lock().unwrap().insert(id, RunningCalendar { control, sender_wake, tasks }) {
+            old.tasks.iter().for_each(|t| t.abort());
         }
     }
 
@@ -235,7 +262,7 @@ impl App {
             let _ = task.await;
         }
         let calendar = self.calendars.lock().unwrap().remove(&account);
-        if let Some((_, task)) = calendar {
+        for task in calendar.into_iter().flat_map(|c| c.tasks) {
             task.abort();
             let _ = task.await;
         }
@@ -277,6 +304,9 @@ pub fn pretend(handle: AppHandle) {
             match store.run_timers(account.id, now()) {
                 Ok(count) if count > 0 => returned(&handle, count),
                 _ => {}
+            }
+            if store.pretend_calendar(account.id, now()).is_ok_and(|any| any) {
+                let _ = handle.emit("calendar-changed", ());
             }
         }
         if store.pretend_to_deliver(now()).is_ok_and(|sent| sent > 0) {

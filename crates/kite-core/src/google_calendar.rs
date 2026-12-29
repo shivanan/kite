@@ -12,6 +12,8 @@ pub const API: &str = "https://www.googleapis.com/calendar/v3";
 
 /// Google hands out at most 2,500 at a time. Fewer keeps each save short.
 const PAGE: u32 = 1000;
+/// What a change costs of the allowance, at most.
+const WRITE: u32 = 3;
 
 #[derive(Clone)]
 pub struct GoogleCalendar(Google);
@@ -82,6 +84,56 @@ impl GoogleCalendar {
             request = request.query(&[("pageToken", page)]);
         }
         self.0.call(1, request).await
+    }
+
+    fn event_url(&self, calendar: &str, event: &str) -> String {
+        self.0.url(&format!("calendars/{}/events/{}", name(calendar), name(event)))
+    }
+
+    pub async fn event(&self, calendar: &str, event: &str) -> Result<Value> {
+        self.0.call(1, self.0.http.get(self.event_url(calendar, event))).await
+    }
+
+    /// `event` has its ID already. If Google knows it, the answer is 409 and nothing happens.
+    pub async fn add(&self, calendar: &str, event: &Value, notify: bool) -> Result<Value> {
+        let mut request = self.0.http.post(self.0.url(&format!("calendars/{}/events", name(calendar)))).query(&told(notify)).json(event);
+        // Google drops these from a copy unless it is asked to keep them.
+        if !event["conferenceData"].is_null() {
+            request = request.query(&[("conferenceDataVersion", "1")]);
+        }
+        if !event["attachments"].is_null() {
+            request = request.query(&[("supportsAttachments", "true")]);
+        }
+        self.0.call(WRITE, request).await
+    }
+
+    /// Changes only the fields in `fields`, and only if the event is still the version called `etag`.
+    pub async fn change(&self, calendar: &str, event: &str, fields: &Value, etag: Option<&str>, notify: bool) -> Result<Value> {
+        let request = self.0.http.patch(self.event_url(calendar, event)).query(&told(notify)).json(fields);
+        self.0.call(WRITE, if_still(request, etag)).await
+    }
+
+    pub async fn delete(&self, calendar: &str, event: &str, etag: Option<&str>, notify: bool) -> Result<()> {
+        let request = self.0.http.delete(self.event_url(calendar, event)).query(&told(notify));
+        self.0.request(WRITE, if_still(request, etag)).await.map(|_| ())
+    }
+
+    pub async fn move_to(&self, calendar: &str, event: &str, to: &str, notify: bool) -> Result<Value> {
+        // Google wants a length, even of nothing.
+        let request = self.0.http.post(format!("{}/move", self.event_url(calendar, event))).query(&[("destination", to)]).query(&told(notify)).header("Content-Length", 0);
+        self.0.call(WRITE, request).await
+    }
+}
+
+/// Always said, because Google's own choice could be to email everyone.
+fn told(notify: bool) -> [(&'static str, &'static str); 1] {
+    [("sendUpdates", if notify { "all" } else { "none" })]
+}
+
+fn if_still(request: reqwest::RequestBuilder, etag: Option<&str>) -> reqwest::RequestBuilder {
+    match etag {
+        Some(etag) => request.header("If-Match", etag),
+        None => request,
     }
 }
 

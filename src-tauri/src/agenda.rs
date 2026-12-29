@@ -1,8 +1,9 @@
 //! Commands for the calendar screen.
 
-use crate::act::now;
+use crate::act::{now, Undo};
 use crate::app::{text, Answer, App};
 use kite_core::agenda::{Calendar, Details, Showing};
+use kite_core::event_changes::{Conflict, EventChange, Fields, Form, Which};
 use kite_core::google_calendar::{GoogleCalendar, API};
 use kite_core::sync::Status;
 use kite_core::{keychain, logins, oauth, Error};
@@ -49,6 +50,58 @@ pub fn week_start(app: State<App>) -> Answer<Option<u8>> {
 #[tauri::command(async)]
 pub fn set_week_start(app: State<App>, day: u8) -> Answer<()> {
     app.store.set_setting("week_start", &(day % 7).to_string()).map_err(text)
+}
+
+// Changing events
+
+/// An event to edit, with who it belongs to if that isn't you.
+#[tauri::command(async)]
+pub fn event_form(app: State<App>, id: i64, key: String) -> Answer<Form> {
+    app.store.event_form(id, &key).map_err(text)
+}
+
+/// Returns whether anything was different.
+fn changed(handle: &AppHandle, app: &App, changes: Vec<EventChange>, what: &str) -> bool {
+    if changes.is_empty() {
+        return false;
+    }
+    app.undo.lock().unwrap().push(Undo::Event { changes, what: what.into() });
+    app.wake_event_senders();
+    let _ = handle.emit("calendar-changed", ());
+    true
+}
+
+/// `notify` is whether Google emails the guests, which is always for you to say.
+#[tauri::command(async)]
+pub fn add_event(handle: AppHandle, app: State<App>, fields: Fields, notify: bool) -> Answer<bool> {
+    let changes = app.store.add_event(&fields, notify, now()).map_err(text)?;
+    Ok(changed(&handle, &app, changes, "add the event"))
+}
+
+#[tauri::command(async)]
+pub fn change_event(handle: AppHandle, app: State<App>, id: i64, key: String, which: Which, fields: Fields, notify: bool) -> Answer<bool> {
+    let changes = app.store.change_event(id, &key, which, &fields, notify, now()).map_err(text)?;
+    Ok(changed(&handle, &app, changes, "change the event"))
+}
+
+#[tauri::command(async)]
+pub fn delete_event(handle: AppHandle, app: State<App>, id: i64, key: String, which: Which, notify: bool) -> Answer<bool> {
+    let changes = app.store.delete_event(id, &key, which, notify, now()).map_err(text)?;
+    Ok(changed(&handle, &app, changes, "delete the event"))
+}
+
+/// Events that you and somebody else changed, for you to choose.
+#[tauri::command(async)]
+pub fn event_conflicts(app: State<App>) -> Answer<Vec<Conflict>> {
+    app.store.event_conflicts().map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn resolve_conflict(handle: AppHandle, app: State<App>, id: i64, mine: bool) -> Answer<()> {
+    app.store.resolve_conflict(id, mine).map_err(text)?;
+    app.wake_event_senders();
+    let _ = handle.emit("calendar-changed", ());
+    Ok(())
 }
 
 #[derive(Serialize)]

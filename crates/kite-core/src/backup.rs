@@ -114,7 +114,7 @@ pub fn open(folder: &Path) -> Result<(Store, Option<String>)> {
     std::fs::remove_file(&marker)?;
     let what = match restored {
         Some((_, at)) => format!(
-            "Kite's mail file was damaged, so it was replaced. Drafts, snoozes and snippets are back from {}. Scheduled emails are drafts again, so check each one. Your mail is downloading again.",
+            "Kite's mail file was damaged, so it was replaced. Drafts, snoozes and snippets are back from {}. Scheduled emails are drafts again, so check each one. Your mail is downloading again. If you use the calendar, connect it again. Changes to events that hadn't reached Google are gone.",
             when(at)),
         None => "Kite's mail file was damaged, so it was replaced. There was no backup. Connect your accounts to download your mail again.".into(),
     };
@@ -208,7 +208,7 @@ impl Store {
             ] {
                 tx.execute(&sql, [account])?;
             }
-            for table in ["messages", "thread_labels", "threads", "queue", "labels", "changes", "drafts", "aliases", "timers", "leftovers", "log", "calendars"] {
+            for table in ["messages", "thread_labels", "threads", "queue", "labels", "changes", "drafts", "aliases", "timers", "leftovers", "log", "calendars", "event_changes"] {
                 tx.execute(&format!("DELETE FROM {table} WHERE account_id=?"), [account])?;
             }
             tx.execute("DELETE FROM accounts WHERE id=?", [account])?;

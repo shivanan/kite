@@ -9,6 +9,7 @@
 //! Times leave here as the clock on the wall in your own time zone, so the screen never has to do sums with them.
 
 use crate::calendar::{self, Event, Guest, Moment};
+use crate::event_changes::{self, is_moving, is_waiting, set_google};
 use crate::links::{meeting_in, Link};
 use crate::people::label_tone;
 use crate::repeats::Rule;
@@ -17,7 +18,7 @@ use crate::{Error, Result};
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -104,6 +105,10 @@ pub struct Showing {
     /// Kite can't work out its other dates.
     pub unsure: bool,
     pub past: bool,
+    /// You may change it.
+    pub yours: bool,
+    /// Something you did to it hasn't reached Google.
+    pub waiting: bool,
 }
 
 /// What opens when you click an event.
@@ -117,53 +122,57 @@ pub struct Details {
     pub url: Option<String>,
     pub yours: bool,
     pub unsure: bool,
+    /// Something you did to it hasn't reached Google.
+    pub waiting: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct When {
-    date: Option<String>,
-    date_time: Option<String>,
-    time_zone: Option<String>,
+pub(crate) struct When {
+    pub(crate) date: Option<String>,
+    pub(crate) date_time: Option<String>,
+    pub(crate) time_zone: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Person {
-    email: String,
-    display_name: String,
+pub(crate) struct Person {
+    pub(crate) email: String,
+    pub(crate) display_name: String,
     #[serde(rename = "self")]
-    me: bool,
-    resource: bool,
-    response_status: String,
+    pub(crate) me: bool,
+    pub(crate) resource: bool,
+    pub(crate) response_status: String,
 }
 
 /// The parts of Google's description that Kite uses.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Body {
-    id: String,
-    status: String,
-    summary: String,
-    description: String,
-    location: String,
-    start: When,
-    end: When,
-    recurrence: Vec<String>,
-    recurring_event_id: Option<String>,
-    original_start_time: Option<When>,
+pub(crate) struct Body {
+    pub(crate) id: String,
+    pub(crate) status: String,
+    pub(crate) summary: String,
+    pub(crate) description: String,
+    pub(crate) location: String,
+    pub(crate) start: When,
+    pub(crate) end: When,
+    pub(crate) recurrence: Vec<String>,
+    pub(crate) recurring_event_id: Option<String>,
+    pub(crate) original_start_time: Option<When>,
     #[serde(rename = "iCalUID")]
-    uid: String,
-    attendees: Vec<Person>,
-    organizer: Person,
-    hangout_link: Option<String>,
-    html_link: Option<String>,
-    event_type: String,
+    pub(crate) uid: String,
+    pub(crate) attendees: Vec<Person>,
+    pub(crate) organizer: Person,
+    pub(crate) hangout_link: Option<String>,
+    pub(crate) html_link: Option<String>,
+    pub(crate) event_type: String,
+    #[serde(rename = "guestsCanModify")]
+    pub(crate) guests_can_modify: bool,
 }
 
 impl When {
     /// In the time zone it was made in, which decides when it repeats.
-    fn moment(&self, zone: &TimeZone) -> Option<Moment> {
+    pub(crate) fn moment(&self, zone: &TimeZone) -> Option<Moment> {
         if let Some(day) = &self.date {
             return Some(Moment::Day(day.parse().ok()?));
         }
@@ -178,14 +187,14 @@ impl When {
 }
 
 /// Names one date of a repeating event, however its time is written.
-fn key(at: &Moment) -> String {
+pub(crate) fn key(at: &Moment) -> String {
     match at {
         Moment::Day(day) => day.to_string(),
         Moment::At(at, _) => at.timestamp().as_millisecond().to_string(),
     }
 }
 
-fn day_of(at: &Moment) -> Date {
+pub(crate) fn day_of(at: &Moment) -> Date {
     match at {
         Moment::Day(day) => *day,
         Moment::At(at, _) => at.date(),
@@ -213,17 +222,17 @@ struct Series {
     unsure: bool,
 }
 
-struct Span {
-    start: Moment,
-    end: Moment,
+pub(crate) struct Span {
+    pub(crate) start: Moment,
+    pub(crate) end: Moment,
 }
 
 impl Body {
-    fn read(json: &str) -> Option<Self> {
+    pub(crate) fn read(json: &str) -> Option<Self> {
         serde_json::from_str(json).ok()
     }
 
-    fn span(&self, zone: &TimeZone) -> Option<Span> {
+    pub(crate) fn span(&self, zone: &TimeZone) -> Option<Span> {
         let start = self.start.moment(zone)?;
         let end = match (&start, self.end.moment(zone)) {
             (Moment::Day(first), Some(Moment::Day(last))) if last > *first => Moment::Day(last),
@@ -339,7 +348,7 @@ impl Series {
 }
 
 /// The end of an event that starts at `start` and is as long as another.
-fn after(start: &Moment, like: &Span) -> Option<Moment> {
+pub(crate) fn after(start: &Moment, like: &Span) -> Option<Moment> {
     Some(match (start, &like.start, &like.end) {
         (Moment::Day(day), Moment::Day(a), Moment::Day(b)) => Moment::Day(day.checked_add(a.until(*b).ok()?).ok()?),
         (Moment::At(at, _), Moment::At(a, _), Moment::At(b, _)) => Moment::At(at.checked_add(b.timestamp().duration_since(a.timestamp())).ok()?, String::new()),
@@ -360,10 +369,47 @@ struct Row {
     google_id: String,
     body: Body,
     unsure: bool,
+    yours: bool,
+    waiting: bool,
 }
 
-fn zone_named(name: Option<String>) -> TimeZone {
+pub(crate) fn zone_named(name: Option<String>) -> TimeZone {
     name.and_then(|z| TimeZone::get(&z).ok()).unwrap_or_else(TimeZone::system)
+}
+
+/// Stores one event with its times worked out. `google` is what Google has, if that is something else. Returns `false` if it has no time Kite can read.
+pub(crate) fn write_event(tx: &Transaction, calendar: i64, event: &Value, google: Option<&str>) -> Result<bool> {
+    let json = event.to_string();
+    let zone = zone_named(tx.prepare_cached("SELECT zone FROM calendars WHERE id=?")?.query_row([calendar], |r| r.get(0))?);
+    let Some(body) = Body::read(&json) else { return Ok(false) };
+    let original = body.original_start_time.as_ref().and_then(|at| at.moment(&zone)).map(|at| key(&at));
+    let (starts, ends) = match body.span(&zone) {
+        // It only says which date doesn't happen.
+        _ if body.status == "cancelled" => (0, 0),
+        Some(span) => (rough(&span.start) - DAY, body.series(&span.start).ends(&span).saturating_add(DAY)),
+        None => return Ok(false),
+    };
+    tx.prepare_cached("INSERT INTO events(calendar_id, google_id, series, original, body, starts, ends, google) VALUES(?,?,?,?,?,?,?,?)
+        ON CONFLICT(calendar_id, google_id) DO UPDATE SET series=excluded.series, original=excluded.original, body=excluded.body, starts=excluded.starts, ends=excluded.ends, google=excluded.google")?
+        .execute(params![calendar, body.id, body.recurring_event_id, original, json, starts, ends, google])?;
+    Ok(true)
+}
+
+/// Whether Kite has a later version, because a change of yours went through while the list was on its way.
+fn is_old_news(tx: &Transaction, calendar: i64, event: &Value) -> Result<bool> {
+    let Some(updated) = event["updated"].as_str() else { return Ok(false) };
+    let known: Option<Option<String>> = tx.prepare_cached("SELECT json_extract(coalesce(nullif(google, ''), body), '$.updated') FROM events WHERE calendar_id=? AND google_id=?")?
+        .query_row(params![calendar, event["id"].as_str()], |r| r.get(0)).optional()?;
+    // Google always writes these the same way, so they sort as text.
+    Ok(known.flatten().is_some_and(|known| known.as_str() > updated))
+}
+
+/// Google's name for one date of a series.
+pub(crate) fn instance(series: &str, at: &Moment) -> String {
+    match at {
+        Moment::Day(day) => format!("{series}_{}", day.strftime("%Y%m%d")),
+        Moment::At(at, _) => format!("{series}_{}", at.with_time_zone(TimeZone::UTC).strftime("%Y%m%dT%H%M%SZ")),
+    }
 }
 
 impl Store {
@@ -387,6 +433,7 @@ impl Store {
             let known: Vec<i64> = tx.prepare("SELECT id FROM calendars WHERE account_id=?")?.query_map([account], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
             for gone in known.iter().filter(|id| !kept.contains(id)) {
                 tx.execute("DELETE FROM events WHERE calendar_id=?", [gone])?;
+                tx.execute("DELETE FROM event_changes WHERE calendar_id=?", [gone])?;
                 tx.execute("DELETE FROM calendars WHERE id=?", [gone])?;
             }
             Ok(())
@@ -408,7 +455,17 @@ impl Store {
             let mut gone = vec![];
             if let Some(everything) = everything {
                 let known: Vec<(i64, String)> = tx.prepare("SELECT id, google_id FROM events WHERE calendar_id=?")?.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-                gone.extend(known.into_iter().filter(|(_, event)| !everything.contains(event)).map(|(row, _)| row));
+                for (row, event) in known.into_iter().filter(|(_, event)| !everything.contains(event)) {
+                    let series: Option<String> = tx.query_row("SELECT series FROM events WHERE id=?", [row], |r| r.get(0)).optional()?.flatten();
+                    if is_moving(tx, id, &event)? {
+                        continue;
+                    }
+                    if is_waiting(tx, id, &event, series.as_deref())? {
+                        set_google(tx, id, &event, None)?;
+                    } else {
+                        gone.push(row);
+                    }
+                }
             }
             for row in &gone {
                 tx.prepare_cached("DELETE FROM events WHERE id=?")?.execute([row])?;
@@ -432,39 +489,27 @@ impl Store {
     }
 
     /// Stores events as Google describes them, and forgets the ones it says are gone. Returns how many Kite couldn't read.
+    /// What you changed meanwhile stays on top.
     pub fn save_events(&self, calendar: i64, events: &[Value]) -> Result<usize> {
         self.write(|tx| {
-            let zone = zone_named(tx.query_row("SELECT zone FROM calendars WHERE id=?", [calendar], |r| r.get(0))?);
             let mut unread = 0;
             for event in events {
-                let json = event.to_string();
-                let body = Body::read(&json).filter(|b| !b.id.is_empty());
-                let Some(body) = body else {
+                let Some(body) = Body::read(&event.to_string()).filter(|b| !b.id.is_empty()) else {
                     unread += 1;
                     continue;
                 };
                 // Where you work that day isn't something you go to.
-                if body.event_type == "workingLocation" {
+                if body.event_type == "workingLocation" || is_moving(tx, calendar, &body.id)? || is_old_news(tx, calendar, event)? {
                     continue;
                 }
-                let gone = body.status == "cancelled";
-                if gone && body.recurring_event_id.is_none() {
+                let gone = body.status == "cancelled" && body.recurring_event_id.is_none();
+                if is_waiting(tx, calendar, &body.id, body.recurring_event_id.as_deref())? {
+                    set_google(tx, calendar, &body.id, (!gone).then_some(event))?;
+                } else if gone {
                     tx.prepare_cached("DELETE FROM events WHERE calendar_id=?1 AND (google_id=?2 OR series=?2)")?.execute(params![calendar, body.id])?;
-                    continue;
+                } else if !write_event(tx, calendar, event, None)? {
+                    unread += 1;
                 }
-                let original = body.original_start_time.as_ref().and_then(|at| at.moment(&zone)).map(|at| key(&at));
-                let (starts, ends) = match body.span(&zone) {
-                    // It only says which date doesn't happen.
-                    _ if gone => (0, 0),
-                    Some(span) => (rough(&span.start) - DAY, body.series(&span.start).ends(&span).saturating_add(DAY)),
-                    None => {
-                        unread += 1;
-                        continue;
-                    }
-                };
-                tx.prepare_cached("INSERT INTO events(calendar_id, google_id, series, original, body, starts, ends) VALUES(?,?,?,?,?,?,?)
-                    ON CONFLICT(calendar_id, google_id) DO UPDATE SET series=excluded.series, original=excluded.original, body=excluded.body, starts=excluded.starts, ends=excluded.ends")?
-                    .execute(params![calendar, body.id, body.recurring_event_id, original, json, starts, ends])?;
             }
             Ok(unread)
         })
@@ -508,6 +553,8 @@ impl Store {
                 answer: row.body.answer(),
                 repeats: !row.body.recurrence.is_empty() || row.body.recurring_event_id.is_some(),
                 unsure: row.unsure,
+                yours: row.yours && event_changes::owner(&row.body).is_none(),
+                waiting: row.waiting,
                 past: match &span.end {
                     Moment::Day(end) => *end <= today,
                     Moment::At(end, _) => end.timestamp().as_millisecond() <= now,
@@ -546,18 +593,18 @@ impl Store {
     /// The events that touch these days, with their times in the zone `here`.
     fn find(&self, from: Date, to: Date, here: &TimeZone) -> Result<(Vec<Row>, Vec<Found>)> {
         let db = self.read();
-        let calendars: Vec<(i64, TimeZone)> = db.prepare_cached("SELECT id, zone FROM calendars WHERE shown
+        let calendars: Vec<(i64, TimeZone, bool)> = db.prepare_cached("SELECT id, zone, access IN ('owner', 'writer') FROM calendars WHERE shown
             ORDER BY access IN ('owner', 'writer') DESC, main DESC, account_id, id")?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|(id, zone)| (id, zone_named(zone))).collect();
-        let mut events = db.prepare_cached("SELECT id, google_id, body FROM events WHERE calendar_id=? AND ends>=? AND starts<=?")?;
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(|(id, zone, yours)| (id, zone_named(zone), yours)).collect();
+        let mut events = db.prepare_cached("SELECT id, google_id, body, google IS NOT NULL FROM events WHERE calendar_id=? AND ends>=? AND starts<=?")?;
         let mut changed = db.prepare_cached("SELECT original FROM events WHERE calendar_id=? AND series=? AND original IS NOT NULL")?;
         let (mut rows, mut found) = (vec![], vec![]);
-        for (calendar, zone) in calendars {
-            let these = events.query_map(params![calendar, midnight(from), midnight(to) + DAY], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?)))?;
+        for (calendar, zone, yours) in calendars {
+            let these = events.query_map(params![calendar, midnight(from), midnight(to) + DAY], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get(3)?)))?;
             for event in these {
-                let (id, google_id, json) = event?;
+                let (id, google_id, json, waiting) = event?;
                 let Some((body, first)) = Body::read(&json).and_then(|b| b.span(&zone).map(|span| (b, span))) else { continue };
-                let mut row = Row { id, calendar, google_id, body, unsure: false };
+                let mut row = Row { id, calendar, google_id, body, unsure: false, yours, waiting };
                 let spans = if row.body.recurrence.is_empty() {
                     vec![first]
                 } else {
@@ -589,10 +636,10 @@ impl Store {
     pub fn event_details(&self, id: i64, date: &str, now: i64) -> Result<Option<Details>> {
         let here = TimeZone::system();
         let db = self.read();
-        type Known = (String, i64, Option<String>, bool);
-        let known: Option<Known> = db.query_row("SELECT body, calendar_id, zone, access IN ('owner', 'writer') FROM events JOIN calendars c ON c.id=calendar_id WHERE events.id=?", [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?;
-        let Some((json, calendar, zone, yours)) = known else { return Ok(None) };
+        type Known = (String, i64, Option<String>, bool, bool);
+        let known: Option<Known> = db.query_row("SELECT body, calendar_id, zone, access IN ('owner', 'writer'), google IS NOT NULL FROM events JOIN calendars c ON c.id=calendar_id WHERE events.id=?", [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
+        let Some((json, calendar, zone, yours, waiting)) = known else { return Ok(None) };
         let zone = zone_named(zone);
         let Some((body, first)) = Body::read(&json).and_then(|b| b.span(&zone).map(|s| (b, s))) else { return Ok(None) };
         let series = body.series(&first.start);
@@ -622,6 +669,7 @@ impl Store {
             url: body.html_link.filter(|u| u.starts_with("https://")),
             yours,
             unsure: series.unsure,
+            waiting,
         }))
     }
 }

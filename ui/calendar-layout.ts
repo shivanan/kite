@@ -16,6 +16,10 @@ export interface Showing {
   /** Kite can't work out its other dates. */
   unsure: boolean;
   past: boolean;
+  /** You may change it. */
+  yours: boolean;
+  /** Something you did to it hasn't reached Google. */
+  waiting: boolean;
 }
 
 export type View = "day" | "week" | "month" | "year";
