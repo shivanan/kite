@@ -809,6 +809,16 @@ const unsubscribe = () =>
     say(way.kind === "request" ? `${way.site} accepted the request.` : `Opened ${way.site}.`);
   });
 
+/** Shows the pictures in this conversation, and from its senders from now on. */
+function showPictures() {
+  if ($("show-pictures").hidden) return say("No pictures are hidden here.");
+  void attempt(async () => {
+    await invoke("allow_images", { id: rows[selected]?.id });
+    await show();
+    reader.focus();
+  });
+}
+
 function searchAll() {
   leave();
   search.focus();
@@ -905,6 +915,7 @@ const commands: Command[] = [
     { name: "Expand or collapse email", keys: ["o"], where: ["reader"], run: () => conversation.toggle() },
     { name: "Expand all emails", keys: [";", "shift+o"], where: ["reader"], run: () => conversation.setAll(true) },
     { name: "Collapse all emails", keys: [":"], where: ["reader"], run: () => conversation.setAll(false) },
+    { name: "Show all pictures", keys: [], where: ["reader"], run: showPictures },
     { name: "Show or hide email details", keys: ["shift+h"], where: ["reader"], run: () => conversation.toggleHeaders() },
   ]),
   ...group("Attachments", [
@@ -978,12 +989,7 @@ function searchFor(query: string) {
 const answerOrEdit = () => (current()?.draft ? openCurrent() : answer("replyAll")());
 
 $("back").onclick = () => leave();
-$("show-pictures").onclick = () =>
-  void attempt(async () => {
-    await invoke("allow_images", { id: rows[selected]?.id });
-    await show();
-    reader.focus();
-  });
+$("show-pictures").onclick = showPictures;
 $("do-archive").onclick = () => void act({ kind: "archive" }, "Archived");
 $("do-delete").onclick = () => void act({ kind: "trash" }, "Moved to bin");
 $("do-label").onclick = () => void labelPicker();

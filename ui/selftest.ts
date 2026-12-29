@@ -477,6 +477,10 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("hidden pictures are mentioned", $("about-counts").textContent!.endsWith(" · pictures from 3 senders hidden"), $("about-counts").textContent ?? "");
     await at($("show-pictures"));
     check("one click shows them from now on", $("show-pictures").hidden && $("about-counts").textContent === "7 emails · 8 attachments · 5 people" && document.activeElement === reader, $("about-counts").textContent ?? "");
+    await type("k", 40, "cmd");
+    await choose("show all pictures");
+    await wait(200);
+    check("the command menu says when no pictures are hidden", !!document.body.innerText.includes("No pictures are hidden here."));
     await invoke("act", { targets: [{ thread: showcase, newest }], action: { kind: "archive" }, what: "test" });
     await wait(500);
     check("an email archived elsewhere stays open while you read it", stops().length === 7 && page() === "conversation");
