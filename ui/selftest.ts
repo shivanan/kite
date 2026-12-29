@@ -641,7 +641,10 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     reader.contentWindow!.scrollTo({ top: 115_000, behavior: "instant" });
     dispatchEvent(new KeyboardEvent("keydown", { key: "p", code: "KeyP", bubbles: true, cancelable: true }));
     check("P right after scrolling starts from where you are", now() === 5, `stop ${now()}`);
-    await wait(900);
+    // Still on its way there, so Kite must look again afterwards.
+    reader.contentWindow!.scrollTo({ top: 0, behavior: "instant" });
+    await wait(1200);
+    check("scrolling away during a jump counts", now() === 0, `stop ${now()}`);
     await scroll(115_000);
     await type("p", 35);
     check("P points out the email before", !!cards()[5].classList.contains("kite-flash") && now() === 5);

@@ -15,6 +15,8 @@ export class Reader {
   private link = -1;
   private seenAt = 0;
   private waitUntil = 0;
+  /** Where the last jump ends. Arriving there isn't you scrolling. */
+  private goal: number | null = null;
   /** Puts a new page in the right place, again once its pictures have loaded unless you've moved. */
   private place: (() => void) | null = null;
   private placedAt = -1;
@@ -42,6 +44,7 @@ export class Reader {
 
   /** Shows a page. The same conversation keeps your place; a new one starts at email `start`. `ready` runs once it is in place. */
   open(html: string, messages: number[], start: number, same: boolean, ready: () => void) {
+    this.watch();
     const before = this.page;
     const parts = this.parts;
     const reading = this.messages[this.at];
@@ -50,6 +53,7 @@ export class Reader {
     this.messages = messages;
     this.link = -1;
     this.placedAt = -1;
+    this.goal = null;
     if (!same) {
       this.detailed.clear();
       this.heads.clear();
@@ -91,6 +95,7 @@ export class Reader {
 
   /** The email that reply and forward apply to. */
   get message(): number | undefined {
+    this.watch();
     return this.messages[this.at] ?? this.messages.at(-1);
   }
 
@@ -105,9 +110,12 @@ export class Reader {
 
   private watch() {
     const { top } = this;
-    if (top === this.seenAt || this.placedAt < 0) return;
+    if (this.placedAt < 0 || performance.now() < this.waitUntil) return;
+    const arrived = this.goal !== null && Math.abs(top - this.goal) <= 2;
+    this.goal = null;
+    if (top === this.seenAt) return;
     this.seenAt = top;
-    if (performance.now() < this.waitUntil) return;
+    if (arrived) return;
     const root = this.page!.documentElement;
     const parts = this.parts;
     let now = parts.findLastIndex((p) => p.getBoundingClientRect().top <= LINE);
@@ -122,6 +130,8 @@ export class Reader {
     part.open = true;
     this.waitUntil = performance.now() + 600;
     this.setCurrent(index);
+    const root = this.page!.documentElement;
+    this.goal = Math.max(0, Math.min(root.scrollHeight - root.clientHeight, this.top + part.getBoundingClientRect().top - INSET));
     this.scrollTo(part, INSET, true);
     part.classList.add("kite-flash");
     setTimeout(() => part.classList.remove("kite-flash"), 900);
@@ -188,6 +198,7 @@ export class Reader {
     if (top < 40 || bottom > height - 40) this.frame.contentWindow?.scrollTo({ top: this.top + top - height / 3, behavior: "instant" });
     // A wide table may scroll sideways by itself.
     range.startContainer.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+    this.goal = this.top;
   }
 
   /** Runs something that may change heights, without moving the email you're reading. */
@@ -199,6 +210,7 @@ export class Reader {
   }
 
   toggle() {
+    this.watch();
     const part = this.parts[this.at];
     if (part) part.open = !part.open;
   }
