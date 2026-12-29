@@ -84,8 +84,6 @@ export class CalendarScreen {
   private pointing = false;
   /** What is asked right now, so that a second key press can't ask it twice. */
   private asking = false;
-  /** Why no calendar can be connected just now. */
-  private wait: string | null = null;
   /** The account being signed in to in the browser. */
   private connecting = 0;
   /** Something changed while an event was open. */
@@ -190,8 +188,8 @@ export class CalendarScreen {
     const [from, to] = range(this.view, this.at, this.starts);
     const near = range("month", `${this.month}-01`, this.starts);
     try {
-      const [{ accounts, wait }, calendars, events, busy, dots, conflicts] = await Promise.all([
-        invoke<{ accounts: Connection[]; wait: string | null }>("calendar_accounts"),
+      const [accounts, calendars, events, busy, dots, conflicts] = await Promise.all([
+        invoke<Connection[]>("calendar_accounts"),
         invoke<Calendar[]>("calendars"),
         this.view === "year" ? [] : invoke<Showing[]>("agenda", { from, to }),
         this.view === "year" ? invoke<Record<string, number>>("busy_days", { from, to }) : {},
@@ -201,7 +199,6 @@ export class CalendarScreen {
       // Fast J/K presses can overtake each other; only the latest may win.
       if (mine !== this.question) return;
       this.connections = accounts;
-      this.wait = wait;
       this.calendars = calendars;
       this.conflicts = conflicts;
       this.events = events;
@@ -286,12 +283,12 @@ export class CalendarScreen {
 
   /** What an account needs from you, if anything. */
   private drawConnection(account: Account, connected: boolean): HTMLElement[] {
-    if (!connected) return this.wait ? [el("p", "cal-note", this.wait)] : [this.connectButton(account, "Connect calendar")];
+    if (!connected) return [this.connectButton(account, "Connect calendar")];
     const status = this.connections.find((c) => c.id === account.id)?.status;
     if (status?.state !== "stopped" && status?.state !== "retrying") return [];
     const note = el("p", "cal-note is-bad", status.state === "stopped" ? status.reason : `${status.reason} Kite will try again.`);
     note.role = "status";
-    return status.state === "stopped" && !this.wait ? [note, this.connectButton(account, "Sign in again")] : [note];
+    return status.state === "stopped" ? [note, this.connectButton(account, "Sign in again")] : [note];
   }
 
   private connectButton(account: Account, name: string) {
@@ -370,7 +367,6 @@ export class CalendarScreen {
   private drawNone() {
     const page = el("div", "cal-none", el("h2", "", "Your calendars aren't connected yet"));
     if (!this.accounts.length) page.append(el("p", "", "Add an account first, from the command menu."));
-    else if (this.wait) page.append(el("p", "", this.wait));
     else {
       page.append(el("p", "", "Google asks for this separately from your mail. Kite can then see your calendars, and see and change what is on them."));
       page.append(...this.accounts.map((account) => this.connectButton(account, `Connect ${account.email}`)));

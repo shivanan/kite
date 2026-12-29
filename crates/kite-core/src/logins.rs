@@ -58,10 +58,12 @@ fn write(all: &[Login]) -> Result<()> {
     Ok(std::fs::write(path()?, json)?)
 }
 
-/// The first logins are being timed, to see that they last beyond 7 days. Another sign-in could spoil that before this day.
-/// Delete this once the test has passed.
-pub fn test_is_over() -> bool {
-    jiff::ZonedDateTime::now().date() >= jiff::civil::date(2027, 1, 5)
+/// Starts an account's age again after another sign-in to it, such as for its calendar.
+/// Google might count from the latest one, so a pass should too.
+pub fn signed_in_again(email: &str) -> Result<()> {
+    let mut all = list()?;
+    all.iter_mut().filter(|l| l.email.eq_ignore_ascii_case(email)).for_each(|l| l.signed_in_at = now());
+    write(&all)
 }
 
 pub fn now() -> u64 {

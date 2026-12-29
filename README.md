@@ -73,7 +73,13 @@ Each account's calendar has a login of its own, so trouble with one never stops 
 1. In [Google Cloud](https://console.cloud.google.com), enable the **Google Calendar API** in every project Kite uses. A Workspace admin may have to allow it.
 2. In Kite, press `G` then `C` and choose **Connect** for each account. Leave every box ticked on Google's page.
 
-Kite asks to see your calendars and to see and change what is on them, not to share or delete them. Until 5 January 2027 it won't connect, because signing in would spoil the login test below.
+Kite asks to see your calendars and to see and change what is on them, not to share or delete them.
+
+Before the first one, you can see that adding, changing and deleting work with the real Google Calendar. Make a calendar called **Kite test** there, and **Kite test 2** to check moving between calendars, then run this and sign in to the same account:
+```
+cargo run -p kite-core --example calendar_check -- ~/Downloads/client_secret_XXXX.json
+```
+It changes nothing on any other calendar, emails nobody, and removes its events afterwards. The sign-in isn't kept.
 
 ## Check it against real Google accounts
 In [Google Cloud](https://console.cloud.google.com):
@@ -86,7 +92,7 @@ Then sign in. Google will warn that the app is unverified, which is expected for
 ```
 cargo run -p kite-core --example risk_check -- login ~/Downloads/client_secret_XXXX.json
 cargo run -p kite-core --example risk_check -- send you@example.com   # emails you, from you
-cargo run -p kite-core --example risk_check -- check                  # run again after 8 days
+cargo run -p kite-core --example risk_check -- check                  # run again 8 days after your last sign-in
 ```
 Sign in with one personal Gmail and one Workspace account. Logins are kept in the macOS Keychain.
 

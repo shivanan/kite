@@ -50,6 +50,13 @@ async fn check() -> Outcome {
             Err(e @ Error::LoginExpired(_)) => println!("FAIL  {}: after {days:.1} days: {e}", l.email),
             Err(e) => println!("ERROR {}: {e}", l.email),
         }
+        // Its calendar has a login of its own, if you connected it.
+        if let Ok(credentials) = keychain::load(keychain::CALENDAR, &l.email) {
+            match oauth::refresh(&credentials).await {
+                Ok(_) => println!("{}  {}: the calendar's login works too", if days > 7.5 { "PASS" } else { "WAIT" }, l.email),
+                Err(e) => println!("FAIL  {}: the calendar's login: {e}", l.email),
+            }
+        }
     }
     Ok(())
 }

@@ -131,6 +131,14 @@ impl Server {
                 }
                 let mut event = body;
                 event["iCalUID"] = format!("{id}@google.com").into();
+                if !event["conferenceData"]["createRequest"].is_null() && query.get("conferenceDataVersion").is_some_and(|v| v == "1") {
+                    // A copy keeps the meeting it already has.
+                    if event["conferenceData"]["conferenceId"].is_null() {
+                        event["conferenceData"]["conferenceId"] = id.as_str().into();
+                    }
+                    let meeting = event["conferenceData"]["conferenceId"].as_str().unwrap_or_default().to_string();
+                    event["hangoutLink"] = format!("https://meet.google.com/{meeting}").into();
+                }
                 stamp(&mut event, version);
                 calendar.put(&id, event.clone());
                 self.writes.push(format!("insert {}", event["summary"].as_str().unwrap_or_default()));
@@ -143,7 +151,7 @@ impl Server {
             },
             ("PATCH", _) => {
                 let Some(mut event) = find(calendar) else { return fail(404, "notFound") };
-                if etag.as_deref() != event["etag"].as_str() {
+                if etag.is_some() && etag.as_deref() != event["etag"].as_str() {
                     return fail(412, "conditionNotMet");
                 }
                 for (field, value) in body.as_object().unwrap() {
@@ -162,13 +170,19 @@ impl Server {
                 }
                 stamp(&mut event, version);
                 calendar.put(id, event.clone());
+                // A series that now ends earlier loses its changed dates after that. `calendar_check` is what shows that Google does this.
+                if let Some(until) = body["recurrence"][0].as_str().and_then(|r| r.split("UNTIL=").nth(1)).map(|u| u[..8].to_string()) {
+                    let after = |k: &&String| k.strip_prefix(&format!("{id}_")).is_some_and(|at| at[..8] > *until);
+                    let late: Vec<String> = calendar.events.keys().filter(after).cloned().collect();
+                    late.iter().for_each(|d| calendar.delete(d));
+                }
                 self.writes.push(format!("patch {}", event["summary"].as_str().unwrap_or_default()));
                 self.emails.extend(tell(&event, "change to"));
                 (200, event)
             }
             ("DELETE", _) => {
                 let Some(event) = find(calendar) else { return fail(410, "deleted") };
-                if etag.as_deref() != event["etag"].as_str() {
+                if etag.is_some() && etag.as_deref() != event["etag"].as_str() {
                     return fail(412, "conditionNotMet");
                 }
                 if event["recurringEventId"].is_null() {

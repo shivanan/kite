@@ -215,28 +215,15 @@ pub struct CalendarAccount {
     status: Option<Status>,
 }
 
-#[derive(Serialize)]
-pub struct CalendarAccounts {
-    accounts: Vec<CalendarAccount>,
-    /// Why you can't connect one just now.
-    wait: Option<&'static str>,
-}
-
-const WAIT: &str = "You can connect from 5 January. Signing in before then would spoil the test of how long your logins last.";
-
-fn wait() -> Option<&'static str> {
-    (!logins::test_is_over()).then_some(WAIT)
-}
-
 /// Which accounts have their calendar in Kite, and how each is doing.
 #[tauri::command(async)]
-pub fn calendar_accounts(app: State<App>) -> Answer<CalendarAccounts> {
+pub fn calendar_accounts(app: State<App>) -> Answer<Vec<CalendarAccount>> {
     let mut accounts = vec![];
     for account in app.store.accounts().map_err(text)? {
         let connected = !app.store.calendar_places(account.id).map_err(text)?.is_empty();
         accounts.push(CalendarAccount { id: account.id, connected, status: app.calendar_status.lock().unwrap().get(&account.id).cloned() });
     }
-    Ok(CalendarAccounts { accounts, wait: wait() })
+    Ok(accounts)
 }
 
 /// Signs in to an account's calendar through the browser. The login for its mail stays as it is.
@@ -244,9 +231,6 @@ pub fn calendar_accounts(app: State<App>) -> Answer<CalendarAccounts> {
 pub async fn connect_calendar(handle: AppHandle, app: State<'_, App>, id: i64) -> Answer<()> {
     if app.sample {
         return Err("Sample mode never connects to Google.".into());
-    }
-    if let Some(why) = wait() {
-        return Err(why.into());
     }
     let account = app.store.accounts().map_err(text)?.into_iter().find(|a| a.id == id).ok_or("That account is gone.")?;
     let client = keychain::load(keychain::MAIL, &account.email).map_err(text)?.client;
@@ -261,6 +245,9 @@ pub async fn connect_calendar(handle: AppHandle, app: State<'_, App>, id: i64) -
         return Err(format!("You signed in as {signed_in}, but this is the calendar of {}. Nothing was changed.", account.email));
     }
     keychain::save(keychain::CALENDAR, &account.email, &credentials).map_err(text)?;
+    if let Err(e) = logins::signed_in_again(&account.email) {
+        let _ = app.store.log(Some(id), "kite", "Could not note when you signed in", Some(&e.to_string()));
+    }
     app.store.set_calendars(id, &listed).map_err(text)?;
     let _ = app.store.log(Some(id), "user", "Connected the calendar", None);
     app.start_calendar(&handle, &account);
