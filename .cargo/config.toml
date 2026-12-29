@@ -1,0 +1,3 @@
+# Signs Kite before running it, or macOS would ask for the Keychain after every build.
+[target.'cfg(target_os = "macos")']
+runner = ["bash", "-c", 'exec "$(git rev-parse --show-toplevel)/scripts/run-signed.sh" "$@"', "run-signed"]

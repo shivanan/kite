@@ -10,13 +10,13 @@ bun install
 bunx tauri dev                    # your accounts
 KITE_DEMO=2000 bunx tauri dev     # 2,000 made-up emails, no network
 ```
-Accounts you signed in to with `risk_check` appear under **Add account**. Connect them there; don't sign in again, or the 8-day login test starts over. macOS will ask to let Kite read the Keychain, and asks again after each rebuild.
+Accounts you signed in to with `risk_check` appear under **Add account**. Connect them there; don't sign in again, or the 8-day login test starts over. macOS will ask to let Kite read the Keychain: choose **Always Allow**, and it asks only once.
 
 For everyday use, build the app and drag it to Applications:
 ```
 ./scripts/build-app.sh
 ```
-It is signed with your own Apple Development certificate, so it only runs on this Mac, and the Keychain asks once instead of after every build. To start it when you log in, add it in System Settings > General > Login Items. Quit it before running `tauri dev`: only one copy can be open.
+It is signed with your own Apple Development certificate. `./scripts/build-app.sh --share` makes a disk image for other Macs instead; [signing](docs/SIGNING.md) says what that needs. To start it when you log in, add it in System Settings > General > Login Items. Quit it before running `tauri dev`: only one copy can be open.
 
 Keys: `Cmd+K` runs any command or search, and `?` shows every shortcut. `Z` undoes the last action, including a send within 10 seconds; `Cmd+Shift+Z` skips that wait. See [all shortcuts](docs/SHORTCUTS.md).
 
