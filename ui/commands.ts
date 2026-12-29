@@ -1,5 +1,5 @@
 /** Where a shortcut works. Keys the attachment rail doesn't use work there as they do in the reader. The command menu lists those for "list" and "reader". */
-export type Where = "list" | "reader" | "rail" | "compose";
+export type Where = "list" | "reader" | "rail" | "calendar" | "compose";
 
 export interface Command {
   name: string;

@@ -8,7 +8,7 @@ use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use std::collections::HashMap;
 
 /// Kite's names, from the design system.
-const NAMES: [(&str, &str); 33] = [
+const NAMES: [(&str, &str); 35] = [
     ("inbox", "tray"), ("star", "star"), ("starred", "star.fill"), ("send", "paperplane"), ("draft", "pencil"), ("archive", "archivebox"),
     ("trash", "trash"), ("clip", "paperclip"), ("search", "magnifyingglass"), ("download", "arrow.down.to.line"), ("eye", "eye"),
     ("jump", "arrow.up.right"), ("reply", "arrowshape.turn.up.left"), ("forward", "arrowshape.turn.up.right"), ("tag", "tag"),
@@ -16,6 +16,7 @@ const NAMES: [(&str, &str); 33] = [
     ("add", "plus"), ("warning", "exclamationmark.triangle"), ("link", "link"), ("rail", "sidebar.right"),
     ("video", "video"), ("calendar", "calendar"), ("place", "mappin.and.ellipse"), ("people", "person.2"), ("folder", "folder"),
     ("more", "chevron.right"), ("close", "xmark"), ("up", "chevron.up"), ("down", "chevron.down"),
+    ("mail", "envelope"), ("repeat", "repeat"),
 ];
 /// Pixels. Icons are at most 16 points, so this stays sharp when text is enlarged.
 const SIDE: f64 = 64.0;

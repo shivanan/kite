@@ -49,10 +49,10 @@ pub struct Guest {
     pub answer: &'static str,
 }
 
-struct Line {
-    name: String,
+pub(crate) struct Line {
+    pub(crate) name: String,
     params: Vec<(String, String)>,
-    value: String,
+    pub(crate) value: String,
 }
 
 /// Something between BEGIN and END.
@@ -78,13 +78,14 @@ impl Part {
 }
 
 impl Line {
-    fn param(&self, name: &str) -> &str {
+    pub(crate) fn param(&self, name: &str) -> &str {
         self.params.iter().find(|(n, _)| n == name).map_or("", |(_, v)| v)
     }
 }
 
 /// When something starts or ends.
-enum Moment {
+#[derive(Clone, Debug)]
+pub(crate) enum Moment {
     Day(Date),
     /// With the name of the time zone the file gives it in, if Kite must say so.
     At(ZonedDateTime, String),
@@ -179,7 +180,7 @@ fn close(open: &mut Vec<Part>) {
 }
 
 /// `NAME;PARAM="a:b";OTHER=c:value`
-fn split(line: &str) -> Option<Line> {
+pub(crate) fn split(line: &str) -> Option<Line> {
     let mut quoted = false;
     let mut pieces = vec![];
     let mut from = 0;
@@ -245,14 +246,14 @@ fn moment(line: &Line, calendar: &Part, here: &TimeZone) -> Option<Moment> {
 }
 
 /// `20261230T100000`
-fn civil(value: &str) -> Option<DateTime> {
+pub(crate) fn civil(value: &str) -> Option<DateTime> {
     let (date, time) = value.split_once('T')?;
     let part = |range| time.get(range).and_then(|n: &str| n.parse::<i8>().ok());
     // A leap second would be the 60th.
     Some(DateTime::from_parts(day(date)?, Time::new(part(0..2)?, part(2..4)?, part(4..6).unwrap_or(0).min(59), 0).ok()?))
 }
 
-fn day(value: &str) -> Option<Date> {
+pub(crate) fn day(value: &str) -> Option<Date> {
     Date::new(value.get(..4)?.parse().ok()?, value.get(4..6)?.parse().ok()?, value.get(6..8)?.parse().ok()?).ok()
 }
 
@@ -319,7 +320,7 @@ fn lasting(start: &Moment, duration: &str) -> Option<Moment> {
 }
 
 /// The day, the time, the time elsewhere, and whether it is over.
-fn when(start: &Moment, end: Option<&Moment>, today: &ZonedDateTime, here: &TimeZone) -> (String, String, String, bool) {
+pub(crate) fn when(start: &Moment, end: Option<&Moment>, today: &ZonedDateTime, here: &TimeZone) -> (String, String, String, bool) {
     let named = |day: Date| {
         let short = day.strftime("%a, %b %-d").to_string();
         if day == today.date() { "Today".into() } else if day.year() == today.year() { short } else { format!("{short}, {}", day.year()) }
@@ -361,7 +362,7 @@ fn clock(time: Time) -> String {
 const DAYS: [(&str, &str); 7] = [("SU", "Sun"), ("MO", "Mon"), ("TU", "Tue"), ("WE", "Wed"), ("TH", "Thu"), ("FR", "Fri"), ("SA", "Sat")];
 
 /// `Every 2 weeks on Mon, Wed until Mar 4, 2027`
-fn repeats(rule: &str) -> String {
+pub(crate) fn repeats(rule: &str) -> String {
     let unit = match field(rule, "FREQ").unwrap_or_default() {
         "DAILY" => "day",
         "WEEKLY" => "week",
@@ -402,7 +403,7 @@ fn guest(line: &Line) -> Guest {
 }
 
 /// What the organiser wrote, without the joining instructions that Google, Zoom and Teams add.
-fn notes(text: &str) -> String {
+pub(crate) fn notes(text: &str) -> String {
     let plain = if text.contains("</") || text.contains("<br") { html_to_text(text) } else { text.into() };
     let added = ["-::~:~::~", "______", "──────", "Join Zoom Meeting", "Join with Google Meet", "Microsoft Teams meeting", "is inviting you to a scheduled Zoom meeting"];
     let end = added.iter().filter_map(|mark| plain.find(mark)).min().unwrap_or(plain.len());

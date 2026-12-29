@@ -117,7 +117,14 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | New / next / previous / close tab | Cmd+T / Cmd+Shift+] / Cmd+Shift+[ / Cmd+W | undecided: tabs are not in the plan |
 | Copy private link | Ctrl+/ | not in version 1: needs a server |
 | **Calendar** | | |
-| All calendar keys | 0, 2, -, =, Cmd+Shift+A, B, Shift+B | not in version 1 |
+| Open the calendar / back to the mail | G then C / G then I, or U | works (Kite) |
+| Day / week / month / year | D / W / M / Y | works (Google Calendar) |
+| Later / earlier | J or Right / K or Left | works (Google Calendar) |
+| Today | T | works (Google Calendar) |
+| Next / previous event | N / P | works (Kite) |
+| Open / close an event | Enter / Esc | works |
+| Start weeks on Monday or Sunday | none | in the command menu, from the calendar |
+| Superhuman's calendar keys | 0, 2, -, =, Cmd+Shift+A, B, Shift+B | not used: Google Calendar's win |
 
 ## Keys with two meanings
 A conversation opens over the list, so the meaning depends on what is on screen:
@@ -130,6 +137,8 @@ A conversation opens over the list, so the meaning depends on what is on screen:
 | Tab | next split inbox | next link | next link |
 | Esc | clear selection or search | back to the list | back to the emails |
 | Cmd+S | | | save to Downloads |
+
+The calendar covers the mail and has keys of its own. The mail's keys do nothing there, except G then a place, Z, ?, Cmd+K and Cmd+Shift+Z.
 
 While writing an email, these keys change meaning:
 

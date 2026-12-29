@@ -238,3 +238,89 @@ fn quoted(history: &str) -> String {
     }
     format!("<div><div style=\"border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in\"></div></div>{history}")
 }
+
+/// Made-up calendars for the two sample accounts, around the week of `now`. `more` adds that many plain events, for speed tests.
+pub fn calendars(store: &Store, now: i64, more: usize) -> Result<()> {
+    use crate::agenda::Listed;
+    use jiff::{civil::Date, tz::TimeZone, Timestamp, ToSpan};
+    use serde_json::{json, Value};
+    let accounts: Vec<i64> = store.accounts()?.iter().map(|a| a.id).collect();
+    let [home, work] = accounts[..] else { return Ok(()) };
+    let list = |id: &str, name: &str, colour: &str, access: &str| Listed { id: id.into(), summary: name.into(), background_color: Some(colour.into()), access_role: access.into(), primary: id.contains('@'), selected: true, ..Listed::default() };
+    let own = |email: &str, colour| list(email, email, colour, "owner");
+    let mut at_work = vec![own("you@work.example", "#4986e7"), list("team", "Product team", "#16a766", "writer"), list("rooms", "Release dates", "#fb4c2f", "reader")];
+    at_work.extend((0..if more > 0 { 14 } else { 0 }).map(|i| list(&format!("extra{i}"), &format!("Extra {i}"), "#a47ae2", "reader")));
+    store.set_calendars(home, &[own("you@home.example", "#a47ae2"), list("family", "Family", "#ffad46", "owner"), list("holidays", "Holidays", "#f691b3", "reader")])?;
+    store.set_calendars(work, &at_work)?;
+    let known = store.calendars()?;
+    let id = |name: &str| known.iter().find(|c| c.name == name).map_or(0, |c| c.id);
+
+    let zone = TimeZone::system();
+    let name = zone.iana_name().unwrap_or("UTC").to_string();
+    let today = Timestamp::from_millisecond(now).unwrap_or(Timestamp::UNIX_EPOCH).to_zoned_datetime(zone).date();
+    let monday = today.checked_sub(i32::from(today.weekday().to_monday_zero_offset()).days()).unwrap_or(today);
+    let on = |day: i32| monday.checked_add(day.days()).unwrap_or(monday);
+    let clock = |day: Date, minutes: i32| json!({"dateTime": day.at(0, 0, 0, 0).checked_add(minutes.minutes()).unwrap_or_default().to_string(), "timeZone": name});
+    let event = |title: &str, day: i32, start: i32, minutes: i32, more: Value| {
+        let id: String = title.bytes().map(|b| format!("{b:02x}")).collect();
+        let mut event = json!({"id": id, "iCalUID": format!("{id}@google.com"), "status": "confirmed", "summary": title, "start": clock(on(day), start), "end": clock(on(day), start + minutes)});
+        event.as_object_mut().unwrap().extend(more.as_object().cloned().unwrap_or_default());
+        event
+    };
+    let days = |title: &str, day: i32, length: i32, more: Value| event(title, day, 0, 0, {
+        let mut more = more;
+        (more["start"], more["end"]) = (json!({"date": on(day).to_string()}), json!({"date": on(day + length).to_string()}));
+        more
+    });
+    let guests = |mine: &str| json!([{"email": "you@work.example", "self": true, "responseStatus": mine}, {"email": "ana@team.example", "displayName": "Ana Silva", "responseStatus": "accepted"},
+        {"email": "ben@team.example", "displayName": "Ben Okafor", "responseStatus": "tentative"}, {"email": "chloe@team.example", "displayName": "Chloe Martin", "responseStatus": "needsAction"}]);
+    let ana = json!({"email": "ana@team.example", "displayName": "Ana Silva"});
+    let weekly = |days: &str| json!([format!("RRULE:FREQ=WEEKLY;BYDAY={days}")]);
+    let review = event("Design review", 1, 14 * 60, 60, json!({"recurrence": weekly("TU"), "attendees": guests("accepted"), "organizer": ana, "hangoutLink": "https://meet.google.com/abc-defg-hij",
+        "description": "<p>Walk through the calendar screens.</p><script>alert(1)</script>", "location": "Room 4, Level 2"}));
+    store.save_events(id("you@work.example"), &[
+        event("Stand-up", -21, 9 * 60 + 30, 15, json!({"recurrence": weekly("MO,TU,WE,TH,FR"), "hangoutLink": "https://meet.google.com/abc-defg-hij"})),
+        review.clone(),
+        event("Budget check", 1, 14 * 60 + 30, 60, json!({})),
+        event("Call with Ben", 1, 15 * 60, 30, json!({"attendees": guests("needsAction"), "organizer": ana, "location": "https://zoom.us/j/123456789"})),
+        event("Interview: designer", 2, 11 * 60, 45, json!({"attendees": guests("tentative"), "organizer": ana})),
+        event("Vendor pitch", 3, 16 * 60, 60, json!({"attendees": guests("declined"), "organizer": ana})),
+        event("Focus time", -18, 13 * 60, 150, json!({"recurrence": weekly("TH")})),
+        days("Offsite in Penang", 9, 3, json!({"location": "Penang"})),
+    ])?;
+    store.save_events(id("Product team"), &[
+        review,
+        event("Sprint planning", -14, 10 * 60, 90, json!({"recurrence": ["RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"]})),
+        event("Retrospective", 4, 15 * 60, 60, json!({"recurrence": ["RRULE:FREQ=MONTHLY;BYDAY=-1FR"]})),
+    ])?;
+    store.save_events(id("Release dates"), &[days("Version 2 ships", 4, 1, json!({})), days("Code freeze", 2, 2, json!({}))])?;
+    store.save_events(id("you@home.example"), &[
+        event("Gym", -28, 7 * 60, 60, json!({"recurrence": weekly("MO,WE,SA")})),
+        event("Dentist", 3, 9 * 60, 45, json!({"location": "12 Orchard Road"})),
+        event("Dinner with Farid", 4, 19 * 60 + 30, 120, json!({})),
+        event("Night train", 5, 22 * 60, 540, json!({})),
+    ])?;
+    store.save_events(id("Family"), &[
+        days("Mum visits", 4, 5, json!({})),
+        days("Anniversary", 11, 1, json!({"recurrence": ["RRULE:FREQ=YEARLY"]})),
+        event("School run", -28, 8 * 60, 30, json!({"recurrence": weekly("MO,TU,WE,TH,FR")})),
+        event("Football", 5, 10 * 60, 90, json!({"recurrence": weekly("SA")})),
+    ])?;
+    let holiday = |title: &str, month: i8, day: i8| {
+        let (mut e, date) = (days(title, 0, 1, json!({"recurrence": ["RRULE:FREQ=YEARLY"]})), Date::constant(2020, month, day));
+        (e["start"], e["end"]) = (json!({"date": date.to_string()}), json!({"date": date.tomorrow().unwrap_or(date).to_string()}));
+        e
+    };
+    store.save_events(id("Holidays"), &[holiday("New Year's Day", 1, 1), holiday("Labour Day", 5, 1), holiday("Christmas Day", 12, 25)])?;
+
+    // A tenth of them repeat, over ten years.
+    let calendars = [id("you@work.example"), id("Product team"), id("you@home.example"), id("Family")].into_iter().chain(known.iter().filter(|c| c.name.starts_with("Extra")).map(|c| c.id)).collect::<Vec<_>>();
+    for (n, calendar) in calendars.iter().enumerate() {
+        let events: Vec<Value> = (n..more).step_by(calendars.len()).map(|i| {
+            let rule = if i % 10 == 3 { ["DAILY;COUNT=40", "WEEKLY", "MONTHLY;BYDAY=2TU", "YEARLY"][i / 10 % 4] } else { "" };
+            event(&format!("Event {i}"), (i as i32).wrapping_mul(7919).rem_euclid(3650) - 3000, 480 + (i as i32 * 37) % 600, 30, if rule.is_empty() { json!({}) } else { json!({"recurrence": [format!("RRULE:FREQ={rule}")]}) })
+        }).collect();
+        store.save_events(*calendar, &events)?;
+    }
+    Ok(())
+}

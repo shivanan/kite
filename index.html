@@ -10,7 +10,10 @@
   <body>
     <section id="inbox">
       <aside id="sidebar">
-        <div id="sidebar-top" data-tauri-drag-region></div>
+        <div id="sidebar-top" class="sidebar-top" data-tauri-drag-region>
+          <button type="button" class="k-btn k-btn-ghost k-btn-sm k-btn-icon to-mail" title="Mail · G I" aria-label="Mail" aria-current="page"><i class="icon icon-mail"></i></button>
+          <button type="button" class="k-btn k-btn-ghost k-btn-sm k-btn-icon to-calendar" title="Calendar · G C" aria-label="Calendar"><i class="icon icon-calendar"></i></button>
+        </div>
         <button id="write" class="k-btn k-btn-primary" title="Compose · C"><i class="icon icon-compose"></i>Compose<kbd class="k-kbd">C</kbd></button>
         <nav id="places" aria-label="Mailboxes"></nav>
         <div id="sync" hidden>
@@ -35,6 +38,26 @@
           <ul id="rows" role="presentation"></ul>
         </div>
       </div>
+    </section>
+    <section id="calendar" tabindex="-1" aria-label="Calendar">
+      <aside id="cal-sidebar">
+        <div id="cal-sidebar-top" class="sidebar-top" data-tauri-drag-region>
+          <button type="button" class="k-btn k-btn-ghost k-btn-sm k-btn-icon to-mail" title="Mail · G I" aria-label="Mail"><i class="icon icon-mail"></i></button>
+          <button type="button" class="k-btn k-btn-ghost k-btn-sm k-btn-icon to-calendar" title="Calendar · G C" aria-label="Calendar" aria-current="page"><i class="icon icon-calendar"></i></button>
+        </div>
+        <div id="cal-mini"></div>
+        <nav id="cal-list" aria-label="Your calendars"></nav>
+      </aside>
+      <header data-tauri-drag-region>
+        <button type="button" id="cal-today" class="k-btn k-btn-sm" title="Today · T">Today</button>
+        <button type="button" id="cal-before" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Earlier · K" aria-label="Earlier"><i class="icon icon-back"></i></button>
+        <button type="button" id="cal-after" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Later · J" aria-label="Later"><i class="icon icon-more"></i></button>
+        <h1 id="cal-title" role="status"></h1>
+        <span class="k-grow" data-tauri-drag-region></span>
+        <div id="cal-views" class="k-seg" role="tablist" aria-label="How much to show"></div>
+      </header>
+      <div id="cal-body"></div>
+      <div id="cal-card" role="dialog" hidden></div>
     </section>
     <section id="conversation">
       <div id="toolbar" role="toolbar" aria-label="Conversation" data-tauri-drag-region>

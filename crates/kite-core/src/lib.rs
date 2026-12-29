@@ -1,6 +1,7 @@
 //! Kite's engine. Nothing here depends on the user interface.
 
 pub mod actions;
+pub mod agenda;
 pub mod attachments;
 pub mod backup;
 pub mod calendar;
@@ -17,6 +18,7 @@ pub mod logins;
 pub mod mail;
 pub mod oauth;
 pub mod quotes;
+pub mod repeats;
 pub mod outbox;
 pub mod people;
 pub mod quota;

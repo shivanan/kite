@@ -204,10 +204,11 @@ impl Store {
                 format!("DELETE FROM files WHERE message_id IN {OF}"),
                 format!("DELETE FROM message_labels WHERE message_id IN {OF}"),
                 format!("DELETE FROM search WHERE rowid IN {OF}"),
+                "DELETE FROM events WHERE calendar_id IN (SELECT id FROM calendars WHERE account_id=?)".into(),
             ] {
                 tx.execute(&sql, [account])?;
             }
-            for table in ["messages", "thread_labels", "threads", "queue", "labels", "changes", "drafts", "aliases", "timers", "leftovers", "log"] {
+            for table in ["messages", "thread_labels", "threads", "queue", "labels", "changes", "drafts", "aliases", "timers", "leftovers", "log", "calendars"] {
                 tx.execute(&format!("DELETE FROM {table} WHERE account_id=?"), [account])?;
             }
             tx.execute("DELETE FROM accounts WHERE id=?", [account])?;

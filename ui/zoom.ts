@@ -16,7 +16,7 @@ export async function restoreZoom() {
   if (zoom !== 1) setZoom(zoom);
 }
 
-const everywhere: Command["where"] = ["list", "reader", "compose"];
+const everywhere: Command["where"] = ["list", "reader", "calendar", "compose"];
 export const zoomCommands: Omit<Command, "group">[] = [
   { name: "Bigger text", keys: ["cmd+="], where: everywhere, run: () => setZoom(zoom + 0.1) },
   { name: "Smaller text", keys: ["cmd+-"], where: everywhere, run: () => setZoom(zoom - 0.1) },

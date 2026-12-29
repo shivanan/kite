@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod act;
+mod agenda;
 mod app;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod backstage;
@@ -65,6 +66,7 @@ fn set_up() -> Setup {
         std::fs::create_dir_all(&folder)?;
         let store = app::open_store(&folder)?;
         demo::fill(&store, count)?;
+        demo::calendars(&store, act::now(), 0)?;
         // The window test adds this later, because its first checks count emails.
         if std::env::var_os("KITE_SELFTEST").is_none() {
             demo::showcase(&store, act::now())?;
@@ -110,6 +112,7 @@ fn main() {
                 later::snooze, later::cancel_timers, later::splits, later::add_split, later::remove_split,
                 later::snippets, later::save_snippet, later::delete_snippet, later::quit,
                 writing::write, writing::name_window, writing::written, writing::put_away,
+                agenda::calendars, agenda::show_calendar, agenda::agenda, agenda::busy_days, agenda::event_details, agenda::week_start, agenda::set_week_start,
                 health::overview, health::startup_note, health::back_up, health::retry_downloads, health::remove_account, $($extra),*
             ]
         };

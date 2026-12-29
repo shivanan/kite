@@ -16,7 +16,7 @@ This folder is the source of truth for Kite's new UI. Build the macOS app to mat
 
 Live versions (need a claude.ai login with access): design system https://claude.ai/artifact/M5pYtbSsyQwLK8X4w4WBN7 · screens https://claude.ai/artifact/Vjtf2pPb5UzmEDrEPtPaCx
 
-## The app has two screens
+## The app has three screens
 
 There is no three-pane layout and no persistent conversation list beside the reader.
 
@@ -37,6 +37,20 @@ Window grid: message strip 76pt | reader (fills) | attachment rail `rail-width` 
 - **Message strip** (NEW component, not yet in the design system; spec below).
 - **Reader**: subject (`title-xl`), account chip + "7 emails · 7 attachments · 6 people", then **every email expanded** as an unboxed `MessageCard` in a column that fills the space left of the attachment rail, which keeps its width. Clicking the name or the "to" line shows that email's details (from, to, cc, date, subject); clicking elsewhere on the header collapses or expands it. Bottom padding lets the last email scroll to the top.
 - **Attachment rail**: `AttachmentRail` exactly as its README describes. It lists all real attachments in the conversation with type tile, name, sender (dot in sender's tone + name) and date, grouped by day, newest first, filterable. Below it is a 48pt footer: "N signature images hidden · Show".
+
+### 3. Calendar
+
+Added after the first two, in the same style. It covers the mail, which is left just as it was underneath.
+
+- **Getting there:** `G C`, or the calendar icon at the top of the sidebar. `G I`, `U` or the mail icon go back to the place you left.
+- **Sidebar** (216pt, `sidebar`): the two icons, a small month, then every account's calendars under its address. A click shows or hides a calendar in Kite only. Hidden ones have a grey swatch and faint name. Days with events have a dot; the days in view are `row-cursor`.
+- **Toolbar** (44pt): Today, earlier, later, the month as `title-xl`, and Day / Week / Month / Year.
+- **Day and week:** 48pt to the hour, 4pt between days. Hours take turns between 4.5% and 2% `ink` over `surface`, so there are no lines (`surface-sunken` is too close to `surface` in the dark). Whole days, and anything of 24 hours or more, run across the top, which stays in place. It opens on the current time, or at 7 AM. Now is a 2pt `danger` line in today's column only.
+- **Month:** a tinted cell for each day. Long events run across the days as bars; the rest are a dot, the time and the title. What doesn't fit is "3 more", which opens the day.
+- **Year:** twelve small months. The busier the day, the deeper its `accent-soft`. A click opens the day.
+- **Events** are filled with their calendar's tone (`*-soft`, with its `*-ink` for text). Overlapping ones share the width. Past ones are faded, declined ones struck out with no fill, and unanswered or "maybe" ones striped. An event on several calendars shows once, with a dot for each.
+- **Event card:** 320pt, `surface-raised` with `shadow-popover`, beside the event. It holds what the attachment rail shows for an invitation, then its calendars and a way to open it in Google Calendar.
+- **Keys:** `D` `W` `M` `Y` change the view, `J` / `K` or the arrows move in time, `T` is today, `N` / `P` move between events, `Enter` opens one and `Esc` closes it.
 
 ### Message strip spec (new)
 
@@ -90,6 +104,7 @@ The screens are deliberately borderless. Where `bundle.css` or a component READM
 
 - [ ] Inbox and Conversation match the screens at 1440×900 in light and dark, with no borders or dividers.
 - [ ] Opening a conversation and pressing U returns to the same list position.
+- [ ] The calendar, in all four views, also has no lines, and going back to the mail keeps your place.
 - [ ] Strip scroll-spy, click-to-jump, and N/P all work, and the rail's ↵ updates the strip.
 - [ ] Signature images never appear in the rail or pills; the hidden count is right.
 - [ ] Every action has its Gmail shortcut; no confirmation dialogs for reversible actions.

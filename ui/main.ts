@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
+import { CalendarScreen } from "./calendar";
 import { preview, type Chip } from "./chips";
 import { Shortcuts, type Command } from "./commands";
 import type { Draft, Target } from "./compose";
@@ -528,6 +529,7 @@ function drawProblem() {
 }
 
 function go(to: Partial<Place>) {
+  calendar.close();
   place = { ...place, ...to };
   // A label belongs to one account, so it can't follow you to another.
   const known = isMailbox(place.label) || accounts.some((a) => a.id === place.account && a.labels.some(([id]) => id === place.label));
@@ -554,6 +556,7 @@ $("filter").onclick = () => setFilter(null);
 const loadAccounts = setUpAccounts((next) => {
   accounts = next;
   drawAbout();
+  calendar.setAccounts(next);
 });
 
 const rowAt = (element: Element | null) => rows.findIndex((r) => String(r.id) === element?.closest<HTMLElement>("li")?.dataset.id);
@@ -973,6 +976,7 @@ const openStatus = () =>
 // Every command, for both the keyboard and the command menu
 
 const both: Command["where"] = ["list", "reader"];
+const anywhere: Command["where"] = [...both, "calendar"];
 /** Moves the cursor a screenful, keeping one row in sight. Rows with attachments are taller. */
 function page(step: 1 | -1) {
   let to = selected;
@@ -982,19 +986,25 @@ function page(step: 1 | -1) {
   }
   select(to === selected ? selected + step : to);
 }
+const calendar = new CalendarScreen(() => (screen === "list" ? list : reader).focus());
+function openCalendar() {
+  // An email you can't see isn't being read.
+  clearTimeout(readTimer);
+  return calendar.open();
+}
 const goTo = (label: string) => () => go({ label });
 
 const group = (name: string, list: Omit<Command, "group">[]): Command[] => list.map((c) => ({ ...c, group: name }));
 
 const commands: Command[] = [
   ...group("Anywhere", [
-    { name: "Command menu", keys: ["cmd+k"], where: both, run: () => void openMenu(), hidden: true },
+    { name: "Command menu", keys: ["cmd+k"], where: anywhere, run: () => void openMenu(), hidden: true },
     { name: "Search", keys: ["/"], where: ["list"], run: searchAll },
     { name: "Search this conversation", keys: ["/", "cmd+f"], where: ["reader"], run: openFind },
     { name: "Search all mail", keys: [], where: ["reader"], run: searchAll },
-    { name: "Undo", keys: ["z"], where: both, run: undo },
-    { name: "Send the last email now", keys: ["cmd+shift+z"], where: both, run: () => sendNow() },
-    { name: "Keyboard shortcuts", keys: ["?"], where: both, run: () => showSheet(commands) },
+    { name: "Undo", keys: ["z"], where: anywhere, run: undo },
+    { name: "Send the last email now", keys: ["cmd+shift+z"], where: anywhere, run: () => sendNow() },
+    { name: "Keyboard shortcuts", keys: ["?"], where: anywhere, run: () => showSheet(commands) },
   ]),
   ...group("Moving around", [
     { name: "Next conversation", keys: ["j"], where: both, run: () => select(selected + 1), hidden: true },
@@ -1070,19 +1080,20 @@ const commands: Command[] = [
   ]),
   ...group("Go to", [
     { name: "Go to inbox", keys: ["g i"], where: both, run: () => showPart("first") },
+    { name: "Go to calendar", keys: ["g c"], where: both, run: openCalendar },
     { name: "Go to other", keys: ["g o"], where: both, run: () => showPart("other") },
-    { name: "Go to snoozed", keys: ["g h"], where: both, run: goTo("REMINDERS") },
+    { name: "Go to snoozed", keys: ["g h"], where: anywhere, run: goTo("REMINDERS") },
     { name: "Snippets", keys: ["g ;"], where: both, run: () => attempt(manageSnippets) },
     { name: "Add a part to the inbox", keys: [], where: both, run: addSplit },
     { name: "Remove a part from the inbox", keys: [], where: both, run: removeSplit },
-    { name: "Go to starred", keys: ["g s"], where: both, run: goTo("STARRED") },
-    { name: "Go to drafts", keys: ["g d"], where: both, run: goTo("DRAFT") },
-    { name: "Go to sent", keys: ["g t"], where: both, run: goTo("SENT") },
-    { name: "Go to done", keys: ["g e"], where: both, run: goTo("DONE") },
-    { name: "Go to muted", keys: ["g m"], where: both, run: goTo("MUTED") },
-    { name: "Go to spam", keys: ["g !"], where: both, run: goTo("SPAM") },
-    { name: "Go to bin", keys: ["g #"], where: both, run: goTo("TRASH") },
-    { name: "Go to all mail", keys: ["g a"], where: both, run: goTo("ALL") },
+    { name: "Go to starred", keys: ["g s"], where: anywhere, run: goTo("STARRED") },
+    { name: "Go to drafts", keys: ["g d"], where: anywhere, run: goTo("DRAFT") },
+    { name: "Go to sent", keys: ["g t"], where: anywhere, run: goTo("SENT") },
+    { name: "Go to done", keys: ["g e"], where: anywhere, run: goTo("DONE") },
+    { name: "Go to muted", keys: ["g m"], where: anywhere, run: goTo("MUTED") },
+    { name: "Go to spam", keys: ["g !"], where: anywhere, run: goTo("SPAM") },
+    { name: "Go to bin", keys: ["g #"], where: anywhere, run: goTo("TRASH") },
+    { name: "Go to all mail", keys: ["g a"], where: anywhere, run: goTo("ALL") },
     { name: "Go to label", keys: ["g l"], where: both, run: goToLabel },
     { name: "Show only unread", keys: [], where: both, run: () => setFilter("unread") },
     { name: "Show only starred", keys: ["shift+s"], where: both, run: () => setFilter("starred") },
@@ -1096,19 +1107,20 @@ const commands: Command[] = [
   ...group("Kite", [
     { name: "Compact mode on or off", keys: [], where: ["list"], run: () => attempt(toggleCompact) },
     ...zoomCommands,
-    { name: "Add account", keys: [], where: both, run: () => $("add").click() },
-    { name: "Status and activity", keys: [], where: both, run: openStatus },
-    { name: "Remove an account", keys: [], where: both, run: openStatus },
+    { name: "Add account", keys: [], where: anywhere, run: () => $("add").click() },
+    { name: "Status and activity", keys: [], where: anywhere, run: openStatus },
+    { name: "Remove an account", keys: [], where: anywhere, run: openStatus },
   ]),
+  ...group("Calendar", calendar.commands()),
   ...writingCommands(),
 ];
 
 const shortcuts = new Shortcuts(commands);
 
-const MENU_ORDER = ["Actions", "Go to", "Conversation", "Labels", "Moving around", "Kite", "Anywhere"];
+const MENU_ORDER = ["Calendar", "Actions", "Go to", "Conversation", "Labels", "Moving around", "Kite", "Anywhere"];
 
 async function openMenu() {
-  const here = screen === "list" ? "list" : "reader";
+  const here = calendar.isOpen ? "calendar" : screen === "list" ? "list" : "reader";
   type Choice = Pick<Command, "run">;
   const items: Item<Choice>[] = commands
     .filter((c) => !c.hidden && c.where.includes(here))
@@ -1119,6 +1131,7 @@ async function openMenu() {
 }
 
 function searchFor(query: string) {
+  calendar.close();
   leave();
   search.value = query;
   limit = PAGE;
@@ -1140,12 +1153,18 @@ $("do-forward").onclick = () => void answer("forward")();
 onUndo(() => void undo());
 onSendNow(() => void sendNow());
 $("write").onclick = () => void compose();
+for (const button of document.querySelectorAll<HTMLElement>(".to-calendar")) button.onclick = () => void openCalendar();
+for (const button of document.querySelectorAll<HTMLElement>(".to-mail")) button.onclick = () => calendar.close();
 
 await onKey(reader, (chord) => {
   // These were meant for the email whose window is on its way.
   if (opening) return true;
   if (document.querySelector("dialog[open]")) return false;
   const focus = document.activeElement;
+  if (calendar.isOpen) {
+    if (focus instanceof HTMLButtonElement && (chord === "enter" || chord === "space")) return false;
+    return shortcuts.press("calendar", chord);
+  }
   if (focus === $("find")) return finder.key(chord);
   if (focus === search) {
     if (chord === "arrowdown") select(selected + 1);

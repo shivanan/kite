@@ -8,6 +8,9 @@ use kite_core::store::{Store, StoredMail, ALL_MAIL};
 use kite_core::{demo, Result};
 use std::time::Instant;
 
+/// Dec 29, 2026.
+const NOON: i64 = 1_798_516_800_000;
+
 fn main() -> Result<()> {
     let count = std::env::args().nth(1).and_then(|n| n.parse().ok()).unwrap_or(100_000);
     let dir = tempfile::tempdir()?;
@@ -74,5 +77,11 @@ fn main() -> Result<()> {
     for query in ["review", "t", "me", "please review the", "ref077777", "from:ana invoice", "is:unread budget", "is:starred", "zzzz"] {
         measure(&format!("search \"{query}\""), 100.0, &mut || store.search(None, query, 100).map(drop))?;
     }
+    demo::calendars(&store, NOON, 20_000)?;
+    let day = |text: &str| text.parse::<jiff::civil::Date>().unwrap();
+    println!("INFO  {} calendars, {} events in December 2026", store.calendars()?.len(), store.agenda(day("2026-12-01"), day("2026-12-31"), NOON)?.len());
+    measure("a week of 20,000 events", 30.0, &mut || store.agenda(day("2026-12-28"), day("2027-01-03"), NOON).map(drop))?;
+    measure("a month of them", 40.0, &mut || store.agenda(day("2026-11-30"), day("2027-01-10"), NOON).map(drop))?;
+    measure("a year of them", 50.0, &mut || store.busy_days(day("2026-01-01"), day("2026-12-31")).map(drop))?;
     std::process::exit(slow as i32);
 }

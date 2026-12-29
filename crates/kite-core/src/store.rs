@@ -113,7 +113,7 @@ CREATE INDEX unshown ON messages(id) WHERE shown IS NULL;
 ALTER TABLE threads ADD COLUMN shown TEXT NOT NULL DEFAULT '[0,[]]';
 PRAGMA user_version = 7;
 ";
-const UPGRADES: [&str; 7] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7];
+const UPGRADES: [&str; 8] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, crate::agenda::SCHEMA];
 
 /// Sync stops when less than this is free, in bytes, so the Mac itself doesn't run out.
 const KEEP_FREE: u64 = 1_000_000_000;
@@ -1337,7 +1337,7 @@ mod tests {
             assert_eq!(store.drafts(None).unwrap().len(), (version >= 2) as usize);
             assert!(store.activity(5).unwrap().is_empty());
             let (saved, made) = crate::backup::list(dir.path()).remove(0);
-            assert!(saved.ends_with("before-version-7.sqlite3"));
+            assert!(saved.ends_with("before-version-8.sqlite3"));
             let fresh = tempfile::tempdir().unwrap();
             let restored = Store::open(&crate::backup::database(fresh.path())).unwrap();
             restored.restore(&saved, made).unwrap();

@@ -3,7 +3,6 @@
 Deferred from version 1 (see [the plan](docs/PLAN.md)):
 - AI features, built on the command layer. Cloud AI may trigger Google's security assessment, so check first.
 - Command-line tool. It opens a second way into mail, so it needs access controls.
-- Calendar
 - Mobile
 - Windows and Linux builds. `keychain.rs` and `reader_keys.rs` are Mac only.
 - Themes
@@ -15,6 +14,10 @@ Redesign (see [the spec](docs/design/HANDOFF.md)):
 - Gmail's categories (Promotions, Updates…) aren't tabs. Kite's own parts of the inbox can do the same.
 - Photos of senders need another Google permission, so signing in again. Until then, initials.
 - Drive links are named after their text in the email, since Kite can't ask Drive.
+
+Calendar:
+- It shows sample events only (`KITE_DEMO`). Reading Google Calendar, then adding, changing and deleting events, come next.
+- Not planned yet: adding Google Meet links, moving events between accounts, making or sharing whole calendars, rooms, tasks, guests' free times, booking pages, calendars that aren't Google's, searching events.
 
 Needed during version 1:
 - Emails you are writing are only on this computer. Gmail's own drafts are listed but can't be edited in Kite.

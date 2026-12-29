@@ -278,6 +278,62 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("G then I shows every inbox", title() === "All inboxes" && current() === "All inboxes", `${title()}; ${current()}`);
     await click(place("More"));
 
+    // The calendar
+    const body = $("cal-body");
+    const card = $("cal-card");
+    const events = () => [...body.querySelectorAll<HTMLElement>("[data-event]")];
+    const called = (name: string) => events().find((e) => e.textContent!.includes(name))!;
+    await type("g", 5);
+    await type("c", 8);
+    await wait(300);
+    const lined = () => {
+      const days = [...body.querySelectorAll(".cal-day")].map((d) => d.getBoundingClientRect());
+      return days.length === 7 && [...body.querySelectorAll(".cal-heads button")].every((h, i) => Math.abs(h.getBoundingClientRect().left - days[i].left) < 1 && Math.abs(h.getBoundingClientRect().right - days[i].right) < 1);
+    };
+    check("G then C opens the calendar, its headings above their days", "calendar" in document.body.dataset && lined() && document.activeElement === $("calendar"), `${$("cal-title").textContent}`);
+    const calendarNames = [...$("cal-list").querySelectorAll(".k-side-label")].map((l) => l.textContent).join();
+    check("every account's calendars are listed", calendarNames === "Calendar,Family,Holidays,Calendar,Product team,Release dates" && $("cal-list").querySelectorAll(".k-side-head").length === 2, calendarNames);
+    const reviews = events().filter((e) => e.textContent!.includes("Design review"));
+    const [a, b] = [reviews[0].getBoundingClientRect(), called("Budget check").getBoundingClientRect()];
+    check("a meeting on two calendars shows once, beside what overlaps it", reviews.length === 1 && reviews[0].querySelectorAll(".cal-dots i").length === 2 && a.right <= b.left + 1 && a.bottom > b.top, `${reviews.length}; ${a.right}, ${b.left}`);
+    check("no borders in the calendar", !bordered(document).length, bordered(document).join());
+    await picture("calendar-week");
+    called("Design review").scrollIntoView({ block: "center" });
+    await click(called("Design review"));
+    await wait(200);
+    const box = card.getBoundingClientRect();
+    check("a click opens the event beside it", !card.hidden && box.right <= innerWidth && box.bottom <= innerHeight && ["Every week on Tue", "Ana Silva", "Walk through"].every((t) => card.textContent!.includes(t)) && /Join Google Meet|This has ended/.test(card.textContent!) && !card.textContent!.includes("alert"), card.textContent ?? "");
+    await picture("calendar-event");
+    await type("\u001b", 53);
+    check("Escape closes it", card.hidden && "calendar" in document.body.dataset);
+    const waits: number[] = [];
+    const views: [string, number, string][] = [["m", 46, ".cal-week"], ["y", 16, ".cal-year section"], ["d", 2, ".cal-day"], ["w", 13, ".cal-day"], ["j", 38, ".cal-day"], ["k", 40, ".cal-day"]];
+    for (const [key, code, shows] of views) {
+      const old = body.firstElementChild;
+      const start = performance.now();
+      await invoke("selftest_key", { key, code, mods: "" });
+      while (body.firstElementChild === old && performance.now() - start < 1000) await wait(1);
+      await painted();
+      waits.push(Math.round(performance.now() - start));
+      check(`${key.toUpperCase()} works in the calendar`, body.querySelector(shows) !== null);
+      const cells = [...body.querySelectorAll(".cal-week:first-of-type .cal-cell, .cal-names + .cal-week .cal-cell")].map((c) => c.getBoundingClientRect());
+      if (key === "m") check("the days of the month have space between them", cells.length === 7 && cells.every((c, i) => !i || Math.round(c.left - cells[i - 1].right) === 4), cells.map((c) => `${c.left}-${c.right}`).join());
+      if (key === "m" || key === "y" || key === "d") await picture(`calendar-${key}`);
+    }
+    // Pictures take over the screen for a moment, so the first ones are given more room.
+    check("each within a blink", Math.max(...waits) < 100, waits.join());
+    notes.push(`calendar views ${waits.join(", ")} ms`);
+    const all = events().length;
+    const family = [...$("cal-list").querySelectorAll<HTMLElement>("button")].find((e) => e.textContent === "Family")!;
+    await click(family);
+    await wait(200);
+    check("a click hides a calendar", events().length < all && !called("School run"), `${all}, ${events().length}`);
+    await click([...$("cal-list").querySelectorAll<HTMLElement>("button")].find((e) => e.textContent === "Family")!);
+    await wait(200);
+    await type("g", 5);
+    await type("i", 34);
+    check("G then I goes back to the list", !("calendar" in document.body.dataset) && document.activeElement === list && events().length === all);
+
     await type("?", 44, "shift");
     const sheet = $<HTMLDialogElement>("sheet");
     check("? lists the shortcuts", sheet.open && sheet.scrollTop === 0 && ["Archive", "Snooze", "Go to starred", "Next conversation"].every((name) => sheet.textContent!.includes(name)));

@@ -12,7 +12,7 @@
 ## Scope
 - **Core:** multiple accounts, reading, compose and reply, labels, search, Cmd+K, undo, 10-second undo send, offline use.
 - **Accepted extras:** snooze and send later, custom split inbox, unified inbox, AI groundwork, snippets with fill-ins, follow-up reminders.
-- **Not now:** AI features, command-line tool, calendar, mobile, Windows and Linux builds, themes, custom shortcuts, non-Gmail accounts. These go in `TODOS.md`.
+- **Not now:** AI features, command-line tool, mobile, Windows and Linux builds, themes, custom shortcuts, non-Gmail accounts. These go in `TODOS.md`.
 
 ## Architecture
 ```
