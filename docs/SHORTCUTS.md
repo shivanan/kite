@@ -106,6 +106,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Unread / important | none: Gmail uses their keys | in the command menu |
 | No reply | Shift+R | works. In a conversation, Superhuman uses it for a pop-out reply |
 | **Windows** | | |
+| Compact mode: one line for each conversation | none | in the command menu, from the list |
 | Bigger / smaller / normal text | Cmd+= / Cmd+- / Cmd+0 | works |
 | Find within page | Cmd+F, or / in a conversation | works |
 | New / next / previous / close tab | Cmd+T / Cmd+Shift+] / Cmd+Shift+[ / Cmd+W | undecided: tabs are not in the plan |

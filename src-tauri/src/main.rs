@@ -104,7 +104,7 @@ fn main() {
                 act::act, act::mark_read, act::undo, act::label_choices, act::create_label, act::senders, act::people,
                 act::drafts, act::draft, act::new_draft, act::answer_draft, act::save_draft, act::change_sender, act::attach,
                 act::send_draft, act::send_now, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,
-                act::print, act::set_zoom, act::zoom, act::set_reading, act::open_url, act::check_now, act::unschedule,
+                act::print, act::set_zoom, act::zoom, act::compact, act::set_compact, act::set_reading, act::open_url, act::check_now, act::unschedule,
                 later::snooze, later::cancel_timers, later::splits, later::add_split, later::remove_split,
                 later::snippets, later::save_snippet, later::delete_snippet, later::quit,
                 writing::write, writing::name_window, writing::written, writing::put_away,

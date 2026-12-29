@@ -286,6 +286,18 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await type("\u001b", 53);
     await wait(200);
     await type("x", 7);
+    const at = rowOf(row()!);
+    await type("k", 40, "cmd");
+    await choose("compact");
+    await wait(200);
+    const top = (e: Element) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2);
+    const parts = [".k-msg-sender", ".k-msg-sub", "time"].map((q) => at.querySelector(q)!);
+    check("compact mode puts each conversation on one line without a picture", at.offsetHeight === 32 && !at.querySelector<HTMLElement>(".k-avatar")!.offsetHeight && parts.every((p) => Math.abs(top(p) - top(at)) <= 2) && (await invoke("compact")) === true, `${at.offsetHeight}; ${parts.map(top)} in ${top(at)}`);
+    await picture("compact");
+    await type("k", 40, "cmd");
+    await choose("compact");
+    await wait(200);
+    check("and the command puts two lines back", at.offsetHeight === 56 && (await invoke("compact")) === false);
     check("the title says how many are selected", $("place-about").textContent === "1 selected");
     await type("x", 7);
   };

@@ -149,6 +149,16 @@ function drawPicked() {
   drawAbout();
 }
 
+/** One line for each conversation, without pictures. The current one stays where it is on screen. */
+async function toggleCompact() {
+  const row = elements.get(rows[selected]?.id)?.element;
+  const before = row?.offsetTop ?? 0;
+  const compact = document.body.toggleAttribute("data-compact");
+  if (row && list.scrollTop > 0) list.scrollTop += row.offsetTop - before;
+  row?.scrollIntoView({ block: "nearest" });
+  await invoke("set_compact", { compact });
+}
+
 function mark() {
   const element = rows[selected] && elements.get(rows[selected].id)?.element;
   if (element) element.ariaSelected = "true";
@@ -1029,6 +1039,7 @@ const commands: Command[] = [
     })),
   ]),
   ...group("Kite", [
+    { name: "Compact mode on or off", keys: [], where: ["list"], run: () => attempt(toggleCompact) },
     ...zoomCommands,
     { name: "Add account", keys: [], where: both, run: () => $("add").click() },
     { name: "Status and activity", keys: [], where: both, run: openStatus },
@@ -1111,7 +1122,8 @@ await listen<number>("quit-asked", async ({ payload: count }) => {
   const yes = await confirm(`${emails} scheduled. Kite can only send while it is running. Quit anyway?`, "Quit");
   await invoke("quit", { yes });
 });
-await Promise.all([loadIcons(), loadAccounts()]);
+const [compact] = await Promise.all([invoke<boolean>("compact"), loadIcons(), loadAccounts()]);
+document.body.toggleAttribute("data-compact", compact === true);
 await loadSplits();
 await refresh(false);
 await draftsChanged();

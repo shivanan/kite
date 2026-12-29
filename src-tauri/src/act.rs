@@ -433,6 +433,17 @@ pub fn zoom(app: State<App>) -> Answer<f64> {
     Ok(app.store.setting("zoom").map_err(text)?.and_then(|z| z.parse().ok()).unwrap_or(1.0))
 }
 
+/// Whether lists show each conversation on one line.
+#[tauri::command(async)]
+pub fn compact(app: State<App>) -> Answer<bool> {
+    Ok(app.store.setting("compact").map_err(text)?.as_deref() == Some("yes"))
+}
+
+#[tauri::command(async)]
+pub fn set_compact(app: State<App>, compact: bool) -> Answer<()> {
+    app.store.set_setting("compact", if compact { "yes" } else { "no" }).map_err(text)
+}
+
 /// Tells the key monitor whether an email has focus.
 #[tauri::command]
 pub fn set_reading(reading: bool) {
