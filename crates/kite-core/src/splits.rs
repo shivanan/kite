@@ -12,10 +12,17 @@ use std::collections::HashSet;
 /// Kite's own labels for the parts. `SPLIT:0` is everything that no part claimed.
 const PREFIX: &str = "SPLIT:";
 const IMPORTANT: &str = "is:important";
-/// Gmail's own tabs, in its order. You choose which ones Kite has.
-const GMAIL: [(&str, &str); 5] = [("Primary", "category:primary"), ("Promotions", "category:promotions"), ("Social", "category:social"), ("Updates", "category:updates"), ("Forums", "category:forums")];
+/// What Gmail sorts by itself, in the order shown. You choose which ones Kite has; it starts with Primary.
+const GMAIL: [(&str, &str); 6] = [("Important", IMPORTANT), ("Primary", "category:primary"), ("Promotions", "category:promotions"), ("Social", "category:social"), ("Updates", "category:updates"), ("Forums", "category:forums")];
 
 const CATEGORIES: [&str; 5] = [PRIMARY, "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"];
+
+pub(crate) const SCHEMA: &str = "
+-- Kite used to start with Important. Whoever left it at that gets Primary; whoever chose their own parts keeps them.
+UPDATE splits SET name='Primary', query='category:primary' WHERE query='is:important' AND (SELECT count(*) FROM splits)=1;
+UPDATE splits SET position=0 WHERE query='is:important';
+PRAGMA user_version = 15;
+";
 
 /// One of Gmail's tabs, and whether your inbox has it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -24,8 +31,8 @@ pub struct GmailTab {
     pub on: bool,
 }
 
-fn is_gmails(query: &str) -> bool {
-    GMAIL.iter().any(|(_, q)| *q == query)
+fn is_category(query: &str) -> bool {
+    query != IMPORTANT && GMAIL.iter().any(|(_, q)| *q == query)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -49,7 +56,7 @@ pub(crate) struct Rule {
 pub(crate) fn rules(tx: &Transaction) -> Result<Vec<Rule>> {
     let mut query = tx.prepare_cached("SELECT id, query FROM splits ORDER BY position")?;
     let mut rows: Vec<(i64, String)> = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
-    rows.sort_by_key(|(_, text)| if is_gmails(text) { 2 } else { i32::from(text == IMPORTANT) });
+    rows.sort_by_key(|(_, text)| if is_category(text) { 2 } else { i32::from(text == IMPORTANT) });
     let mut rules = vec![];
     for (id, text) in rows {
         // Checked when it was added.
@@ -150,8 +157,8 @@ impl Store {
                 Ok(Split { id, name: r.get(1)?, query: r.get(2)?, label: format!("{PREFIX}{id}"), unread: 0, count: 0 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        // With all of Gmail's tabs, nothing is ever left over.
-        if !all.is_empty() && all.iter().filter(|s| is_gmails(&s.query)).count() < GMAIL.len() {
+        // With all five categories, nothing is ever left over.
+        if !all.is_empty() && all.iter().filter(|s| is_category(&s.query)).count() < CATEGORIES.len() {
             all.push(Split { id: 0, name: "Other".into(), query: String::new(), label: format!("{PREFIX}0"), unread: 0, count: 0 });
         }
         let mut count = db.prepare_cached(
@@ -182,7 +189,7 @@ impl Store {
         Ok(GMAIL.iter().map(|(name, query)| GmailTab { name, on: known.iter().any(|k| k == query) }).collect())
     }
 
-    /// Shows these of Gmail's tabs and no others, in Gmail's order after the parts you have.
+    /// Shows these of Gmail's tabs and no others: Important first, then the parts you added, then the categories.
     pub fn set_gmail_tabs(&self, names: &[String]) -> Result<()> {
         self.write(|tx| {
             let last: i64 = tx.query_row("SELECT coalesce(max(position),0) FROM splits", [], |r| r.get(0))?;
@@ -191,7 +198,7 @@ impl Store {
                     tx.execute("DELETE FROM splits WHERE query=?", [query])?;
                     continue;
                 }
-                let place = last + 1 + i as i64;
+                let place = if *query == IMPORTANT { 0 } else { last + 1 + i as i64 };
                 if tx.execute("UPDATE splits SET position=? WHERE query=?", params![place, query])? == 0 {
                     tx.execute("INSERT INTO splits(name, query, position) VALUES(?,?,?)", params![name, query, place])?;
                 }

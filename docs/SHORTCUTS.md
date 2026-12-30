@@ -108,7 +108,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Inbox / starred / drafts / sent | G then I / S / D / T | works |
 | Done / muted / spam / bin / all mail | G then E / M / ! / # / A | works |
 | Label | G then L | works |
-| Important / other | G then I / O | works; I shows all inboxes, at the first part |
+| Inbox / other | G then I / O | works; I shows all inboxes, at the first part |
 | Reminders | G then H | works |
 | Snippets | G then ; | works |
 | **Filters** | | |

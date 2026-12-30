@@ -1298,7 +1298,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await type("\r", 36);
   };
   const shows = (id: string | undefined) => list.querySelector<HTMLElement>(`li[data-id="${id}"]`);
-  check("the inbox opens on its first part", tab().startsWith("Important") && tabs().length === 2, tab());
+  check("the inbox opens on its first part", tabs().join() === "Primary,Other" && tab().startsWith("Primary"), tabs().join());
   const important = row();
   await type("\r", 36);
   // Straight after leaving an email, where Tab means something else.
@@ -1306,7 +1306,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await type("\t", 48);
   check("Tab shows the next part", tab().startsWith("Other") && !!row() && !shows(important), tab());
   await type("\u0019", 48, "shift");
-  check("Shift+Tab goes back", tab().startsWith("Important") && !!shows(important), tab());
+  check("Shift+Tab goes back", tab().startsWith("Primary") && !!shows(important), tab());
   check("the parts sit between the title and the first row", ...inOrder("place-name", "splits", "rows"));
 
   // Gmail's own tabs, only if you ask for them.
@@ -1320,25 +1320,25 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await clickOn($("splits").querySelector(".split-add")!);
   check("the plus after the parts offers Gmail's tabs first", $<HTMLDialogElement>("menu").open && $("menu-list").firstElementChild!.textContent!.startsWith("Gmail's tabs"), $("menu-list").textContent ?? "");
   await type("\r", 36);
-  check("none is on until you choose", $<HTMLDialogElement>("gmail-tabs").open && boxes().length === 5 && boxes().every((b) => !b.checked) && !bordered(document).length, bordered(document).join());
-  for (const name of ["Promotions", "Updates"]) await clickOn(boxes().find((b) => b.value === name)!);
+  check("only Primary is on until you choose", $<HTMLDialogElement>("gmail-tabs").open && boxes().map((b) => b.value).join() === "Important,Primary,Promotions,Social,Updates,Forums" && boxes().filter((b) => b.checked).map((b) => b.value).join() === "Primary" && !bordered(document).length, bordered(document).join());
+  for (const name of ["Important", "Updates"]) await clickOn(boxes().find((b) => b.value === name)!);
   if (wanted) await picture("gmail-tabs");
   await clickOn($("gmail-tabs-save"));
   for (let i = 0; i < 30 && tabs().length < 4; i++) await wait(100);
-  check("the chosen ones join the parts", tabs().join() === "Important,Promotions,Updates,Other" && tab().startsWith("Important") && !!shows(important) && document.activeElement !== document.body, tabs().join());
-  await type("\t", 48);
-  check("and have emails in them", tab().startsWith("Promotions") && !!row() && !shows(important), tab());
+  check("the chosen ones join the parts", tabs().join() === "Important,Primary,Updates,Other" && tab().startsWith("Primary") && !!row() && !shows(important) && document.activeElement !== document.body, tabs().join());
+  await type("\u0019", 48, "shift");
+  check("Important is the first, and claims its emails", tab().startsWith("Important") && !!shows(important), tab());
   if (wanted) await picture("gmail-tabs-shown");
   await type("k", 40, "cmd");
   await choose("gmail categories");
   await wait(200);
-  for (const box of boxes().filter((b) => b.checked)) await clickOn(box);
+  for (const box of boxes().filter((b) => b.checked && b.value !== "Primary")) await clickOn(box);
   await clickOn($("gmail-tabs-save"));
   for (let i = 0; i < 30 && tabs().length > 2; i++) await wait(100);
   // Off the list, or later checks that only pretend to point at a row would compete with the real pointer.
   await clickOn($("place-name"));
   list.focus();
-  check("and can go again", tabs().join() === "Important,Other" && !!shows(important), tabs().join());
+  check("and can go again", tabs().join() === "Primary,Other" && !!shows(important), tabs().join());
 
   const snoozed = row();
   await type("b", 11);

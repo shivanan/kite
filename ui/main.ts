@@ -264,7 +264,7 @@ async function refresh(keepPlace: boolean, hold = false) {
 }
 
 function drawSplits() {
-  $("splits").hidden = place.label !== "INBOX" || !splits.length || searching();
+  $("splits").hidden = place.label !== "INBOX" || searching();
   $("splits").replaceChildren(...splits.map((s) => {
     const button = el("button", "", s.name);
     if (s.unread) button.append(el("span", "k-side-count", s.unread.toLocaleString()));
@@ -768,7 +768,7 @@ const addSplit = () =>
   attempt(async () => {
     const GMAIL = "Gmail's tabs";
     const examples = ["from:@company.com", "label:receipts", "subject:invoice", "is:starred"].map((value) => ({ name: value, hint: "example", value }));
-    const query = await pick("Which emails? A search, such as from:@company.com", [{ name: GMAIL, also: ["Promotions", "Social", "Updates", "Forums", "Primary", "category", "label:category"], hint: "Promotions, Social, Updates…", value: GMAIL }, ...examples], (typed) => ({ name: `Emails matching ${typed}`, value: typed }), true);
+    const query = await pick("Which emails? A search, such as from:@company.com", [{ name: GMAIL, also: ["Important", "Promotions", "Social", "Updates", "Forums", "Primary", "category", "label:category"], hint: "Important, Promotions, Updates…", value: GMAIL }, ...examples], (typed) => ({ name: `Emails matching ${typed}`, value: typed }), true);
     if (query === GMAIL) return gmailTabs();
     if (!query) return;
     const name = await pick<string>("A name for this part of the inbox", [], (typed) => ({ name: typed, value: typed }));
@@ -1196,7 +1196,7 @@ const commands: Command[] = [
     { name: "Go to other", keys: ["g o"], where: both, run: () => showPart("other") },
     { name: "Go to snoozed", keys: ["g h"], where: anywhere, run: goTo("REMINDERS") },
     { name: "Snippets", keys: ["g ;"], where: both, run: () => attempt(manageSnippets) },
-    { name: "Choose Gmail's tabs for the inbox", also: ["Gmail tabs: Promotions, Social, Updates, Forums, Primary", "Gmail categories"], keys: [], where: both, run: () => attempt(gmailTabs) },
+    { name: "Choose Gmail's tabs for the inbox", also: ["Gmail tabs: Important, Promotions, Social, Updates, Forums, Primary", "Gmail categories"], keys: [], where: both, run: () => attempt(gmailTabs) },
     { name: "Add a part to the inbox", keys: [], where: both, run: addSplit },
     { name: "Remove a part from the inbox", keys: [], where: both, run: removeSplit },
     { name: "Go to starred", keys: ["g s"], where: anywhere, run: goTo("STARRED") },

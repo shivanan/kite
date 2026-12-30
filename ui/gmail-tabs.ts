@@ -4,6 +4,7 @@ import { el } from "./parts";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const ABOUT: Record<string, string> = {
+  Important: "What Gmail expects you to care about",
   Primary: "People you know, and whatever fits nowhere else",
   Promotions: "Offers and marketing",
   Social: "Social networks and sharing sites",

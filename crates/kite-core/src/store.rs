@@ -113,7 +113,7 @@ CREATE INDEX unshown ON messages(id) WHERE shown IS NULL;
 ALTER TABLE threads ADD COLUMN shown TEXT NOT NULL DEFAULT '[0,[]]';
 PRAGMA user_version = 7;
 ";
-const UPGRADES: [&str; 14] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, crate::agenda::SCHEMA, crate::event_changes::SCHEMA, crate::invitations::SCHEMA, crate::reminders::SCHEMA, crate::event_emails::SCHEMA, crate::marks::SCHEMA, crate::codes::SCHEMA];
+const UPGRADES: [&str; 15] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, crate::agenda::SCHEMA, crate::event_changes::SCHEMA, crate::invitations::SCHEMA, crate::reminders::SCHEMA, crate::event_emails::SCHEMA, crate::marks::SCHEMA, crate::codes::SCHEMA, crate::splits::SCHEMA];
 
 /// Sync stops when less than this is free, in bytes, so the Mac itself doesn't run out.
 const KEEP_FREE: u64 = 1_000_000_000;
@@ -280,7 +280,7 @@ impl Store {
             // Each upgrade happens completely or not at all.
             let tx = writer.transaction()?;
             tx.execute_batch(upgrade)?;
-            if *upgrade == SCHEMA_3 {
+            if [SCHEMA_3, crate::splits::SCHEMA].contains(upgrade) {
                 crate::splits::sort_inbox(&tx)?;
             }
             tx.commit()?;
@@ -1365,6 +1365,20 @@ mod tests {
         drop(Store::open(&path).unwrap());
         Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
         assert!(matches!(Store::open(&path), Err(Error::Unusable(_))), "never guess at a newer version");
+    }
+
+    #[test]
+    fn important_becomes_primary_unless_you_chose_your_own_parts() {
+        let after = |changes: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = crate::backup::database(dir.path());
+            Connection::open(&path).unwrap().execute_batch(&(UPGRADES[..14].concat() + changes)).unwrap();
+            Store::open(&path).unwrap().splits(None).unwrap().into_iter().map(|s| s.name).collect::<Vec<_>>()
+        };
+        assert_eq!(after(""), ["Primary", "Other"]);
+        assert_eq!(after("INSERT INTO splits(name, query, position) VALUES('Boss', 'from:boss', 2);"), ["Important", "Boss", "Other"]);
+        assert_eq!(after("UPDATE splits SET name='Boss', query='from:boss';"), ["Boss", "Other"]);
+        assert!(after("DELETE FROM splits;").is_empty());
     }
 
     #[test]

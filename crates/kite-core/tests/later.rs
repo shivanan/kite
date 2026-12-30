@@ -346,6 +346,7 @@ async fn the_inbox_is_split_and_stays_right_as_mail_changes() {
         m.add(4, "t4", &["IMPORTANT"], "archived invoice");
     })
     .await;
+    w.store.set_gmail_tabs(&["Important".into()]).unwrap();
     let look = || {
         let all = w.store.splits(None).unwrap();
         all.iter().map(|s| (s.name.clone(), w.subjects(&s.label))).collect::<Vec<_>>()
@@ -387,9 +388,10 @@ async fn gmails_own_tabs_are_there_if_you_want_them() {
     let choose = |names: &[&str]| w.store.set_gmail_tabs(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap();
     let on = || w.store.gmail_tabs().unwrap().into_iter().filter(|t| t.on).map(|t| t.name).collect::<Vec<_>>();
     let before = look();
-    assert!(on().is_empty(), "only if you ask for them");
-    choose(&["Updates", "Promotions"]);
-    assert_eq!(on(), ["Promotions", "Updates"]);
+    assert_eq!(before, ["Primary: ticket, note to self", "Other: receipt, offer, offer you like"], "what Kite starts with");
+    assert_eq!(on(), ["Primary"]);
+    choose(&["Updates", "Promotions", "Important"]);
+    assert_eq!(on(), ["Important", "Promotions", "Updates"]);
     assert_eq!(look(), ["Important: offer you like", "Promotions: offer", "Updates: receipt", "Other: ticket, note to self"]);
     // New mail and moves in Gmail go to the right one.
     w.gmail().add(7, "t7", &["INBOX", "CATEGORY_PROMOTIONS"], "sale");
@@ -399,6 +401,9 @@ async fn gmails_own_tabs_are_there_if_you_want_them() {
     // Your own part still goes first, and with all of them there is no "Other".
     w.store.add_split("Sales", "subject:sale").unwrap();
     choose(&["Primary", "Promotions", "Social", "Updates", "Forums"]);
+    assert!(!on().contains(&"Important"));
+    // It can come back, and is first again.
+    choose(&["Primary", "Promotions", "Social", "Updates", "Forums", "Important"]);
     assert_eq!(look(), ["Important: offer you like", "Sales: sale", "Primary: ticket, note to self", "Promotions: receipt, offer", "Social: ", "Updates: ", "Forums: "]);
     assert_eq!(w.store.search(None, "category:promotions", 10).unwrap().unwrap().len(), 4);
     // A category Gmail may add one day must not hide an email.
@@ -407,8 +412,10 @@ async fn gmails_own_tabs_are_there_if_you_want_them() {
     assert_eq!(look()[2], "Primary: surprise, ticket, note to self");
     let sales = w.store.splits(None).unwrap()[1].id;
     w.store.remove_split(sales).unwrap();
+    choose(&["Primary"]);
+    assert_eq!(look(), ["Primary: surprise, ticket, note to self", "Other: sale, receipt, offer, offer you like"]);
     choose(&[]);
-    assert_eq!(look(), [before[0].clone(), "Other: surprise, sale, ticket, note to self, receipt, offer".into()]);
+    assert!(look().is_empty(), "one list");
 }
 
 #[tokio::test]
