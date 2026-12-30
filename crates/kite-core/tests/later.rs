@@ -372,6 +372,46 @@ async fn the_inbox_is_split_and_stays_right_as_mail_changes() {
 }
 
 #[tokio::test]
+async fn gmails_own_tabs_are_there_if_you_want_them() {
+    let w = synced(|m| {
+        m.add(1, "t1", &["INBOX", "IMPORTANT", "CATEGORY_PROMOTIONS"], "offer you like");
+        m.add(2, "t2", &["INBOX", "CATEGORY_PROMOTIONS"], "offer");
+        m.add(3, "t3", &["INBOX", "CATEGORY_UPDATES"], "receipt");
+        m.add(4, "t4", &["INBOX"], "note to self");
+        // It began as an update, and somebody wrote back.
+        m.add(5, "t5", &["INBOX", "CATEGORY_UPDATES"], "ticket");
+        m.add(6, "t5", &["INBOX", "CATEGORY_PERSONAL"], "ticket");
+    })
+    .await;
+    let look = || w.store.splits(None).unwrap().iter().map(|s| format!("{}: {}", s.name, w.subjects(&s.label).join(", "))).collect::<Vec<_>>();
+    let choose = |names: &[&str]| w.store.set_gmail_tabs(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap();
+    let on = || w.store.gmail_tabs().unwrap().into_iter().filter(|t| t.on).map(|t| t.name).collect::<Vec<_>>();
+    let before = look();
+    assert!(on().is_empty(), "only if you ask for them");
+    choose(&["Updates", "Promotions"]);
+    assert_eq!(on(), ["Promotions", "Updates"]);
+    assert_eq!(look(), ["Important: offer you like", "Promotions: offer", "Updates: receipt", "Other: ticket, note to self"]);
+    // New mail and moves in Gmail go to the right one.
+    w.gmail().add(7, "t7", &["INBOX", "CATEGORY_PROMOTIONS"], "sale");
+    w.gmail().label(3, &["CATEGORY_PROMOTIONS"], &["CATEGORY_UPDATES"]);
+    w.sync().await.unwrap();
+    assert_eq!(look(), ["Important: offer you like", "Promotions: sale, receipt, offer", "Updates: ", "Other: ticket, note to self"]);
+    // Your own part still goes first, and with all of them there is no "Other".
+    w.store.add_split("Sales", "subject:sale").unwrap();
+    choose(&["Primary", "Promotions", "Social", "Updates", "Forums"]);
+    assert_eq!(look(), ["Important: offer you like", "Sales: sale", "Primary: ticket, note to self", "Promotions: receipt, offer", "Social: ", "Updates: ", "Forums: "]);
+    assert_eq!(w.store.search(None, "category:promotions", 10).unwrap().unwrap().len(), 4);
+    // A category Gmail may add one day must not hide an email.
+    w.gmail().add(8, "t8", &["INBOX", "CATEGORY_NEW"], "surprise");
+    w.sync().await.unwrap();
+    assert_eq!(look()[2], "Primary: surprise, ticket, note to self");
+    let sales = w.store.splits(None).unwrap()[1].id;
+    w.store.remove_split(sales).unwrap();
+    choose(&[]);
+    assert_eq!(look(), [before[0].clone(), "Other: surprise, sale, ticket, note to self, receipt, offer".into()]);
+}
+
+#[tokio::test]
 async fn snippets_are_cleaned_and_names_are_unique() {
     let w = ready().await;
     w.store.save_snippet(None, "Thanks", "Hi {first name}<script>x()</script>").unwrap();

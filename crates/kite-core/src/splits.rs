@@ -3,7 +3,7 @@
 //! The answer is stored next to the conversation's labels as it changes, so opening a part costs
 //! the same as opening a label.
 
-use crate::store::{labels_of, Query, Store};
+use crate::store::{labels_of, Query, Store, PRIMARY};
 use crate::{Error, Result};
 use rusqlite::{params, Transaction};
 use serde::Serialize;
@@ -12,6 +12,21 @@ use std::collections::HashSet;
 /// Kite's own labels for the parts. `SPLIT:0` is everything that no part claimed.
 const PREFIX: &str = "SPLIT:";
 const IMPORTANT: &str = "is:important";
+/// Gmail's own tabs, in its order. You choose which ones Kite has.
+const GMAIL: [(&str, &str); 5] = [("Primary", "category:primary"), ("Promotions", "category:promotions"), ("Social", "category:social"), ("Updates", "category:updates"), ("Forums", "category:forums")];
+
+const CATEGORIES: [&str; 5] = [PRIMARY, "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_UPDATES", "CATEGORY_FORUMS"];
+
+/// One of Gmail's tabs, and whether your inbox has it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct GmailTab {
+    pub name: &'static str,
+    pub on: bool,
+}
+
+fn is_gmails(query: &str) -> bool {
+    GMAIL.iter().any(|(_, q)| *q == query)
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Split {
@@ -29,13 +44,14 @@ pub(crate) struct Rule {
     query: Query,
 }
 
-/// Your own parts are tried before "Important", which would otherwise claim most mail.
+/// Your own parts are tried before "Important", which would otherwise claim most mail. Gmail's tabs come last,
+/// because every email has a category: nothing important ends up under Promotions.
 pub(crate) fn rules(tx: &Transaction) -> Result<Vec<Rule>> {
-    let mut query = tx.prepare_cached("SELECT id, query FROM splits ORDER BY query=?, position")?;
-    let rows = query.query_map([IMPORTANT], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+    let mut query = tx.prepare_cached("SELECT id, query FROM splits ORDER BY position")?;
+    let mut rows: Vec<(i64, String)> = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    rows.sort_by_key(|(_, text)| if is_gmails(text) { 2 } else { i32::from(text == IMPORTANT) });
     let mut rules = vec![];
-    for row in rows {
-        let (id, text) = row?;
+    for (id, text) in rows {
         // Checked when it was added.
         rules.extend(Query::parse(&text).map(|query| Rule { id, query }));
     }
@@ -55,9 +71,20 @@ pub(crate) fn label_for(tx: &Transaction, account: i64, rules: &[Rule], messages
     Ok(Some(format!("{PREFIX}0")))
 }
 
+/// A conversation is where its newest email is. Without a category, such as when all of it is yours, Gmail shows it under Primary.
+/// So does Kite with a category it doesn't know, or the email would be in no part at all.
+fn category(messages: &[(i64, &HashSet<String>)]) -> &'static str {
+    let of = |on: &HashSet<String>| CATEGORIES.into_iter().find(|c| on.contains(*c));
+    messages.iter().filter_map(|(id, on)| Some((id, of(on)?))).max_by_key(|(id, _)| **id).map_or(PRIMARY, |(_, category)| category)
+}
+
 fn matches(tx: &Transaction, account: i64, query: &Query, messages: &[(i64, &HashSet<String>)]) -> Result<bool> {
     for label in &query.labels {
-        if !messages.iter().any(|(_, on)| on.contains(*label)) {
+        if label.starts_with("CATEGORY_") {
+            if category(messages) != *label {
+                return Ok(false);
+            }
+        } else if !messages.iter().any(|(_, on)| on.contains(*label)) {
             return Ok(false);
         }
     }
@@ -123,7 +150,8 @@ impl Store {
                 Ok(Split { id, name: r.get(1)?, query: r.get(2)?, label: format!("{PREFIX}{id}"), unread: 0, count: 0 })
             })?
             .collect::<rusqlite::Result<_>>()?;
-        if !all.is_empty() {
+        // With all of Gmail's tabs, nothing is ever left over.
+        if !all.is_empty() && all.iter().filter(|s| is_gmails(&s.query)).count() < GMAIL.len() {
             all.push(Split { id: 0, name: "Other".into(), query: String::new(), label: format!("{PREFIX}0"), unread: 0, count: 0 });
         }
         let mut count = db.prepare_cached(
@@ -146,6 +174,29 @@ impl Store {
             let id = tx.last_insert_rowid();
             sort_inbox(tx)?;
             Ok(id)
+        })
+    }
+
+    pub fn gmail_tabs(&self) -> Result<Vec<GmailTab>> {
+        let known: Vec<String> = self.read().prepare_cached("SELECT query FROM splits")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(GMAIL.iter().map(|(name, query)| GmailTab { name, on: known.iter().any(|k| k == query) }).collect())
+    }
+
+    /// Shows these of Gmail's tabs and no others, in Gmail's order after the parts you have.
+    pub fn set_gmail_tabs(&self, names: &[String]) -> Result<()> {
+        self.write(|tx| {
+            let last: i64 = tx.query_row("SELECT coalesce(max(position),0) FROM splits", [], |r| r.get(0))?;
+            for (i, (name, query)) in GMAIL.iter().enumerate() {
+                if !names.iter().any(|n| n == name) {
+                    tx.execute("DELETE FROM splits WHERE query=?", [query])?;
+                    continue;
+                }
+                let place = last + 1 + i as i64;
+                if tx.execute("UPDATE splits SET position=? WHERE query=?", params![place, query])? == 0 {
+                    tx.execute("INSERT INTO splits(name, query, position) VALUES(?,?,?)", params![name, query, place])?;
+                }
+            }
+            sort_inbox(tx)
         })
     }
 

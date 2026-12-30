@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
 import { Agenda } from "./agenda";
+import { chooseGmailTabs } from "./gmail-tabs";
 import { chooseWhere } from "./day-plan";
 import { CalendarScreen } from "./calendar";
 import { preview, type Chip } from "./chips";
@@ -11,7 +12,7 @@ import type { CodeCard } from "./code-words";
 import { Shortcuts, type Command } from "./commands";
 import type { Draft, Target } from "./compose";
 import { confirm, pick, pickTime, type Item } from "./menu";
-import { count, el, loadIcons } from "./parts";
+import { count, el, icon, loadIcons } from "./parts";
 import { Rail, type Attachment } from "./rail";
 import { EmailDay } from "./email-day";
 import type { Span } from "./event-times";
@@ -274,6 +275,9 @@ function drawSplits() {
     button.onclick = () => showSplit(s.label);
     return button;
   }));
+  const add = el("button", "split-add", icon("add", 12));
+  Object.assign(add, { type: "button", title: "Add a part, or Gmail's tabs", ariaLabel: "Add a part to the inbox", onclick: () => void addSplit() });
+  $("splits").append(add);
 }
 
 function showSplit(label: string) {
@@ -753,10 +757,19 @@ function showPart(which: "first" | "other") {
   if (label) showSplit(label);
 }
 
+async function gmailTabs() {
+  if (!(await chooseGmailTabs())) return;
+  go({ label: "INBOX" });
+  await loadSplits();
+  await refresh(false);
+}
+
 const addSplit = () =>
   attempt(async () => {
+    const GMAIL = "Gmail's tabs";
     const examples = ["from:@company.com", "label:receipts", "subject:invoice", "is:starred"].map((value) => ({ name: value, hint: "example", value }));
-    const query = await pick("Which emails? A search, such as from:@company.com", examples, (typed) => ({ name: `Emails matching ${typed}`, value: typed }), true);
+    const query = await pick("Which emails? A search, such as from:@company.com", [{ name: GMAIL, also: ["Promotions", "Social", "Updates", "Forums", "Primary", "category", "label:category"], hint: "Promotions, Social, Updates…", value: GMAIL }, ...examples], (typed) => ({ name: `Emails matching ${typed}`, value: typed }), true);
+    if (query === GMAIL) return gmailTabs();
     if (!query) return;
     const name = await pick<string>("A name for this part of the inbox", [], (typed) => ({ name: typed, value: typed }));
     if (!name) return;
@@ -1183,6 +1196,7 @@ const commands: Command[] = [
     { name: "Go to other", keys: ["g o"], where: both, run: () => showPart("other") },
     { name: "Go to snoozed", keys: ["g h"], where: anywhere, run: goTo("REMINDERS") },
     { name: "Snippets", keys: ["g ;"], where: both, run: () => attempt(manageSnippets) },
+    { name: "Choose Gmail's tabs for the inbox", also: ["Gmail tabs: Promotions, Social, Updates, Forums, Primary", "Gmail categories"], keys: [], where: both, run: () => attempt(gmailTabs) },
     { name: "Add a part to the inbox", keys: [], where: both, run: addSplit },
     { name: "Remove a part from the inbox", keys: [], where: both, run: removeSplit },
     { name: "Go to starred", keys: ["g s"], where: anywhere, run: goTo("STARRED") },

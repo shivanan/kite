@@ -38,6 +38,8 @@ Closing the window keeps Kite running, so snoozed and scheduled mail is on time.
 
 The inbox fills the window, with mailboxes and accounts in the sidebar; **More** there holds the rest, including your labels. The inbox starts split into Important and Other. `Cmd+K` also has **Light mode**, **Dark mode** and **Auto mode**, which follows the Mac. Use `Cmd+K` to add a part, such as `from:@company.com`, or to remove one. Without parts, it is one list again.
 
+Gmail's own tabs (Primary, Promotions, Social, Updates and Forums) aren't there until you want them: choose **Gmail's tabs** from the **+** after the parts, or **Choose Gmail's tabs for the inbox** in `Cmd+K`, and tick the ones you like. Emails go to your own parts first, then Important, then Gmail's tabs, so nothing important hides under Promotions. A conversation is where its newest email is. `category:promotions` works in searches too.
+
 In a conversation, `/` searches just that one: `Enter` and `Shift+Enter` go through the matches, and the strip on the left shows which emails have any. It leaves out quoted text unless you switch on **Quoted text**.
 
 Search understands `from:`, `to:`, `subject:`, `is:unread`, `is:starred`, `in:inbox`, `in:sent`, `has:attachment` and quotes offline. Gmail answers everything else.

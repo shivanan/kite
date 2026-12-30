@@ -52,6 +52,8 @@ fn mail(i: usize, me: &str) -> Mail {
     if thread % 3 != 2 {
         labels.push("IMPORTANT".into());
     }
+    let category = if thread % 3 != 2 { "PERSONAL" } else { ["PROMOTIONS", "UPDATES", "SOCIAL", "FORUMS", "PERSONAL"][thread / 3 % 5] };
+    labels.push(format!("CATEGORY_{category}"));
     if topic == "Invoice" {
         labels.push("Label_1".into());
     }

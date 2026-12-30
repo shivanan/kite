@@ -11,7 +11,6 @@ Deferred from version 1 (see [the plan](docs/PLAN.md)):
 
 Redesign (see [the spec](docs/design/HANDOFF.md)):
 - A label takes its colour from Gmail once. Changing the colour in Gmail later isn't noticed.
-- Gmail's categories (Promotions, Updates…) aren't tabs. Kite's own parts of the inbox can do the same.
 - Photos of senders need another Google permission, so signing in again. Until then, initials.
 - Drive links are named after their text in the email, since Kite can't ask Drive.
 

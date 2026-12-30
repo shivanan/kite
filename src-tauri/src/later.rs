@@ -5,7 +5,7 @@ use crate::app::{text, Answer, App};
 use kite_core::actions::Target;
 use kite_core::compose::State;
 use kite_core::snippets::Snippet;
-use kite_core::splits::Split;
+use kite_core::splits::{GmailTab, Split};
 use kite_core::store::SNOOZED;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{Menu, MenuItem};
@@ -51,6 +51,16 @@ pub fn splits(app: tauri::State<App>, account: Option<i64>) -> Answer<Vec<Split>
 #[tauri::command(async)]
 pub fn add_split(app: tauri::State<App>, name: String, query: String) -> Answer<i64> {
     app.store.add_split(&name, &query).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn gmail_tabs(app: tauri::State<App>) -> Answer<Vec<GmailTab>> {
+    app.store.gmail_tabs().map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn set_gmail_tabs(app: tauri::State<App>, names: Vec<String>) -> Answer<()> {
+    app.store.set_gmail_tabs(&names).map_err(text)
 }
 
 #[tauri::command(async)]

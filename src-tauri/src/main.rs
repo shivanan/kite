@@ -114,7 +114,7 @@ fn main() {
                 act::drafts, act::draft, act::new_draft, act::answer_draft, act::save_draft, act::change_sender, act::attach,
                 act::send_draft, act::send_now, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,
                 act::print, act::set_zoom, act::zoom, act::compact, act::set_compact, act::set_look, act::set_reading, act::open_url, act::check_now, act::unschedule,
-                later::snooze, later::cancel_timers, later::splits, later::add_split, later::remove_split,
+                later::snooze, later::cancel_timers, later::splits, later::add_split, later::remove_split, later::gmail_tabs, later::set_gmail_tabs,
                 later::snippets, later::save_snippet, later::delete_snippet, later::quit,
                 writing::write, writing::name_window, writing::written, writing::put_away,
                 agenda::calendars, agenda::show_calendar, agenda::agenda, agenda::coming_up, agenda::day_plan, agenda::block_time, agenda::fit_block, agenda::busy_days, agenda::event_details, agenda::week_start, agenda::set_week_start, agenda::calendar_accounts, agenda::connect_calendar,

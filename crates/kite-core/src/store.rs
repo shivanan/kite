@@ -1237,6 +1237,9 @@ fn senders<'a>(names: impl Iterator<Item = &'a str>) -> String {
 }
 
 /// The part of Gmail's search language that works offline.
+/// Gmail's name for the category it shows as Primary.
+pub(crate) const PRIMARY: &str = "CATEGORY_PERSONAL";
+
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Query {
     /// In FTS5's own syntax, with every typed word quoted.
@@ -1266,6 +1269,16 @@ impl Query {
                         "important" => "IMPORTANT",
                         "inbox" => "INBOX",
                         _ => "SENT",
+                    });
+                    continue;
+                }
+                ("category", "primary" | "personal" | "promotions" | "social" | "updates" | "forums") => {
+                    query.labels.push(match value {
+                        "promotions" => "CATEGORY_PROMOTIONS",
+                        "social" => "CATEGORY_SOCIAL",
+                        "updates" => "CATEGORY_UPDATES",
+                        "forums" => "CATEGORY_FORUMS",
+                        _ => PRIMARY,
                     });
                     continue;
                 }
@@ -1362,5 +1375,7 @@ mod tests {
         assert_eq!(words("before:2020"), None);
         assert_eq!(words("-spam"), None);
         assert_eq!(Query::parse("is:unread").unwrap().labels, ["UNREAD"]);
+        assert_eq!(Query::parse("category:Promotions").unwrap().labels, ["CATEGORY_PROMOTIONS"]);
+        assert_eq!(Query::parse("category:purchases"), None, "only Gmail knows those");
     }
 }
