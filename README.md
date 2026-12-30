@@ -10,7 +10,9 @@ bun install
 bunx tauri dev                    # your accounts
 KITE_DEMO=2000 bunx tauri dev     # 2,000 made-up emails, no network
 ```
-Accounts you signed in to with `risk_check` appear under **Add account**. Connect them there; don't sign in again, or the 8-day login test starts over. macOS will ask to let Kite read the Keychain: choose **Always Allow**, and it asks only once.
+Without an account, Kite opens with **Sign in with Gmail**. It asks once for the client file described [below](#check-it-against-real-google-accounts) and keeps it in the Keychain.
+
+Accounts you signed in to with `risk_check` appear there and under **Add account**. Connect them there; don't sign in again, or the 8-day login test starts over. macOS will ask to let Kite read the Keychain: choose **Always Allow**, and it asks only once.
 
 For everyday use, build the app and drag it to Applications:
 ```

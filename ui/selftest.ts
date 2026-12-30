@@ -1361,6 +1361,32 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   note("link", linked);
   results.push(["Kite is still here after a link click", location.protocol === "tauri:" && document.contains(reader)]);
 
+  // Without an account, as on a new Mac. Sample mode never signs in for real.
+  for (const { id } of (await invoke<{ accounts: { id: number }[] }>("accounts")).accounts) await invoke("remove_account", { id });
+  const welcome = $("welcome");
+  for (let i = 0; i < 50 && welcome.hidden; i++) await wait(100);
+  await wait(300);
+  const step = () => [...welcome.querySelectorAll<HTMLElement>("[data-step]")].filter((s) => s.offsetHeight).map((s) => s.dataset.step).join();
+  const covers = page() === "list" && [100, innerWidth - 100].every((x) => Array.from({ length: 20 }, (_, i) => 20 + i * 30).every((y) => document.elementFromPoint(x, y)?.closest("#welcome") === welcome));
+  check("without an account, Kite offers to sign in", covers && step() === "start" && document.activeElement?.id === "welcome-sign-in" && $<HTMLImageElement>("welcome").querySelector("img")!.naturalWidth === 256, `${covers} ${step()} ${document.activeElement?.id}`);
+  await wait(300);
+  if (wanted) await picture("welcome");
+  await type("\r", 36);
+  await wait(200);
+  check("and asks for the client file first", step() === "file" && document.activeElement?.id === "welcome-choose", step());
+  if (wanted) await picture("welcome-file");
+  const offer = async (text: string) => {
+    const files = new DataTransfer();
+    files.items.add(new File([text], "client_secret.json"));
+    $<HTMLInputElement>("welcome-file").files = files.files;
+    $("welcome-file").dispatchEvent(new Event("change"));
+    await wait(500);
+  };
+  await offer("{}");
+  check("a wrong file is explained", step() === "file" && $("welcome-problem").textContent!.includes("isn't a client file"), $("welcome-problem").textContent ?? "");
+  await offer(JSON.stringify({ installed: { client_id: "i", client_secret: "s", auth_uri: "https://accounts.google.com/o/oauth2/auth", token_uri: "https://oauth2.googleapis.com/token" } }));
+  check("the right one goes on to signing in", step() === "start" && $("welcome-problem").textContent!.includes("Sample mode") && !$("welcome-other").hidden, `${step()} ${$("welcome-problem").textContent}`);
+
   const info = `lost focus ${lost} times, median ${times[20].toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, slowest ${times[39].toFixed(1)} ms, search ${searchTime.toFixed(0)} ms, wrong: [${wrong.join("; ")}], page saw ${reachedPage} of 40 keys typed in an email; ${notes.join("; ")}`;
   await invoke("selftest_finish", { results, info });
 }

@@ -51,7 +51,7 @@ Not tested yet: `--share` from start to finish, which needs the Developer ID cer
 The app contains no mail, logins or Google details.
 
 1. Copy over the client file you downloaded from Google Cloud (`client_secret_….json`). Treat it like a password.
-2. In Kite, choose **Add account**, pick that file and sign in in the browser. Google warns that the app is unverified, which is expected.
+2. In Kite, choose **Sign in with Gmail**, pick that file and sign in in the browser. Kite keeps the file's contents in the Keychain, so you can delete it afterwards. Google warns that the app is unverified, which is expected.
 
 Mail downloads again from Gmail. Snoozes and reminders come along too. Drafts, scheduled emails, snippets, inbox parts and settings stay on the Mac where you made them.
 

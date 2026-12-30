@@ -554,8 +554,13 @@ function setFilter(next: Filter | null) {
 
 $("filter").onclick = () => setFilter(null);
 
-const loadAccounts = setUpAccounts((next) => {
+const { load: loadAccounts, welcome } = setUpAccounts((next) => {
   accounts = next;
+  // What was open belonged to an account that is gone.
+  if (!next.length) {
+    if (calendar.isOpen) calendar.close();
+    if (screen !== "list") leave();
+  }
   drawAbout();
   calendar.setAccounts(next);
 });
@@ -1198,7 +1203,7 @@ for (const button of document.querySelectorAll<HTMLElement>(".to-mail")) button.
 await onKey(reader, (chord) => {
   // These were meant for the email whose window is on its way.
   if (opening) return true;
-  if (document.querySelector("dialog[open]")) return false;
+  if (welcome.isOpen || document.querySelector("dialog[open]")) return false;
   const forCard = calendar.cardKey(chord);
   if (forCard !== null) return forCard;
   const focus = document.activeElement;
@@ -1254,7 +1259,7 @@ await loadSplits();
 await refresh(false);
 await draftsChanged();
 await restoreZoom();
-list.focus();
+if (!welcome.isOpen) list.focus();
 const startupNote = await invoke<string | null>("startup_note");
 if (startupNote) await confirm(startupNote, "OK", false);
 

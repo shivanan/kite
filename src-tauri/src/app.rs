@@ -54,6 +54,8 @@ pub struct App {
     /// Where Kite's own links in an email page lead. Different on every start, so no email can guess it.
     pub actions: String,
     pub symbols: HashMap<&'static str, String>,
+    /// Ends a sign-in that is waiting for the browser.
+    stop_signing_in: Notify,
 }
 
 struct RunningCalendar {
@@ -96,6 +98,7 @@ impl App {
             symbols: objc2::MainThreadMarker::new().map(crate::symbols::all).unwrap_or_default(),
             #[cfg(not(target_os = "macos"))]
             symbols: HashMap::new(),
+            stop_signing_in: Notify::new(),
         }
     }
 
@@ -366,7 +369,25 @@ pub fn connect(handle: AppHandle, app: State<App>, email: String) -> Answer<()> 
     Ok(())
 }
 
-/// Signs in through the browser, with a downloaded client file or the registration another account uses.
+/// Whether Kite has a Google app to sign in through.
+#[tauri::command(async)]
+pub fn google_app(app: State<App>) -> Answer<bool> {
+    Ok(!app.sample && keychain::load_app().map_err(text)?.is_some())
+}
+
+/// Keeps the client file downloaded from Google Cloud, for signing in now and later.
+#[tauri::command(async)]
+pub fn use_google_app(app: State<App>, file: String) -> Answer<()> {
+    let client = OAuthClient::from_google_json(&file).map_err(text)?;
+    if app.sample { Ok(()) } else { keychain::save_app(&client).map_err(text) }
+}
+
+#[tauri::command]
+pub fn cancel_sign_in(app: State<App>) {
+    app.stop_signing_in.notify_waiters();
+}
+
+/// Signs in through the browser: with a downloaded client file, the app another account uses, or the one Kite has kept.
 #[tauri::command]
 pub async fn sign_in(handle: AppHandle, app: State<'_, App>, client_file: Option<String>, same_as: Option<String>) -> Answer<()> {
     if app.sample {
@@ -375,9 +396,18 @@ pub async fn sign_in(handle: AppHandle, app: State<'_, App>, client_file: Option
     let client = match (client_file, same_as) {
         (Some(file), _) => OAuthClient::from_google_json(&file).map_err(text)?,
         (None, Some(email)) => keychain::load(keychain::MAIL, &email).map_err(text)?.client,
-        (None, None) => return Err("Choose the client file from Google Cloud first.".into()),
+        (None, None) => keychain::load_app().map_err(text)?.ok_or("Choose the client file from Google Cloud first.")?,
     };
-    let (credentials, token) = oauth::login(&client, oauth::MAIL, None, |url| open::that_detached(url)).await.map_err(text)?;
+    // One at a time: trying again replaces a sign-in left open in the browser.
+    app.stop_signing_in.notify_waiters();
+    let (credentials, token) = tokio::select! {
+        done = oauth::login(&client, oauth::MAIL, None, |url| open::that_detached(url)) => done.map_err(text)?,
+        () = app.stop_signing_in.notified() => return Err("Sign-in cancelled.".into()),
+    };
+    crate::later::show(&handle);
+    if !token.allows(oauth::MAIL) {
+        return Err(text(kite_core::Error::NotAllowed));
+    }
     let gmail = Gmail::new(API, &token.access_token).map_err(text)?;
     let email = gmail.profile().await.map_err(text)?.email_address;
     logins::save(&email, &credentials).map_err(text)?;

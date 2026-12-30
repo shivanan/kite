@@ -29,11 +29,17 @@ impl OAuthClient {
         #[derive(Deserialize)]
         struct File {
             installed: Option<OAuthClient>,
+            web: Option<serde_json::Value>,
         }
-        serde_json::from_str::<File>(json)
-            .map_err(|e| Error::Login(format!("client file is not valid: {e}")))?
-            .installed
-            .ok_or_else(|| Error::Login("client file must be for a \"Desktop app\" client".into()))
+        const WRONG: Error = Error::Unusable("That isn't a client file from Google Cloud. Its name usually starts with client_secret.");
+        let file: File = serde_json::from_str(json).map_err(|_| WRONG)?;
+        if file.web.is_some() {
+            return Err(Error::Unusable("That file is for a web app. In Google Cloud, create a client of the type \"Desktop app\" and choose its file."));
+        }
+        // Your sign-in goes to these addresses, so a changed file must not send it elsewhere.
+        file.installed
+            .filter(|c| c.auth_uri.starts_with("https://accounts.google.com/") && c.token_uri.starts_with("https://oauth2.googleapis.com/"))
+            .ok_or(WRONG)
     }
 }
 
@@ -169,6 +175,7 @@ async fn request_token(client: &OAuthClient, params: &[(&str, &str)]) -> Result<
 fn named_login_error(code: &str) -> Error {
     match code {
         "admin_policy_enforced" => Error::BlockedByAdmin,
+        "access_denied" => Error::Unusable("You didn't give Kite access, so nothing was changed."),
         other => Error::Login(other.to_string()),
     }
 }
@@ -252,7 +259,14 @@ mod tests {
     }
 
     #[test]
-    fn web_client_files_are_rejected() {
-        assert!(OAuthClient::from_google_json(r#"{"web":{}}"#).is_err());
+    fn only_googles_file_for_a_desktop_app_will_do() {
+        let file = |auth: &str, token: &str| format!(r#"{{"installed":{{"client_id":"i","project_id":"p","client_secret":"s","auth_uri":"{auth}","token_uri":"{token}","redirect_uris":["http://localhost"]}}}}"#);
+        let (auth, token) = ("https://accounts.google.com/o/oauth2/auth", "https://oauth2.googleapis.com/token");
+        assert_eq!(OAuthClient::from_google_json(&file(auth, token)).unwrap().client_id, "i");
+        let refused = |json: &str| OAuthClient::from_google_json(json).err().unwrap().to_string();
+        assert!(refused(r#"{"web":{}}"#).contains("Desktop app"));
+        for bad in ["", "hello", "{}", r#"{"installed":{}}"#, &file("https://accounts.google.com.evil.test/", token), &file(auth, "http://oauth2.googleapis.com/token")] {
+            assert!(refused(bad).contains("isn't a client file"), "{bad}");
+        }
     }
 }

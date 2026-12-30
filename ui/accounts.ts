@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { Welcome } from "./welcome";
 
 export interface Account {
   id: number;
@@ -15,13 +16,13 @@ export interface Account {
     | { state: "retrying" | "stopped"; reason: string };
 }
 
-/** Runs the "Add account" window. Returns a function that reloads the accounts. */
+/** Runs the welcome screen and the "Add account" window. Returns the screen, and a function that reloads the accounts. */
 export function setUpAccounts(show: (accounts: Account[]) => void) {
   const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const setup = $<HTMLDialogElement>("setup");
   const message = $("setup-message");
   const file = $<HTMLInputElement>("client-file");
-  let offered = false;
+  const welcome = new Welcome(load);
 
   const button = (text: string, action: () => Promise<unknown>) => {
     const b = document.createElement("button");
@@ -66,10 +67,7 @@ export function setUpAccounts(show: (accounts: Account[]) => void) {
         ...accounts.map(({ email }) => button(`Sign in using the same Google app as ${email}`, () => invoke("sign_in", { sameAs: email }))),
       );
     }
-    if (!accounts.length && !offered) {
-      offered = true;
-      setup.showModal();
-    }
+    await welcome.update(accounts.length, available);
   }
-  return load;
+  return { load, welcome };
 }

@@ -473,6 +473,25 @@ dialog h1 { font: var(--type-title); margin: 0 0 12px; }
 dialog button, dialog input { margin: 4px 0; }
 :where(dialog input, dialog select) { box-sizing: border-box; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: var(--surface-sunken); color: inherit; font: inherit; }
 
+/* On a new Mac. The middle stays put from one step to the next, and long steps scroll. */
+#welcome { position: fixed; z-index: 4; inset: 0; overflow: auto; background: var(--surface); }
+#welcome > div { box-sizing: border-box; width: 420px; margin: 0 auto; padding: max(48px, 18vh) 0 48px; text-align: center; pointer-events: none; }
+#welcome :is(button, summary, details, p, ol) { pointer-events: auto; }
+#welcome h1 { margin: var(--space-4) 0 var(--space-2); font: var(--type-title-xl); letter-spacing: var(--tracking-title-xl); }
+#welcome p { margin: 0 0 var(--space-5); color: var(--ink-muted); }
+#welcome b { color: var(--ink); font-weight: 600; }
+#welcome [data-step] > button, #welcome-available button { display: flex; margin: 0 auto var(--space-2); }
+#welcome .k-btn-primary { height: 36px; padding: 0 var(--space-6); }
+#welcome details { margin-top: var(--space-6); }
+#welcome summary { color: var(--accent); cursor: default; list-style: none; border-radius: var(--radius-xs); }
+#welcome details[open] { padding: var(--space-4); border-radius: var(--radius-md); background: var(--surface-sunken); text-align: left; }
+#welcome details[open] summary { margin-bottom: var(--space-2); color: var(--ink); font-weight: 600; }
+#welcome details p, #welcome ol { margin: 0 0 var(--space-3); color: var(--ink-muted); }
+#welcome ol { padding-left: var(--space-5); }
+#welcome li { margin-bottom: var(--space-2); }
+#welcome details .k-btn { background: var(--surface-raised); }
+#welcome #welcome-problem { margin: var(--space-4) 0 0; color: var(--danger); }
+
 /* It has a window of its own. */
 .writing { display: flex; flex-direction: column; }
 #grip { flex: none; height: var(--toolbar); }

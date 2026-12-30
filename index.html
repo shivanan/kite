@@ -148,6 +148,43 @@
         <div id="rail-hidden"><span id="rail-hidden-count"></span><button type="button" id="rail-show"></button></div>
       </aside>
     </section>
+    <!-- Until there is an account. -->
+    <section id="welcome" aria-labelledby="welcome-title" data-tauri-drag-region hidden>
+      <div>
+        <img src="/src-tauri/icons/128x128@2x.png" alt="" width="96" height="96" />
+        <div data-step="start">
+          <h1 id="welcome-title">Welcome to Kite</h1>
+          <p>Your Gmail, fast and on the keyboard. Your mail is kept on this Mac, and goes nowhere but Google.</p>
+          <button type="button" id="welcome-sign-in" class="k-btn k-btn-primary">Sign in with Gmail</button>
+          <div id="welcome-available"></div>
+          <button type="button" id="welcome-other" class="k-btn k-btn-ghost k-btn-sm" hidden>Use a different client file</button>
+        </div>
+        <div data-step="file" hidden>
+          <h1>First, your Google client file</h1>
+          <p>Kite signs in through a Google app of your own. Choose the file you downloaded for it from Google Cloud, <b>client_secret_….json</b>. You do this once on each Mac, and Kite keeps it in the Keychain.</p>
+          <button type="button" id="welcome-choose" class="k-btn k-btn-primary">Choose the file…</button>
+          <button type="button" id="welcome-back" class="k-btn k-btn-ghost k-btn-sm">Back</button>
+          <details>
+            <summary>I don't have one</summary>
+            <p>If you use Kite on another Mac, copy the file from there. Otherwise, in Google Cloud:</p>
+            <ol>
+              <li>Create a project, and enable the <b>Gmail API</b>. Enable the <b>Google Calendar API</b> too if you want your calendar.</li>
+              <li>Set up the Google Auth Platform with the audience <b>External</b>.</li>
+              <li>Set the publishing status to <b>In production</b>. In “Testing”, you would have to sign in again every 7 days.</li>
+              <li>Create a client of the type <b>Desktop app</b>, and download its JSON file.</li>
+            </ol>
+            <button type="button" id="welcome-console" class="k-btn k-btn-sm">Open Google Cloud</button>
+          </details>
+        </div>
+        <div data-step="browser" hidden>
+          <h1>Continue in your browser</h1>
+          <p role="status">Sign in to Google there. It may warn that the app isn't verified. That is expected for an app of your own: choose <b>Advanced</b>, then <b>Go to</b> your app.</p>
+          <button type="button" id="welcome-cancel" class="k-btn">Cancel</button>
+        </div>
+        <p id="welcome-problem" role="alert"></p>
+        <input id="welcome-file" type="file" accept=".json,application/json" aria-label="Google client file" hidden />
+      </div>
+    </section>
     <div id="toast" class="k-toast" role="status" hidden></div>
     <dialog id="menu" aria-label="Commands">
       <input id="menu-search" aria-label="Filter" autocomplete="off" spellcheck="false" />
