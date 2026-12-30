@@ -443,8 +443,46 @@ pub async fn sign_in(handle: AppHandle, app: State<'_, App>, client_file: Option
 }
 
 #[tauri::command(async)]
-pub fn threads(app: State<App>, account: Option<i64>, label: String, filter: Option<Filter>, keep: Option<i64>, limit: usize) -> Answer<Vec<ThreadRow>> {
-    app.store.place(account, &label, filter, keep, limit).map_err(text)
+pub fn threads(app: State<App>, account: Option<i64>, label: String, filter: Option<Filter>, keep: Option<i64>, limit: usize, since: Option<i64>) -> Answer<Vec<ThreadRow>> {
+    app.store.place_since(account, &label, filter, keep, limit, since).map_err(text)
+}
+
+/// From when on a list is complete on this Mac, in milliseconds. `None` if all of it is here.
+#[tauri::command(async)]
+pub fn complete_since(app: State<App>, account: Option<i64>, label: String, filter: Option<Filter>) -> Answer<Option<i64>> {
+    app.store.complete_since(account, &label, filter).map_err(text)
+}
+
+/// Gets some older mail for a list from Gmail. Returns from when on the list is complete now.
+#[tauri::command]
+pub async fn older(app: State<'_, App>, account: Option<i64>, label: String, filter: Option<Filter>, before: i64) -> Answer<Option<i64>> {
+    if app.sample {
+        // As if Gmail had taken a moment to send five more days.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let since = before - 5 * 86_400_000;
+        let all = app.store.place(account, &label, filter, None, usize::MAX >> 1).map_err(text)?;
+        return Ok(all.last().is_some_and(|t| t.date < since).then_some(since));
+    }
+    let ids: Vec<i64> = app.store.accounts().map_err(text)?.iter().map(|a| a.id).filter(|id| account.is_none_or(|a| a == *id)).collect();
+    let mut since = None;
+    for id in ids {
+        // Those that don't leave anything in Gmail have nothing to ask for.
+        if app.store.complete_since(Some(id), &label, filter).map_err(text)?.is_none() {
+            continue;
+        }
+        let syncer = app.syncer(id).ok_or("An account isn't connected.")?;
+        since = since.max(syncer.older(&label, filter, before).await.map_err(text)?);
+    }
+    Ok(since)
+}
+
+/// Whether to download all mail, or only the inbox and the last year.
+#[tauri::command(async)]
+pub fn set_all_mail(handle: AppHandle, app: State<App>, on: bool) -> Answer<()> {
+    app.store.set_all_mail(on).map_err(text)?;
+    app.wake_syncs();
+    let _ = handle.emit("mail-changed", ());
+    Ok(())
 }
 
 /// One conversation as the list shows it. `None` if it is gone.
@@ -466,13 +504,25 @@ pub fn search(app: State<App>, account: Option<i64>, query: String) -> Answer<Op
     app.store.search(account, &query, 200).map_err(text)
 }
 
+#[derive(Serialize)]
+pub struct Found {
+    rows: Vec<ThreadRow>,
+    /// The page to ask for next, for each account that has more.
+    next: HashMap<i64, String>,
+}
+
+/// Asks Gmail for some results, or with `pages` for those that come after.
 #[tauri::command]
-pub async fn search_gmail(app: State<'_, App>, account: Option<i64>, query: String) -> Answer<Vec<ThreadRow>> {
-    let ids: Vec<i64> = app.store.accounts().map_err(text)?.iter().map(|a| a.id).filter(|id| account.is_none_or(|a| a == *id)).collect();
-    let (mut found, mut problem) = (vec![], None);
-    for syncer in ids.into_iter().filter_map(|id| app.syncer(id)) {
-        match syncer.search(&query).await {
-            Ok(rows) => found.extend(rows),
+pub async fn search_gmail(app: State<'_, App>, account: Option<i64>, query: String, pages: Option<HashMap<i64, String>>) -> Answer<Found> {
+    let ids: Vec<i64> = app.store.accounts().map_err(text)?.iter().map(|a| a.id)
+        .filter(|id| account.is_none_or(|a| a == *id) && pages.as_ref().is_none_or(|p| p.contains_key(id))).collect();
+    let (mut found, mut next, mut problem) = (vec![], HashMap::new(), None);
+    for (id, syncer) in ids.into_iter().filter_map(|id| Some((id, app.syncer(id)?))) {
+        match syncer.search(&query, pages.as_ref().and_then(|p| p.get(&id)).map(String::as_str)).await {
+            Ok((rows, page)) => {
+                found.extend(rows);
+                next.extend(page.map(|page| (id, page)));
+            }
             Err(e) => problem = Some(text(e)),
         }
     }
@@ -480,7 +530,7 @@ pub async fn search_gmail(app: State<'_, App>, account: Option<i64>, query: Stri
         Some(e) if found.is_empty() => Err(e),
         _ => {
             found.sort_by_key(|t| -t.date);
-            Ok(found)
+            Ok(Found { rows: found, next })
         }
     }
 }

@@ -9,7 +9,7 @@ interface Health {
   checked: number | null;
   calendar: Account["status"];
   eventChanges: number;
-  counts: { messages: number; downloading: number; failed: number; changes: number; drafts: number; scheduled: number; snoozed: number };
+  counts: { messages: number; downloading: number; older: number; failed: number; changes: number; drafts: number; scheduled: number; snoozed: number };
 }
 
 interface Entry {
@@ -37,6 +37,7 @@ const NOTES: Record<Reminders["allowed"], string> = {
 
 interface Overview {
   accounts: Health[];
+  allMail: boolean;
   activity: Entry[];
   backedUp: number | null;
   size: number;
@@ -90,6 +91,7 @@ function calendarState(status: Account["status"]) {
 function detail({ counts: c, calendar, eventChanges }: Health) {
   return [
     `${some(c.messages, "email")} on this computer`,
+    c.older && `${some(c.older, "older one")} in Gmail`,
     c.changes && `${some(c.changes, "action")} waiting for Gmail`,
     c.scheduled && `${c.scheduled} scheduled`,
     c.snoozed && `${c.snoozed} snoozed`,
@@ -148,6 +150,8 @@ export async function showStatus(beforeRemoving: () => Promise<unknown>, removed
     $("health-reminders").hidden = !all.accounts.some((a) => a.calendar);
     $<HTMLInputElement>("reminders-on").checked = reminders.on;
     $("reminders-note").textContent = reminders.on ? NOTES[reminders.allowed] : "";
+    $<HTMLInputElement>("all-mail").checked = all.allMail;
+    $("all-mail-note").textContent = all.allMail ? "All of it can be searched and read offline." : "Off: your inbox and the last year are here. Older mail comes from Gmail when you search, scroll or open it.";
     const key = JSON.stringify(all.accounts.map((a) => a.id));
     // Updates arrive often; replacing a button mid-click would lose the click.
     if ($("health-accounts").dataset.key !== key) {
@@ -179,6 +183,7 @@ export async function showStatus(beforeRemoving: () => Promise<unknown>, removed
   message.textContent = "";
   await draw();
   $("reminders-on").onchange = () => void attempt("", () => invoke("set_reminders", { on: $<HTMLInputElement>("reminders-on").checked }));
+  $("all-mail").onchange = () => void attempt("", () => invoke("set_all_mail", { on: $<HTMLInputElement>("all-mail").checked }));
   $("health-check").onclick = () => void attempt("", () => invoke("check_now"));
   $("health-backup").onclick = () => void attempt("Backing up…", () => invoke("back_up"));
   $("health-retry").onclick = () => void attempt("", () => invoke("retry_downloads"));

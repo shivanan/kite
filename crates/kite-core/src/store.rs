@@ -123,9 +123,12 @@ pub const MUTED: &str = "Kite/Muted";
 /// The same, for conversations that will come back.
 pub const SNOOZED: &str = "Kite/Snoozed";
 
-/// Ranks: new mail, then the inbox, then everything else.
+/// Ranks: new mail, the inbox, recent mail, and everything else.
 pub const RANK_NEW: i64 = -1;
 pub const RANK_INBOX: i64 = 0;
+/// The last year, and older mail that belongs to something here.
+pub(crate) const RANK_RECENT: i64 = 500_000_000;
+/// Waits until you ask for it, see `older.rs`.
 pub const RANK_REST: i64 = 1_000_000_000;
 /// After this many refusals Kite stops asking for a message and says so in the status.
 pub(crate) const MAX_FAILURES: i64 = 3;
@@ -240,6 +243,8 @@ pub struct Snapshot {
 pub struct Counts {
     pub messages: i64,
     pub downloading: i64,
+    /// Stay in Gmail until you ask for them.
+    pub older: i64,
     /// Gmail refused to hand these over.
     pub failed: i64,
     /// Actions Gmail hasn't confirmed.
@@ -351,16 +356,18 @@ impl Store {
     }
 
     pub fn counts(&self, account: i64) -> Result<Counts> {
+        let wanted = self.wanted_below()?;
         Ok(self.read().query_row(
             "SELECT (SELECT count(*) FROM messages WHERE account_id=?1),
-               (SELECT count(*) FROM queue WHERE account_id=?1 AND failed<?2),
+               (SELECT count(*) FROM queue WHERE account_id=?1 AND failed<?2 AND rank<?3),
                (SELECT count(*) FROM queue WHERE account_id=?1 AND failed>=?2),
                (SELECT count(*) FROM changes WHERE account_id=?1),
                (SELECT count(*) FROM drafts WHERE account_id=?1),
                (SELECT count(*) FROM drafts WHERE account_id=?1 AND state='scheduled'),
-               (SELECT count(*) FROM timers WHERE account_id=?1 AND kind='snooze' AND fired IS NULL)",
-            params![account, MAX_FAILURES],
-            |r| Ok(Counts { messages: r.get(0)?, downloading: r.get(1)?, failed: r.get(2)?, changes: r.get(3)?, drafts: r.get(4)?, scheduled: r.get(5)?, snoozed: r.get(6)? }),
+               (SELECT count(*) FROM timers WHERE account_id=?1 AND kind='snooze' AND fired IS NULL),
+               (SELECT count(*) FROM queue WHERE account_id=?1 AND failed<?2 AND rank>=?3)",
+            params![account, MAX_FAILURES, wanted],
+            |r| Ok(Counts { messages: r.get(0)?, downloading: r.get(1)?, failed: r.get(2)?, changes: r.get(3)?, drafts: r.get(4)?, scheduled: r.get(5)?, snoozed: r.get(6)?, older: r.get(7)? }),
         )?)
     }
 
@@ -447,11 +454,21 @@ impl Store {
     }
 
     pub fn next_queued(&self, account: i64, limit: usize) -> Result<Vec<String>> {
+        let wanted = self.wanted_below()?;
         let db = self.read();
-        let mut query = db.prepare_cached(
-            "SELECT gmail_id FROM queue WHERE account_id=? AND failed<? ORDER BY delayed, rank LIMIT ?")?;
-        let rows = query.query_map(params![account, MAX_FAILURES, limit as i64], |r| r.get(0))?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        // One step per value of `delayed`, so that it never walks past the older mail, which can be hundreds of thousands.
+        let mut step = db.prepare_cached("SELECT min(delayed) FROM queue WHERE account_id=? AND delayed>=?")?;
+        let mut query = db.prepare_cached("SELECT gmail_id FROM queue WHERE account_id=? AND delayed=? AND rank<? AND failed<? ORDER BY rank LIMIT ?")?;
+        let (mut ids, mut delayed) = (vec![], 0_i64);
+        while ids.len() < limit {
+            let Some(next) = step.query_row(params![account, delayed], |r| r.get::<_, Option<i64>>(0))? else { break };
+            let rows = query.query_map(params![account, next, wanted, MAX_FAILURES, (limit - ids.len()) as i64], |r| r.get(0))?;
+            for id in rows {
+                ids.push(id?);
+            }
+            delayed = next + 1;
+        }
+        Ok(ids)
     }
 
     pub fn queued_in_thread(&self, account: i64, thread: &str) -> Result<Vec<String>> {
@@ -462,9 +479,10 @@ impl Store {
     }
 
     pub fn queue(&self, account: i64) -> Result<Queue> {
+        let wanted = self.wanted_below()?;
         Ok(self.read().query_row(
-            "SELECT COUNT(*) FILTER (WHERE failed<?2), COUNT(*) FILTER (WHERE failed>=?2) FROM queue WHERE account_id=?1",
-            params![account, MAX_FAILURES],
+            "SELECT COUNT(*) FILTER (WHERE failed<?2 AND rank<?3), COUNT(*) FILTER (WHERE failed>=?2) FROM queue WHERE account_id=?1",
+            params![account, MAX_FAILURES, wanted],
             |r| Ok(Queue { waiting: r.get(0)?, failed: r.get(1)? }),
         )?)
     }
@@ -506,6 +524,7 @@ impl Store {
                 if is_new {
                     crate::timers::heard_back(tx, account, mail, id)?;
                 }
+                crate::older::want_thread(tx, account, &mail.thread_id)?;
                 touched.insert(mail.thread_id.clone());
             }
             let ids = mails.iter().map(|m| m.gmail_id.clone()).collect();
@@ -532,6 +551,8 @@ impl Store {
                             add_label(tx, id, label)?;
                         }
                     }
+                    // An old email that stays in Gmail gets its labels when you ask for it.
+                    (Change::Labels { add, .. }, None) if waits(tx, account, &message.id)? && !crate::older::matters(tx, account, add)? => {}
                     // The download brings the current labels with it.
                     (_, None) => enqueue(tx, account, std::slice::from_ref(message), RANK_NEW)?,
                     (Change::Added(_), Some(_)) => {}
@@ -572,6 +593,7 @@ impl Store {
             }
             crate::actions::overlay(tx, account, &ids)?;
             tx.execute("DELETE FROM queue WHERE account_id=?", [account])?;
+            crate::older::forget(tx, Some(account))?;
             enqueue(tx, account, &snapshot.messages, RANK_REST)?;
             if let Some(inbox) = snapshot.labels.get("INBOX") {
                 let inbox: Vec<_> = snapshot.messages.iter().filter(|m| inbox.contains(&m.id)).cloned().collect();
@@ -587,23 +609,33 @@ impl Store {
 
     /// Newest threads with a label, for one account or all of them.
     pub fn threads(&self, account: Option<i64>, label: &str, limit: usize) -> Result<Vec<ThreadRow>> {
+        self.threads_since(account, label, limit, i64::MIN)
+    }
+
+    fn threads_since(&self, account: Option<i64>, label: &str, limit: usize, since: i64) -> Result<Vec<ThreadRow>> {
         let db = self.read();
         let filter = if account.is_some() { "l.account_id=?3 AND" } else { "?3 IS NULL AND" };
         let mut query = db.prepare_cached(&format!(
             "SELECT {ROW} FROM thread_labels l JOIN threads t ON t.id=l.thread_id
-             WHERE {filter} l.label=?1 ORDER BY l.date DESC, l.thread_id LIMIT ?2"))?;
-        let rows = query.query_map(params![label, limit as i64, account], thread_row)?;
+             WHERE {filter} l.label=?1 AND l.date>=?4 ORDER BY l.date DESC, l.thread_id LIMIT ?2"))?;
+        let rows = query.query_map(params![label, limit as i64, account, since], thread_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Lists a place in the app: a label, or one of Kite's own views.
     /// `keep` stays listed even if it no longer passes the filter, so reading an email doesn't make it vanish.
     pub fn place(&self, account: Option<i64>, label: &str, filter: Option<Filter>, keep: Option<i64>, limit: usize) -> Result<Vec<ThreadRow>> {
+        self.place_since(account, label, filter, keep, limit, None)
+    }
+
+    /// The same, without mail from before `since`.
+    pub fn place_since(&self, account: Option<i64>, label: &str, filter: Option<Filter>, keep: Option<i64>, limit: usize, since: Option<i64>) -> Result<Vec<ThreadRow>> {
+        let since = since.unwrap_or(i64::MIN);
         if label == "REMINDERS" {
             return self.reminders(account, filter == Some(Filter::NoReply), limit);
         }
         if filter.is_none() && !matches!(label, "DONE" | "MUTED" | "DRAFT") {
-            return self.threads(account, label, limit);
+            return self.threads_since(account, label, limit, since);
         }
         let has = |l: &str| format!("EXISTS(SELECT 1 FROM thread_labels f WHERE f.thread_id=t.id AND f.label='{l}')");
         let mut conditions = vec!["(?1 IS NULL OR l.account_id=?1)".to_string()];
@@ -632,11 +664,11 @@ impl Store {
         }
         let source = if label == "MUTED" { "accounts a CROSS JOIN thread_labels l ON l.account_id=a.id" } else { "thread_labels l" };
         let sql = format!("SELECT {ROW} FROM {source} CROSS JOIN threads t ON t.id=l.thread_id
-            WHERE l.label={wanted} AND {} AND ?2=?2 ORDER BY l.date DESC, l.thread_id LIMIT ?4", conditions.join(" AND "));
+            WHERE l.label={wanted} AND {} AND ?2=?2 AND l.date>=?5 ORDER BY l.date DESC, l.thread_id LIMIT ?4", conditions.join(" AND "));
         let label = if label == "DONE" { ALL_MAIL } else { label };
         let db = self.read();
         let mut query = db.prepare_cached(&sql)?;
-        let rows = query.query_map(params![account, label, keep, limit as i64], thread_row)?;
+        let rows = query.query_map(params![account, label, keep, limit as i64, since], thread_row)?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -1001,7 +1033,7 @@ fn set_cursor(tx: &Transaction, account: i64, cursor: &str) -> Result<()> {
 }
 
 /// Skips messages already here, and never makes a queued one wait longer.
-fn enqueue(tx: &Transaction, account: i64, messages: &[MessageRef], rank: i64) -> Result<()> {
+pub(crate) fn enqueue(tx: &Transaction, account: i64, messages: &[MessageRef], rank: i64) -> Result<()> {
     let mut insert = tx.prepare_cached(
         "INSERT INTO queue(account_id, gmail_id, thread_id, rank) VALUES(?1,?2,?3,?4)
          ON CONFLICT DO UPDATE SET rank=min(rank, excluded.rank)")?;
@@ -1012,6 +1044,11 @@ fn enqueue(tx: &Transaction, account: i64, messages: &[MessageRef], rank: i64) -
         }
     }
     Ok(())
+}
+
+/// Whether it is queued, but only for when you ask for it.
+fn waits(tx: &Transaction, account: i64, gmail_id: &str) -> Result<bool> {
+    Ok(tx.prepare_cached("SELECT 1 FROM queue WHERE account_id=? AND gmail_id=? AND rank>=?")?.exists(params![account, gmail_id, RANK_REST])?)
 }
 
 fn unqueue(tx: &Transaction, account: i64, gmail_id: &str) -> Result<()> {

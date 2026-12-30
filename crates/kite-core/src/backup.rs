@@ -189,6 +189,8 @@ impl Store {
                 [format!("From a backup made {}. It may have been sent since, so check Sent and Gmail's drafts first.", when(made))])?;
             // Their labels in Gmail may be newer, or missing. Kite looks once the mail is here.
             tx.execute("UPDATE timers SET marked=0", [])?;
+            // None of the mail is here yet.
+            crate::older::forget(&tx, None)?;
             Ok(tx.commit()?)
         })();
         db.execute_batch("DETACH saved")?;
@@ -215,6 +217,7 @@ impl Store {
                 tx.execute(&format!("DELETE FROM {table} WHERE account_id=?"), [account])?;
             }
             tx.execute("DELETE FROM accounts WHERE id=?", [account])?;
+            crate::older::forget(tx, Some(account))?;
             crate::store::recount_people(tx)?;
             Ok(email)
         })?;

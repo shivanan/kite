@@ -44,6 +44,8 @@ In a conversation, `/` searches just that one: `Enter` and `Shift+Enter` go thro
 
 Search understands `from:`, `to:`, `subject:`, `is:unread`, `is:starred`, `in:inbox`, `in:sent`, `has:attachment` and quotes offline. Gmail answers everything else.
 
+Kite keeps your inbox, the last year, and everything starred, snoozed or drafted on your Mac. Older mail stays in Gmail until you search for it, scroll down to it or open its conversation; then it stays here too. That needs a connection, and Google allows about 100 emails a minute, so scrolling far back takes patience. To have everything offline, tick **Download all mail** in the status window. Unticking it later deletes nothing.
+
 A conversation fills the window: a stop for each email on the left (`N` and `P` move between them), its attachments on the right (`Shift+A`), and `U` to go back. Signature images are left out of the attachments; **Show** lists them. Calendar files show their event, and video meetings and shared files (Google Drive, Dropbox, SharePoint, OneDrive) are listed below the attachments. Kite recognises those by their address alone and never contacts the services. In the list, each conversation shows its attachments; click one for Quick Look, or press `Cmd+O`.
 
 `G` then `C` opens your calendars, and `G` then `I` goes back to where you were. `D`, `W`, `M` and `Y` show a day, week, month or year; `J` and `K` move on and back; `T` is today. Click a calendar in the sidebar to show or hide it. Kite keeps a copy of your Google calendars and looks for changes every minute, or every 5 when you are in another app.

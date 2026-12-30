@@ -34,6 +34,7 @@ pub mod people;
 pub mod quota;
 pub mod send;
 pub mod snippets;
+pub mod older;
 pub mod splits;
 pub mod store;
 pub mod sync;

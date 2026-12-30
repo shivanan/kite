@@ -286,6 +286,33 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await type("g", 5);
     await type("i", 34);
     check("G then I shows every inbox", title() === "All inboxes" && current() === "All inboxes", `${title()}; ${current()}`);
+
+    // Mail that is still in Gmail.
+    const dates = async (since: number | null) => (await invoke<{ date: number }[]>("threads", { account: null, label: "ALL", filter: null, keep: null, limit: 9999, since })).map((r) => r.date);
+    const every = await dates(null);
+    const day = 86_400_000;
+    const from = every[Math.floor(every.length / 2)] - day;
+    const shownRows = () => list.querySelectorAll("li[data-id]").length;
+    const foot = () => list.querySelector(".k-note")?.textContent ?? "";
+    await invoke("selftest_older", { since: from });
+    await type("g", 5);
+    await type("i", 34);
+    check("the inbox doesn't wait for older mail", !foot());
+    await type("g", 5);
+    await type("a", 0);
+    for (let i = 0; i < 20 && title() !== "All mail"; i++) await wait(50);
+    await wait(200);
+    const some = (await dates(from)).length;
+    check("a list goes as far back as it is complete", some < every.length && shownRows() === Math.min(some, 200), `${shownRows()} of ${some}, ${every.length} in all`);
+    for (let i = 0; i < 100 && (shownRows() < every.length || foot()); i++) {
+      list.scrollTop = list.scrollHeight;
+      await wait(100);
+    }
+    check("scrolling gets the rest from Gmail, and then says nothing", shownRows() === every.length && !foot(), `${shownRows()} of ${every.length}, ${foot()}`);
+    await invoke("selftest_older", { since: null });
+    await type("g", 5);
+    await type("i", 34);
+    await wait(200);
     await click(place("More"));
 
     // The calendar
@@ -1429,6 +1456,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   const removes = () => [...$("health-accounts").querySelectorAll("button")];
   check("the status window shows both accounts and what was done", health.open && removes().length === 2
     && ["Undo: Moved to inbox", "Snoozed: ", "Scheduled an email"].every((what) => $("health-activity").textContent?.includes(what)), $("health-activity").textContent?.slice(0, 300));
+  check("downloading everything is off, and says what that means", !$<HTMLInputElement>("all-mail").checked && $("all-mail-note").textContent!.includes("last year"));
   check("the status window fits", health.getBoundingClientRect().bottom <= innerHeight && health.scrollHeight <= health.clientHeight + 1);
   await invoke("back_up");
   const gone = removes()[1].parentElement!.querySelector("strong")!.textContent!;

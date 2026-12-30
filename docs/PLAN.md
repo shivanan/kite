@@ -31,7 +31,7 @@ macOS Keychain (login tokens)
 - Every row carries its account, so the unified inbox is a query and not a second copy.
 
 ## How the risky parts work
-- **First sync:** save Gmail's history position, load the inbox, then backfill newest first. Your own actions get quota before backfill.
+- **First sync:** save Gmail's history position, load the inbox, then the last year, newest first. Older mail waits in the queue until you search, scroll to it or open it, unless you choose to download everything (`older.rs`). Your own actions get quota before backfill.
 - **Staying current:** poll every 15 seconds in use, less often in the background. If Gmail says the history position expired (404), save a new one, rebuild labels and deletions from per-label message lists, fetch what's missing, then reapply pending actions.
 - **Actions:** update the screen and queue in one transaction, then send to Gmail. Each action applies only to the messages you could see, so a reply that arrives later still reaches the inbox. Undo reverses only what that action changed.
 - **Snooze:** remove the email from the inbox and add a `Kite/Snoozed` label. A new reply wakes it early. A second, hidden label holds the time (`Kite/Snoozed/2026-12-31 08:00 UTC`), so every Mac sets the same timer and whichever is awake returns it; reminders use `Kite/Reminder/…`. Kite deletes these a week after their time. If the label exists without a time, it returns to the inbox.

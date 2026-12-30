@@ -88,6 +88,12 @@ interface Split {
   count: number;
 }
 
+/** What a search in Gmail found. */
+interface Found {
+  rows: Row[];
+  next: Record<string, string>;
+}
+
 let splits: Split[] = [];
 /** The label of the part being shown. */
 let split = "";
@@ -107,8 +113,20 @@ let mouse: { x: number; y: number } | null = null;
 let limit = PAGE;
 /** Results only Gmail knew about, shown below the local ones. */
 let fromGmail: Row[] = [];
+/** For each account, the page of Gmail's results that comes next. */
+let nextPages: Record<string, string> = {};
 /** Why the list may be incomplete. */
 let searchNote = "";
+/** Which list `since` is about. */
+let sinceOf = "";
+/** From when on the list is complete on this Mac. What is older may have gaps, so it shows as you scroll there. */
+let since: number | null = null;
+/** Gmail can't be reached, so older mail shows with its gaps. */
+let withGaps = false;
+let olderNote = "";
+/** Asking Gmail for more, and not again before `olderAgain` if that failed. */
+let gettingOlder = false;
+let olderAgain = 0;
 /** Changes with every new view or search, so late answers to old ones are dropped. */
 let question = 0;
 
@@ -162,7 +180,8 @@ function setRows(next: Row[], keepPlace: boolean, hold = false) {
   for (const id of picked.keys()) if (!shown.has(id)) picked.delete(id);
   $("rows").replaceChildren(...drawAll());
   drawPicked();
-  if (searchNote || !rows.length) $("rows").append(el("li", "k-note", searchNote || nothing()));
+  const note = searchNote || olderNote;
+  if (note || !rows.length) $("rows").append(el("li", "k-note", note || nothing()));
   const element = mark();
   if (!keepPlace) {
     list.scrollTop = 0;
@@ -172,6 +191,8 @@ function setRows(next: Row[], keepPlace: boolean, hold = false) {
   else if (list.scrollTop > 0 && index >= 0 && element && before !== undefined) list.scrollTop += element.offsetTop - before;
   rowActions.follow();
   void show();
+  // Too short to scroll, or already at the end, so scrolling won't ask for more.
+  if (list.scrollTop + list.clientHeight * 2 > list.scrollHeight) void loadMore();
 }
 
 function unpick() {
@@ -235,10 +256,68 @@ function lead(by: "keys" | "mouse") {
 }
 
 async function loadMore() {
-  // Fewer rows than asked for means this is already everything.
-  if (search.value.trim() || rows.filter((r) => !r.draft).length < limit) return;
+  if (search.value.trim()) return moreFromGmail();
+  // Fewer rows than asked for means this is everything on this Mac.
+  if (rows.filter((r) => !r.draft).length < limit) return getOlder();
   limit += PAGE;
   await refresh(true);
+}
+
+const canGetOlder = () => !gettingOlder && performance.now() > olderAgain;
+
+/** Asks Gmail for mail from before what is here, a little at a time. */
+async function getOlder() {
+  const list = sinceOf;
+  if (since === null || list !== listed() || !canGetOlder()) return;
+  gettingOlder = true;
+  try {
+    const next = await invoke<number | null>("older", { account: place.account, label: place.label, filter, before: since });
+    if (list !== sinceOf) return;
+    since = next;
+    olderNote = next === null ? "" : GETTING;
+  } catch (e) {
+    if (list !== sinceOf) return;
+    withGaps = true;
+    olderAgain = performance.now() + 15_000;
+    olderNote = `Some older mail is only in Gmail, which Kite can't reach now. ${e}`;
+  } finally {
+    gettingOlder = false;
+  }
+  if (!searching()) await refresh(true, true);
+}
+
+async function moreFromGmail() {
+  if (!Object.keys(nextPages).length || !canGetOlder()) return;
+  const query = search.value.trim();
+  const [pages, account] = [nextPages, place.account];
+  gettingOlder = true;
+  try {
+    const found = await invoke<Found>("search_gmail", { account, query, pages });
+    if (pages !== nextPages) return;
+    nextPages = found.next;
+    fromGmail.push(...found.rows.filter((r) => !fromGmail.some((f) => f.id === r.id)));
+    searchNote = Object.keys(nextPages).length ? "Searching Gmail for more…" : "";
+  } catch (e) {
+    if (pages !== nextPages) return;
+    olderAgain = performance.now() + 15_000;
+    searchNote = `There may be more in Gmail. ${e}`;
+  } finally {
+    gettingOlder = false;
+  }
+  setRows(results(), true, true);
+}
+
+const GETTING = "Getting older mail from Gmail…";
+const listed = () => JSON.stringify([place, filter]);
+
+/** Finds out how far back a list is complete, when it is a different one from before. */
+async function lookBack(mine: number) {
+  const now = listed();
+  if (now === sinceOf) return;
+  const found = await invoke<number | null>("complete_since", { account: place.account, label: place.label, filter });
+  if (mine !== question) return;
+  [since, sinceOf, withGaps, olderAgain] = [found, now, false, 0];
+  olderNote = found === null ? "" : GETTING;
 }
 
 async function refresh(keepPlace: boolean, hold = false) {
@@ -247,12 +326,15 @@ async function refresh(keepPlace: boolean, hold = false) {
   const query = search.value.trim();
   if (query) return find(query, mine, keepPlace, hold);
   searchNote = "";
+  nextPages = {};
+  await lookBack(mine);
+  if (mine !== question) return;
   // While filtering, what you're reading stays listed even once it no longer matches.
   const keep = keepPlace ? rows[selected]?.id ?? null : null;
   const label = place.label === "INBOX" && split ? split : place.label;
   const [parts, next, unsent] = await Promise.all([
     invoke<Split[]>("splits", { account: place.account }),
-    invoke<Row[]>("threads", { account: place.account, label, filter, keep, limit }),
+    invoke<Row[]>("threads", { account: place.account, label, filter, keep, limit, since: withGaps ? null : since }),
     place.label === "DRAFT" ? invoke<Draft[]>("drafts", { account: place.account }) : [],
     codes.load(),
   ]);
@@ -324,19 +406,23 @@ async function find(query: string, mine: number, keepPlace: boolean, hold: boole
 function askGmail(query: string) {
   const current = () => query === search.value.trim();
   fromGmail = [];
+  nextPages = {};
   searchNote = "Searching Gmail…";
   clearTimeout(gmailTimer);
   // Wait for a pause in typing.
   gmailTimer = window.setTimeout(async () => {
-    let found: Row[] = [];
+    let found: Found = { rows: [], next: {} };
     let note = "";
     try {
-      found = await invoke<Row[]>("search_gmail", { account: place.account, query });
+      found = await invoke<Found>("search_gmail", { account: place.account, query });
+      if (Object.keys(found.next).length) note = "Searching Gmail for more…";
     } catch (e) {
       note = `Showing mail on this computer only. Gmail search failed: ${e}`;
     }
     if (!current()) return;
-    fromGmail = found;
+    fromGmail = found.rows;
+    nextPages = found.next;
+    olderAgain = 0;
     searchNote = note;
     setRows(results(), true, true);
   }, 400);
@@ -459,10 +545,10 @@ function drawBack() {
 async function drawPosition() {
   drawBack();
   const at = selected + 1;
-  const known = rows.filter((r) => !r.draft).length < limit || !!search.value.trim();
+  const known = searching() ? !Object.keys(nextPages).length : rows.filter((r) => !r.draft).length < limit && since === null;
   const write = (total: string) => ($("position").textContent = `${at.toLocaleString()} of ${total}`);
   if (known) return write(rows.length.toLocaleString());
-  if (filter) return write(`${rows.length.toLocaleString()}+`);
+  if (filter || searching() || since !== null) return write(`${rows.length.toLocaleString()}+`);
   const label = place.label === "INBOX" && split ? split : place.label;
   const total = await invoke<number>("place_size", { account: place.account, label });
   if (at === selected + 1) write(total.toLocaleString());
