@@ -15,6 +15,12 @@ export class Welcome {
   /** `signedIn` runs once there is an account. */
   constructor(private signedIn: () => Promise<unknown>) {
     $("welcome-sign-in").onclick = () => (this.hasApp ? void this.signIn() : this.show("file"));
+    $("welcome-help").onclick = () => {
+      if (this.step !== "start") $(this.step === "file" ? "welcome-back" : "welcome-cancel").click();
+      this.show("file");
+      document.querySelector<HTMLDetailsElement>("#welcome details")!.open = true;
+    };
+    $("welcome-again").onclick = () => void invoke("open_sign_in_again");
     $("welcome-choose").onclick = $("welcome-other").onclick = () => $("welcome-file").click();
     $("welcome-back").onclick = () => this.show("start");
     $("welcome-cancel").onclick = () => {
@@ -47,7 +53,7 @@ export class Welcome {
         again.dataset.key = available.join();
         again.replaceChildren(...available.map((email) => {
           const button = document.createElement("button");
-          button.className = "k-btn";
+          button.type = "button";
           button.textContent = `Continue as ${email}`;
           button.onclick = () => void this.run(() => invoke("connect", { email }));
           return button;
@@ -73,7 +79,10 @@ export class Welcome {
     if (!keep) $("welcome-problem").textContent = "";
     for (const part of document.querySelectorAll<HTMLElement>("#welcome [data-step]")) part.hidden = part.dataset.step !== step;
     $("welcome-other").hidden = !this.hasApp;
-    document.querySelector<HTMLElement>(`#welcome [data-step="${step}"] button`)?.focus();
+    document.querySelector<HTMLDetailsElement>("#welcome details")!.open = false;
+    // Ready for Enter, but only marked once you use the keys.
+    const quiet: FocusOptions & { focusVisible?: boolean } = { focusVisible: false };
+    document.querySelector<HTMLElement>(`#welcome [data-step="${step}"] button`)?.focus(quiet);
   }
 
   private complain(problem: unknown) {
@@ -92,7 +101,7 @@ export class Welcome {
 
   private signIn() {
     this.show("browser");
-    return this.run(() => invoke("sign_in"));
+    return this.run(() => invoke("sign_in", { calendar: true }));
   }
 
   private async run(action: () => Promise<unknown>) {

@@ -1368,7 +1368,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await wait(300);
   const step = () => [...welcome.querySelectorAll<HTMLElement>("[data-step]")].filter((s) => s.offsetHeight).map((s) => s.dataset.step).join();
   const covers = page() === "list" && [100, innerWidth - 100].every((x) => Array.from({ length: 20 }, (_, i) => 20 + i * 30).every((y) => document.elementFromPoint(x, y)?.closest("#welcome") === welcome));
-  check("without an account, Kite offers to sign in", covers && step() === "start" && document.activeElement?.id === "welcome-sign-in" && $<HTMLImageElement>("welcome").querySelector("img")!.naturalWidth === 256, `${covers} ${step()} ${document.activeElement?.id}`);
+  check("without an account, Kite offers to sign in", covers && step() === "start" && document.activeElement?.id === "welcome-sign-in" && $("welcome-icon").getBoundingClientRect().width === 112, `${covers} ${step()} ${document.activeElement?.id}`);
   await wait(300);
   if (wanted) await picture("welcome");
   await type("\r", 36);

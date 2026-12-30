@@ -150,40 +150,65 @@
     </section>
     <!-- Until there is an account. -->
     <section id="welcome" aria-labelledby="welcome-title" data-tauri-drag-region hidden>
-      <div>
-        <img src="/src-tauri/icons/128x128@2x.png" alt="" width="96" height="96" />
+      <svg id="welcome-facets" aria-hidden="true" viewBox="0 0 760 760">
+        <g transform="rotate(9 380 380)" stroke-linejoin="round" stroke-width="40">
+          <path class="butter" d="M380 40 L130 262 L380 382 L630 262 Z" />
+          <path class="rose" d="M106 316 L380 455 L380 686 Z" />
+          <path class="lilac" d="M654 316 L380 455 L380 686 Z" />
+        </g>
+      </svg>
+      <main>
+        <svg id="welcome-icon" viewBox="100 100 824 824" role="img" aria-label="Kite">
+          <rect x="100" y="100" width="824" height="824" rx="185" fill="#11766f" />
+          <g transform="translate(512 512) scale(1.1) translate(-512 -512) translate(2 30) rotate(9 512 500)" stroke-linejoin="round" stroke-width="34">
+            <path d="M512 196 L300 384 L512 486 L724 384 Z" fill="#f5c451" stroke="#f5c451" />
+            <path d="M280 430 L512 548 L512 744 Z" fill="#f4a9c1" stroke="#f4a9c1" />
+            <path d="M744 430 L512 548 L512 744 Z" fill="#c9b8ff" stroke="#c9b8ff" />
+          </g>
+        </svg>
+        <p id="welcome-to">Welcome to Kite</p>
+        <h1 id="welcome-title">Mail that keeps up with you.</h1>
+        <p id="welcome-lead">Fast, keyboard-first email and calendar for Gmail. Sign in once and your inbox, labels and calendars come straight across.</p>
         <div data-step="start">
-          <h1 id="welcome-title">Welcome to Kite</h1>
-          <p>Your Gmail, fast and on the keyboard. Your mail is kept on this Mac, and goes nowhere but Google.</p>
-          <button type="button" id="welcome-sign-in" class="k-btn k-btn-primary">Sign in with Gmail</button>
+          <button type="button" id="welcome-sign-in" class="welcome-go">
+            <span><svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true">
+              <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+              <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+              <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+              <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+            </svg></span>
+            Continue with Google
+          </button>
           <div id="welcome-available"></div>
-          <button type="button" id="welcome-other" class="k-btn k-btn-ghost k-btn-sm" hidden>Use a different client file</button>
+          <p class="small">Google will ask you to let Kite read, send and organise your mail and calendar. Your mail stays on this Mac, and you can add more accounts later.</p>
         </div>
         <div data-step="file" hidden>
-          <h1>First, your Google client file</h1>
-          <p>Kite signs in through a Google app of your own. Choose the file you downloaded for it from Google Cloud, <b>client_secret_….json</b>. You do this once on each Mac, and Kite keeps it in the Keychain.</p>
-          <button type="button" id="welcome-choose" class="k-btn k-btn-primary">Choose the file…</button>
-          <button type="button" id="welcome-back" class="k-btn k-btn-ghost k-btn-sm">Back</button>
+          <h2>First, choose your Google client file</h2>
+          <p>Kite signs in through a Google app of your own. Choose the file you downloaded for it from Google Cloud, named client_secret_….json. You do this once on each Mac, and Kite keeps it in the Keychain.</p>
+          <button type="button" id="welcome-choose" class="welcome-go">Choose the file…</button>
           <details>
             <summary>I don't have one</summary>
             <p>If you use Kite on another Mac, copy the file from there. Otherwise, in Google Cloud:</p>
             <ol>
-              <li>Create a project, and enable the <b>Gmail API</b>. Enable the <b>Google Calendar API</b> too if you want your calendar.</li>
+              <li>Create a project, and enable the <b>Gmail API</b> and the <b>Google Calendar API</b>.</li>
               <li>Set up the Google Auth Platform with the audience <b>External</b>.</li>
               <li>Set the publishing status to <b>In production</b>. In “Testing”, you would have to sign in again every 7 days.</li>
               <li>Create a client of the type <b>Desktop app</b>, and download its JSON file.</li>
             </ol>
-            <button type="button" id="welcome-console" class="k-btn k-btn-sm">Open Google Cloud</button>
           </details>
+          <div class="ghosts"><button type="button" id="welcome-console">Open Google Cloud</button><button type="button" id="welcome-back">Back</button></div>
         </div>
         <div data-step="browser" hidden>
-          <h1>Continue in your browser</h1>
-          <p role="status">Sign in to Google there. It may warn that the app isn't verified. That is expected for an app of your own: choose <b>Advanced</b>, then <b>Go to</b> your app.</p>
-          <button type="button" id="welcome-cancel" class="k-btn">Cancel</button>
+          <div role="status">
+            <h2><i></i>Finish signing in in your browser</h2>
+            <p>We opened Google's sign-in page in your default browser. Pick your account, allow access, and Kite will continue here by itself. If Google warns that the app isn't verified, that's expected for an app of your own: choose Advanced, then Go to your app.</p>
+          </div>
+          <div class="ghosts"><button type="button" id="welcome-again">Open the page again</button><button type="button" id="welcome-cancel">Cancel</button></div>
         </div>
         <p id="welcome-problem" role="alert"></p>
         <input id="welcome-file" type="file" accept=".json,application/json" aria-label="Google client file" hidden />
-      </div>
+      </main>
+      <footer><button type="button" id="welcome-help">Help</button><button type="button" id="welcome-other" hidden>Use a different client file</button></footer>
     </section>
     <div id="toast" class="k-toast" role="status" hidden></div>
     <dialog id="menu" aria-label="Commands">

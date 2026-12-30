@@ -473,24 +473,62 @@ dialog h1 { font: var(--type-title); margin: 0 0 12px; }
 dialog button, dialog input { margin: 4px 0; }
 :where(dialog input, dialog select) { box-sizing: border-box; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: var(--surface-sunken); color: inherit; font: inherit; }
 
-/* On a new Mac. The middle stays put from one step to the next, and long steps scroll. */
-#welcome { position: fixed; z-index: 4; inset: 0; overflow: auto; background: var(--surface); }
-#welcome > div { box-sizing: border-box; width: 420px; margin: 0 auto; padding: max(48px, 18vh) 0 48px; text-align: center; pointer-events: none; }
-#welcome :is(button, summary, details, p, ol) { pointer-events: auto; }
-#welcome h1 { margin: var(--space-4) 0 var(--space-2); font: var(--type-title-xl); letter-spacing: var(--tracking-title-xl); }
-#welcome p { margin: 0 0 var(--space-5); color: var(--ink-muted); }
+/* On a new Mac. Only what is below the introduction changes from step to step. */
+#welcome { position: fixed; z-index: 4; inset: 0; overflow: auto; background: var(--surface); --left: max(48px, 11.11vw); }
+/* Sized for a window of 1440, and smaller with it. */
+#welcome-facets { position: fixed; right: max(-170px, -11.8vw); bottom: max(-230px, -16vw); width: min(760px, 52.8vw); pointer-events: none; }
+#welcome-facets .butter { fill: var(--label-butter-bg); stroke: var(--label-butter-bg); }
+#welcome-facets .rose { fill: var(--label-rose-bg); stroke: var(--label-rose-bg); }
+#welcome-facets .lilac { fill: var(--label-lilac-bg); stroke: var(--label-lilac-bg); }
+#welcome main { position: relative; overflow: visible; box-sizing: border-box; width: 520px; min-height: 100%; margin-left: var(--left); padding: var(--toolbar) 0; display: flex; flex-direction: column; justify-content: center; pointer-events: none; }
+#welcome :is(button, details) { pointer-events: auto; }
+#welcome-icon { flex: none; width: 112px; height: 112px; margin: 0 0 40px -6px; }
+#welcome p { margin: 0; max-width: 420px; color: var(--ink-muted); font-size: 13px; line-height: 20px; }
+#welcome #welcome-to { margin-bottom: var(--space-3); color: var(--accent); font-size: 15px; font-weight: 600; }
+#welcome h1 { margin: 0 0 var(--space-4); font-size: 48px; line-height: 52px; font-weight: 700; letter-spacing: -.025em; }
+#welcome #welcome-lead { max-width: 440px; margin-bottom: 40px; font-size: 16px; line-height: 24px; }
+#welcome h2 { display: flex; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-3); font-size: 18px; line-height: 24px; font-weight: 600; }
+#welcome h2 i { flex: none; width: 10px; height: 10px; margin: 6px; border-radius: var(--radius-pill); background: var(--accent); box-shadow: 0 0 0 6px var(--accent-soft); }
+#welcome button { border: 0; font: inherit; cursor: default; }
+.welcome-go { display: inline-flex; align-items: center; gap: var(--space-3); height: 48px; padding: 0 28px; border-radius: var(--radius-pill); background: var(--ink); color: var(--surface); }
+#welcome .welcome-go { font-size: 15px; font-weight: 600; }
+#welcome-sign-in { padding-left: var(--space-4); }
+.welcome-go:hover { opacity: .9; }
+.welcome-go span { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-pill); background: #fff; }
+#welcome .small { margin-top: var(--space-4); font-size: 12px; line-height: 18px; }
+#welcome [data-step="file"] .welcome-go { margin-top: var(--space-4); }
+#welcome .ghosts { display: flex; gap: var(--space-1); margin: var(--space-3) 0 0 -12px; }
+#welcome :is(.ghosts, #welcome-available) button { height: 32px; padding: 0 var(--space-3); border-radius: var(--radius-sm); background: transparent; color: var(--ink-muted); font-size: 13px; font-weight: 500; }
+#welcome :is(.ghosts, #welcome-available) button:hover { background: var(--surface-sunken); color: var(--ink); }
+#welcome-available { margin-left: -12px; }
+#welcome-available:not(:empty) { margin-top: var(--space-3); }
+#welcome details { width: fit-content; max-width: 420px; margin-top: var(--space-4); color: var(--ink-muted); font-size: 13px; line-height: 20px; }
+#welcome summary { width: fit-content; color: var(--accent); font-weight: 500; cursor: default; list-style: none; border-radius: var(--radius-xs); }
+#welcome summary::-webkit-details-marker { display: none; }
+#welcome details p { margin: var(--space-2) 0; }
+#welcome ol { margin: 0; padding-left: var(--space-5); }
+#welcome li { margin-bottom: var(--space-1); }
 #welcome b { color: var(--ink); font-weight: 600; }
-#welcome [data-step] > button, #welcome-available button { display: flex; margin: 0 auto var(--space-2); }
-#welcome .k-btn-primary { height: 36px; padding: 0 var(--space-6); }
-#welcome details { margin-top: var(--space-6); }
-#welcome summary { color: var(--accent); cursor: default; list-style: none; border-radius: var(--radius-xs); }
-#welcome details[open] { padding: var(--space-4); border-radius: var(--radius-md); background: var(--surface-sunken); text-align: left; }
-#welcome details[open] summary { margin-bottom: var(--space-2); color: var(--ink); font-weight: 600; }
-#welcome details p, #welcome ol { margin: 0 0 var(--space-3); color: var(--ink-muted); }
-#welcome ol { padding-left: var(--space-5); }
-#welcome li { margin-bottom: var(--space-2); }
-#welcome details .k-btn { background: var(--surface-raised); }
-#welcome #welcome-problem { margin: var(--space-4) 0 0; color: var(--danger); }
+#welcome #welcome-problem { margin-top: var(--space-4); color: var(--danger); }
+#welcome #welcome-problem:empty { display: none; }
+/* In the space under the text, so that it scrolls along in a short window. */
+#welcome footer { position: relative; width: fit-content; height: 16px; margin: -40px 0 var(--space-6) var(--left); display: flex; gap: var(--space-4); }
+#welcome footer button { padding: 0; background: transparent; color: var(--ink-faint); font-size: 12px; border-radius: var(--radius-xs); }
+#welcome footer button:hover { color: var(--ink-muted); }
+/* The instructions are long, so they take the place of the introduction. */
+#welcome:has(details[open]) :is(#welcome-icon, #welcome-lead) { display: none; }
+#welcome:has(details[open]) h1 { margin-bottom: 40px; }
+@media (max-height: 759px) {
+  #welcome-icon { width: 64px; height: 64px; margin: 0 0 var(--space-4) -3px; }
+  #welcome #welcome-to { margin-bottom: var(--space-1); }
+  #welcome h1 { font-size: 32px; line-height: 38px; margin-bottom: var(--space-2); }
+  #welcome #welcome-lead { margin-bottom: var(--space-5); }
+  #welcome:has(details[open]) h1 { margin-bottom: var(--space-5); }
+  #welcome:has([data-step="file"]:not([hidden])) #welcome-lead { display: none; }
+}
+@media (max-width: 999px) {
+  #welcome-facets { display: none; }
+}
 
 /* It has a window of its own. */
 .writing { display: flex; flex-direction: column; }

@@ -56,6 +56,8 @@ pub struct App {
     pub symbols: HashMap<&'static str, String>,
     /// Ends a sign-in that is waiting for the browser.
     stop_signing_in: Notify,
+    /// The address of that sign-in.
+    signing_in: Mutex<Option<String>>,
 }
 
 struct RunningCalendar {
@@ -99,6 +101,7 @@ impl App {
             #[cfg(not(target_os = "macos"))]
             symbols: HashMap::new(),
             stop_signing_in: Notify::new(),
+            signing_in: Mutex::default(),
         }
     }
 
@@ -387,9 +390,16 @@ pub fn cancel_sign_in(app: State<App>) {
     app.stop_signing_in.notify_waiters();
 }
 
+#[tauri::command(async)]
+pub fn open_sign_in_again(app: State<App>) -> Answer<()> {
+    let url = app.signing_in.lock().unwrap().clone().ok_or("That sign-in is over.")?;
+    open::that_detached(url).map_err(text)
+}
+
 /// Signs in through the browser: with a downloaded client file, the app another account uses, or the one Kite has kept.
+/// `calendar` asks for the calendar at the same time.
 #[tauri::command]
-pub async fn sign_in(handle: AppHandle, app: State<'_, App>, client_file: Option<String>, same_as: Option<String>) -> Answer<()> {
+pub async fn sign_in(handle: AppHandle, app: State<'_, App>, client_file: Option<String>, same_as: Option<String>, calendar: Option<bool>) -> Answer<()> {
     if app.sample {
         return Err("Sample mode never connects to Gmail.".into());
     }
@@ -400,10 +410,18 @@ pub async fn sign_in(handle: AppHandle, app: State<'_, App>, client_file: Option
     };
     // One at a time: trying again replaces a sign-in left open in the browser.
     app.stop_signing_in.notify_waiters();
-    let (credentials, token) = tokio::select! {
-        done = oauth::login(&client, oauth::MAIL, None, |url| open::that_detached(url)) => done.map_err(text)?,
+    let calendar = calendar == Some(true);
+    let scopes = if calendar { [oauth::MAIL, oauth::CALENDAR].concat() } else { oauth::MAIL.to_vec() };
+    let browse = |url: &str| {
+        *app.signing_in.lock().unwrap() = Some(url.into());
+        open::that_detached(url)
+    };
+    let done = tokio::select! {
+        done = oauth::login(&client, &scopes, None, browse) => done.map_err(text),
         () = app.stop_signing_in.notified() => return Err("Sign-in cancelled.".into()),
     };
+    *app.signing_in.lock().unwrap() = None;
+    let (credentials, token) = done?;
     crate::later::show(&handle);
     if !token.allows(oauth::MAIL) {
         return Err(text(kite_core::Error::NotAllowed));
@@ -411,7 +429,15 @@ pub async fn sign_in(handle: AppHandle, app: State<'_, App>, client_file: Option
     let gmail = Gmail::new(API, &token.access_token).map_err(text)?;
     let email = gmail.profile().await.map_err(text)?.email_address;
     logins::save(&email, &credentials).map_err(text)?;
-    connect(handle.clone(), handle.state(), email)
+    connect(handle.clone(), handle.state(), email.clone())?;
+    if calendar {
+        // The mail is what matters. The calendar has a button of its own to try again.
+        let account = app.store.accounts().map_err(text)?.into_iter().find(|a| a.email == email).ok_or("That account is gone.")?;
+        if let Err(problem) = crate::agenda::keep_calendar(&handle, &app, &account, &credentials, &token).await {
+            let _ = handle.emit("notice", format!("Your mail is connected, but your calendar isn't yet. {problem} Press G then C to connect it."));
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]

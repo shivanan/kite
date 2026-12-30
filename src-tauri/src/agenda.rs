@@ -9,6 +9,8 @@ use kite_core::event_changes::{Conflict, EventChange, Fields, Form, Which};
 use kite_core::event_emails::{self, Suggested};
 use kite_core::invitations::Invitation;
 use kite_core::google_calendar::{GoogleCalendar, API};
+use kite_core::oauth::{AccessToken, Credentials};
+use kite_core::store::Account;
 use kite_core::sync::Status;
 use kite_core::{keychain, logins, oauth, Error};
 use serde::Serialize;
@@ -240,6 +242,11 @@ pub async fn connect_calendar(handle: AppHandle, app: State<'_, App>, id: i64) -
     let account = app.store.accounts().map_err(text)?.into_iter().find(|a| a.id == id).ok_or("That account is gone.")?;
     let client = keychain::load(keychain::MAIL, &account.email).map_err(text)?.client;
     let (credentials, token) = oauth::login(&client, oauth::CALENDAR, Some(&account.email), |url| open::that_detached(url)).await.map_err(text)?;
+    keep_calendar(&handle, &app, &account, &credentials, &token).await
+}
+
+/// Starts using a login for an account's calendar, after checking that it is for that calendar.
+pub async fn keep_calendar(handle: &AppHandle, app: &App, account: &Account, credentials: &Credentials, token: &AccessToken) -> Answer<()> {
     if !token.allows(oauth::CALENDAR) {
         return Err(text(Error::NotAllowed));
     }
@@ -249,13 +256,13 @@ pub async fn connect_calendar(handle: AppHandle, app: State<'_, App>, id: i64) -
     if !signed_in.eq_ignore_ascii_case(&account.email) {
         return Err(format!("You signed in as {signed_in}, but this is the calendar of {}. Nothing was changed.", account.email));
     }
-    keychain::save(keychain::CALENDAR, &account.email, &credentials).map_err(text)?;
+    keychain::save(keychain::CALENDAR, &account.email, credentials).map_err(text)?;
     if let Err(e) = logins::signed_in_again(&account.email) {
-        let _ = app.store.log(Some(id), "kite", "Could not note when you signed in", Some(&e.to_string()));
+        let _ = app.store.log(Some(account.id), "kite", "Could not note when you signed in", Some(&e.to_string()));
     }
-    app.store.set_calendars(id, &listed).map_err(text)?;
-    let _ = app.store.log(Some(id), "user", "Connected the calendar", None);
-    app.start_calendar(&handle, &account);
+    app.store.set_calendars(account.id, &listed).map_err(text)?;
+    let _ = app.store.log(Some(account.id), "user", "Connected the calendar", None);
+    app.start_calendar(handle, account);
     let _ = handle.emit("calendar-changed", ());
     Ok(())
 }
