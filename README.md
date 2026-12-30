@@ -32,7 +32,7 @@ Actions work offline and reach Gmail when you're back online. Emails you are wri
 
 One-time codes and sign-in links that arrive show as cards above the inbox for up to half an hour, and at the top of their email. `Cmd+Shift+C` copies the newest code, from any app while there is one, and the clipboard is cleared after 90 seconds. Only emails whose sender Gmail confirmed get a card. All of this happens on your Mac.
 
-If Kite misses a code or picks the wrong one, `crates/kite-core/src/codes.rs` is where to improve it: it starts with its word lists and how to add the email as a test in `crates/kite-core/tests/codes`. `cargo run --release -p kite-core --example codes_check` lists what it finds in your own mail, without changing or sending anything, and with the codes left out.
+If Kite misses a code or picks the wrong one, [docs/CODES.md](docs/CODES.md) says how to improve and test it.
 
 Closing the window keeps Kite running, so snoozed and scheduled mail is on time. Click it in the Dock to bring it back; `Cmd+Q` quits, after sending any email still in its 10 seconds. (Quitting from the Dock, logging out or shutting down can't wait for that: such an email goes back to Drafts, and Kite says so when it next opens.) Whatever came due while Kite was closed or the Mac was asleep happens once Kite is running and online again. Snoozed mail has the label `Kite/Snoozed` in Gmail. Snoozes and reminders are the same on all your Macs: a hidden label in Gmail holds the time, such as `Kite/Snoozed/2026-12-31 08:00 UTC`, and Kite deletes it a week later. Whichever Mac is awake brings the email back. Every Mac needs this version, because older ones return snoozed mail at once. Scheduled emails go out from the Mac where you scheduled them.
 
