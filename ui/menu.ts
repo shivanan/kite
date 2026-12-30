@@ -3,6 +3,8 @@ import { describeWhen, parseWhen, usualTimes } from "./when";
 
 export interface Item<T> {
   name: string;
+  /** Other names, shown instead when they fit what you typed better. */
+  also?: string[];
   hint?: string;
   /** Shown as keycaps. */
   keys?: string;
@@ -47,9 +49,9 @@ export function pick<T>(title: string, items: Item<T>[], create?: (typed: string
       const typed = input.value.trim();
       const lower = typed.toLowerCase();
       shown = lower
-        ? items.map((item) => ({ item, score: score(item.name, lower) })).filter((x) => x.score >= 0).sort((a, b) => b.score - a.score).map((x) => x.item)
+        ? items.flatMap((item) => [item.name, ...(item.also ?? [])].map((name) => ({ item: { ...item, name }, score: score(name, lower) })).sort((a, b) => b.score - a.score).slice(0, 1)).filter((x) => x.score >= 0).sort((a, b) => b.score - a.score).map((x) => x.item)
         : [...items];
-      const extra = typed && !items.some((i) => i.name.toLowerCase() === lower) ? create?.(typed) : null;
+      const extra = typed && !items.some((i) => [i.name, ...(i.also ?? [])].some((n) => n.toLowerCase() === lower)) ? create?.(typed) : null;
       if (extra && createFirst) shown.unshift(extra);
       else if (extra) shown.push(extra);
       at = 0;

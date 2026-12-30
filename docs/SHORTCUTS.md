@@ -129,7 +129,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Open / close an event | Enter / Esc | works |
 | New event | C, or drag across empty time | works (Google Calendar) |
 | Type an event, such as "Lunch with Ann Friday 1pm for 45 min" | Q | works (Google Calendar). From the mail, in the command menu |
-| Make an event from an email | none | in the command menu, from the list or a conversation |
+| Make an event from an email | none | in the command menu, from the list or a conversation, also as "Create an event" and "Create a meeting" |
 | Edit / delete the open event, or the one under the mouse | E / # | works (Google Calendar has E and Delete) |
 | Answer an invitation | none | in the command menu, beside the email or on the event |
 | Save an event | Cmd+Enter | works |

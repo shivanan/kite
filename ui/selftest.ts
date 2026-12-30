@@ -780,7 +780,11 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await wait(300);
     list.focus();
     await openIt(visit);
-    await wait(500);
+    const opened = performance.now();
+    // Its file is fetched, and then looked up on the calendar.
+    while (!document.querySelector("#rail .k-answers") && performance.now() - opened < 5000) await wait(20);
+    const answerable = Math.round(performance.now() - opened);
+    await wait(200);
     const heads = [...document.querySelectorAll("#rail .k-rail-day")].map((d) => d.textContent);
     check("meetings and shared files come after the attachments", heads.length === 5 && heads[3] === "Meetings" && heads[4] === "Shared files", heads.join());
     const card = document.querySelector<HTMLElement>("#rail .k-event")!;
@@ -793,6 +797,11 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     const answers = () => [...document.querySelectorAll<HTMLElement>("#rail .k-answers button")];
     const mine = () => answers().filter((b) => b.ariaPressed === "true").map((b) => b.textContent).join();
     check("it can be answered beside the email, once", answers().map((b) => b.textContent).join() === "Yes,Maybe,No" && mine() === "" && document.querySelector("#rail .k-invited p")!.textContent!.startsWith("You "), document.querySelector("#rail .k-invited")?.textContent ?? "no answers");
+    const dayOf = $("day");
+    const invitedTo = () => dayOf.querySelector<HTMLElement>(".is-asked");
+    console.log(`invitation answerable after ${answerable} ms`);
+    check(`an invitation can be answered within 2 s`, answerable < 2000, `${answerable} ms`);
+    check("and its day is beside it, with the event marked", !!dayOf.getClientRects().length && !!invitedTo()?.textContent!.includes("Site visit") && !dayOf.querySelector(".day-asked") && dayOf.querySelectorAll(".k-answers button").length === 3 && $("day-title").textContent!.endsWith(` ${new Date(Date.now() + 864e5).getDate()}`), dayOf.innerText.slice(0, 200));
     await picture("event");
     await at(answers()[1]);
     await wait(150);
@@ -1400,6 +1409,41 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await type("u", 32);
   await wait(300);
   check("Done archives it, and its card goes", cards().length === 1 && !tray.textContent?.includes("GitHub"), tray.textContent ?? "");
+
+  // Your day beside an email that talks about a time
+  await type("u", 32);
+  await invoke("selftest_meeting");
+  const asking = () => [...$("rows").children].find((r) => r.textContent!.includes("Sensor layout")) as HTMLElement | undefined;
+  for (let i = 0; i < 50 && !asking(); i++) await wait(100);
+  asking()?.click();
+  await wait(900);
+  const beside = $("day");
+  const pressAt = async (element: Element) => {
+    const box = element.getBoundingClientRect();
+    await inFront();
+    await invoke("selftest_click", { x: box.left + Math.min(20, box.width / 2), y: box.top + box.height / 2 });
+    await wait(500);
+  };
+  const asked = () => beside.querySelector<HTMLElement>(".day-asked");
+  const tomorrow = new Date(Date.now() + 864e5).toLocaleDateString("sv");
+  const inView = (inner: Element, outer: Element) => ((a, b) => a.top >= b.top - 1 && a.bottom <= b.bottom + 1)(inner.getBoundingClientRect(), outer.getBoundingClientRect());
+  check("an email that asks to meet has that day beside it", !!beside.getClientRects().length && !!asked() && inView(asked()!, $("day-hours")) && $("day-note").textContent!.includes("tomorrow at 3pm") && $("day-choices").children.length === 2, beside.innerText);
+  check("without attachments there is only the day", !$("rail-list").getClientRects().length && beside.scrollWidth <= beside.clientWidth);
+  if (wanted) await picture("day");
+  if (asked()) await pressAt(asked()!);
+  const form = $("cal-form");
+  const field = (id: string) => $<HTMLInputElement>(id).value;
+  check("clicking the time starts the event beside the email", !form.hidden && !!form.getClientRects().length && !("calendar" in document.body.dataset) && field("event-title") === "Sensor layout" && field("event-day") === tomorrow && field("event-from") === "15:00" && field("event-to") === "15:30"
+    && $("event-suggested").textContent!.includes("Nadia Haddad"), `${field("event-title")} ${field("event-day")} ${field("event-from")} ${field("event-to")}`);
+  if (wanted) await picture("day-form");
+  await pressAt($("event-save"));
+  await wait(400);
+  check("saving it there puts it on that day", form.hidden && beside.innerText.includes("You have Sensor layout then") && !("calendar" in document.body.dataset), beside.innerText.slice(0, 200));
+  await type("z", 6);
+  await wait(500);
+  check("Z takes it back, with the keys still in the email", !beside.innerText.includes("You have Sensor layout then"), beside.innerText.slice(0, 200));
+  await type("u", 32);
+  await wait(200);
 
   // Without an account, as on a new Mac. Sample mode never signs in for real.
   for (const { id } of (await invoke<{ accounts: { id: number }[] }>("accounts")).accounts) await invoke("remove_account", { id });

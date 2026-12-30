@@ -445,7 +445,7 @@ pub struct Taken {
     pub end: String,
 }
 
-fn wall(at: &Moment) -> String {
+pub(crate) fn wall(at: &Moment) -> String {
     match at {
         Moment::Day(day) => day.to_string(),
         Moment::At(at, _) => at.strftime("%Y-%m-%dT%H:%M").to_string(),
@@ -822,6 +822,11 @@ pub(crate) fn describe(body: &Body, span: &Span, rule: Vec<String>, now: i64, he
         month: first.strftime("%b").to_string(),
         date: first.day(),
         day, time, there, past,
+        end: match &span.end {
+            Moment::At(at, note) => wall(&Moment::At(at.with_time_zone(here.clone()), note.clone())),
+            end => wall(end),
+        },
+        start: wall(&start),
         repeats: rule.iter().find_map(|r| r.strip_prefix("RRULE:")).map(calendar::repeats).unwrap_or_default(),
         place: if place.starts_with("http") { String::new() } else { place.replace('\n', ", ").chars().take(200).collect() },
         notes: calendar::notes(&body.description),

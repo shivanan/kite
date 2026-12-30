@@ -114,7 +114,8 @@ export class CalendarScreen {
       moved: (span) => this.drawGhost(span),
       closed: () => {
         this.drawGhost(null);
-        page.focus();
+        if (this.isOpen) page.focus();
+        else this.back();
         if (this.stale) void this.load();
       },
       done: (what) => {
@@ -632,6 +633,13 @@ export class CalendarScreen {
     this.add(fields.start && fields.end ? { start: fields.start, end: fields.end } : undefined, fields, account, more);
   }
 
+  /** The same without leaving the email: the form opens beside `from`. */
+  async addBeside({ fields, account, ...more }: Start, span: Span, from: HTMLElement) {
+    if (this.editor.isOpen) return this.editor.focus();
+    this.calendars = await invoke<Calendar[]>("calendars");
+    if (from.isConnected) this.add(span, fields, account, more, from);
+  }
+
   /** From words such as "Lunch with Ann Friday 1pm for 45 min". You see it in the form before it is saved. */
   async type() {
     const shown = (typed: string): Item<Typed> => {
@@ -646,7 +654,7 @@ export class CalendarScreen {
   }
 
   /** A new event, in the calendar you used last. */
-  add(span = this.usualTime(), known: Partial<EventForm> = {}, account = 0, more: Pick<Start, "suggested" | "email"> = {}) {
+  add(span = this.usualTime(), known: Partial<EventForm> = {}, account = 0, more: Pick<Start, "suggested" | "email"> = {}, from?: HTMLElement) {
     if (this.editor.isOpen) return this.editor.focus();
     const groups = this.groups();
     const own = groups.flatMap((g) => g.calendars);
@@ -655,15 +663,17 @@ export class CalendarScreen {
     const last = Number(localStorage.getItem("calendar-add"));
     const theirs = this.calendars.filter((c) => c.accountId === account).map((c) => c.id);
     const calendar = (account && (own.find((c) => c.id === last && theirs.includes(c.id)) ?? own.find((c) => theirs.includes(c.id)))) || (own.find((c) => c.id === last) ?? own[0]);
-    this.openEditor(null, { title: "", rule: "", repeating: "", place: "", notes: "", guests: [], ...known, ...span, calendar: calendar.id, repeats: false, first: true, owner: null }, groups, more);
+    this.openEditor(null, { title: "", rule: "", repeating: "", place: "", notes: "", guests: [], ...known, ...span, calendar: calendar.id, repeats: false, first: true, owner: null }, groups, more, from);
   }
 
-  private openEditor(target: Target, event: EventForm, groups: Group[], more: Pick<Start, "suggested" | "email"> = {}) {
+  private openEditor(target: Target, event: EventForm, groups: Group[], more: Pick<Start, "suggested" | "email"> = {}, from?: HTMLElement) {
     this.editor.open(target, event, groups, more);
     this.drawGhost(event);
-    const near = body.querySelector(".cal-ghost") ?? (target && this.buttonOf(target)) ?? [...body.querySelectorAll(".is-target")].at(-1);
+    const near = from ?? body.querySelector(".cal-ghost") ?? (target && this.buttonOf(target)) ?? [...body.querySelectorAll(".is-target")].at(-1);
     const box = near?.getBoundingClientRect() ?? body.getBoundingClientRect();
-    this.beside($("cal-form"), box);
+    // Not over the rest of that day.
+    const column = from?.closest("aside")?.getBoundingClientRect();
+    this.beside($("cal-form"), column ? new DOMRect(column.left, box.top, column.width, box.height) : box);
   }
 
   private buttonOf = ({ id, key }: { id: number; key: string }) => this.eventButtons().find((b) => b.dataset.event === `${id} ${key}`);

@@ -1,5 +1,6 @@
 //! Reads calendar files (iCalendar, RFC 5545), enough to show what an invitation says.
 
+use crate::agenda::wall;
 use crate::links::{meeting_in, Link};
 use crate::mail::{html_to_text, split_address};
 use jiff::civil::{Date, DateTime, Time};
@@ -38,6 +39,9 @@ pub struct Event {
     pub state: &'static str,
     /// It is over.
     pub past: bool,
+    /// `2026-12-29T10:00` on your own clock, or `2026-12-29` for whole days. The end is just after it.
+    pub start: String,
+    pub end: String,
     /// How many other events the file has.
     pub more: usize,
     pub about: About,
@@ -157,6 +161,8 @@ fn read_in(file: &[u8], now: i64, here: &TimeZone) -> Option<Event> {
         join: link.map(|l| l.url),
         state,
         past: over && repeats.is_empty(),
+        end: end.as_ref().map_or_else(|| wall(&start), wall),
+        start: wall(&start),
         repeats,
         more: others.len(),
         about: About::new(event.raw("UID"), event.line("RECURRENCE-ID").and_then(|l| moment(l, &calendar, here)), &start),

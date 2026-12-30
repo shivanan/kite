@@ -267,6 +267,29 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 #strip-keys { flex: none; padding: var(--space-2) 0 var(--space-3); }
 
 #rail { grid-area: 1 / 3 / 3 / 4; display: flex; flex-direction: column; width: var(--rail-width); box-sizing: border-box; min-height: 0; background: var(--sidebar); }
+/* Your day, above the attachments, when an email talks about a time. */
+#day { flex: 0 1 auto; display: flex; flex-direction: column; min-height: 200px; --cal-ground: color-mix(in srgb, var(--ink) 5%, var(--sidebar)); --cal-band: color-mix(in srgb, var(--ink) 2.5%, var(--sidebar)); }
+#day[hidden], #day [hidden] { display: none; }
+#rail:not(.is-bare) #day { max-height: 46%; }
+#rail.is-bare #day { flex: 1; }
+#rail.is-bare > :not(#day) { display: none; }
+#day-note { flex: none; display: flex; flex-direction: column; margin: 0; padding: 0 var(--space-3) var(--space-2); font: var(--type-meta); line-height: 16px; color: var(--ink-muted); overflow-wrap: anywhere; }
+#day-note b { font-weight: 600; color: var(--ink); }
+#day-note b.is-free { color: var(--label-mint-ink); }
+#day-answer:not(:empty) { flex: none; padding: 0 var(--space-3) var(--space-2); }
+#day-above { flex: none; display: flex; flex-direction: column; gap: 2px; max-height: 62px; overflow: auto; padding: 0 var(--space-3); }
+#day-above:not(:empty) { padding-bottom: var(--space-1); }
+#day-above .cal-bar { flex: none; }
+#day-hours { flex: 1; min-height: 0; max-height: 640px; overflow: auto; position: relative; display: grid; grid-template-columns: 46px minmax(0, 1fr); padding: 0 var(--space-3) var(--space-2) var(--space-1); }
+.day-labels { position: relative; height: 960px; }
+.day-labels span { position: absolute; right: 6px; transform: translateY(-50%); font: var(--type-meta); font-weight: 400; color: var(--ink-faint); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.day-grid { position: relative; height: 960px; border-radius: var(--radius-sm); background: repeating-linear-gradient(var(--cal-ground) 0 40px, var(--cal-band) 40px 80px); }
+.day-half { height: 20px; box-sizing: border-box; padding: 0 6px; border-radius: var(--radius-xs); font: var(--type-meta); line-height: 20px; color: var(--ink-muted); }
+.day-half:hover { background: var(--row-cursor); }
+.day-half:hover::before { content: attr(data-time); }
+.day-asked { background: var(--accent); color: var(--on-accent); }
+.cal-block.is-asked { box-shadow: var(--shadow-popover); z-index: 2; }
+
 .k-rail-head { flex: none; display: flex; align-items: center; gap: 6px; height: var(--toolbar); padding: 0 var(--space-3); box-sizing: border-box; }
 .k-rail-title { font: var(--type-sender); }
 .k-rail-count { font: var(--type-meta); font-weight: 600; color: var(--ink-muted); font-variant-numeric: tabular-nums; }

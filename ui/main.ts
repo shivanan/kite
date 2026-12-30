@@ -12,7 +12,10 @@ import type { Draft, Target } from "./compose";
 import { confirm, pick, pickTime, type Item } from "./menu";
 import { count, el, loadIcons } from "./parts";
 import { Rail, type Attachment } from "./rail";
+import { EmailDay } from "./email-day";
+import type { Span } from "./event-times";
 import { Finder } from "./finder";
+import { timesAhead, type Said } from "./mentioned-times";
 import { Reader } from "./reader";
 import { draftRow, drawRow, headingFor, quickActions, type Row } from "./rows";
 import { showSheet } from "./sheet";
@@ -37,6 +40,7 @@ interface Thread {
   files: Attachment[];
   meetings: Attachment[];
   code: CodeCard | null;
+  said: Said[];
   messages: Message[];
 }
 
@@ -51,7 +55,12 @@ const codes = new Codes($("codes"), $("list"), reader, {
   expired: () => refresh(true, true),
 });
 const strip = new Strip((index) => jumpTo(index));
-const rail = new Rail((index) => jumpTo(index));
+const emailDay = new EmailDay({
+  add: (span, from) => attempt(() => eventFromEmail(span, from)),
+  open: (event, from, tone) => calendar.openCard(event, from, tone),
+  changed: (there, event) => rail.setDay(there, event),
+});
+const rail = new Rail((index) => jumpTo(index), (id, invited) => emailDay.invite(id, invited));
 const conversation = new Reader(reader, (index) => strip.mark(index), (message) => invoke("quote", { thread: showing.id, message }), () => invoke("details", { thread: showing.id }));
 const finder = new Finder(conversation, strip, () => showing.id);
 const search = $<HTMLInputElement>("search");
@@ -387,6 +396,7 @@ async function show() {
   if (id !== rows[selected]?.id || screen !== "conversation") return;
   delete document.body.dataset.draft;
   strip.show(thread.messages, thread.messages.map((_, i) => thread.files.filter((f) => f.message === i && !f.hidden).length));
+  emailDay.show(id, thread.said);
   rail.show(id, thread.files, thread.meetings);
   codes.show(thread.code);
   drawSubject(thread);
@@ -422,6 +432,7 @@ function drawSubject(thread: Thread) {
 
 async function showDraft(id: number, draft: Draft) {
   document.body.dataset.draft = "";
+  emailDay.show(id, []);
   rail.show(id, []);
   codes.show(null);
   const html = await invoke<string>("preview", { html: draft.content.html + draft.content.below });
@@ -1041,12 +1052,17 @@ async function openConversation(id: number) {
   openCurrent();
 }
 
-async function eventFromEmail() {
+/** At the time it talks about, unless you chose another. */
+async function eventFromEmail(span?: Span, from = emailDay.place) {
   const row = current();
   if (!row || row.draft) return;
   clearTimeout(readTimer);
-  const { account, title, people } = await invoke<{ account: number; title: string; people: string[] }>("suggest_event", { thread: row.id });
-  await calendar.addFrom({ fields: { title }, suggested: people, email: row.id, account });
+  const { account, title, people, said } = await invoke<{ account: number; title: string; people: string[]; said: Said[] }>("suggest_event", { thread: row.id });
+  const start = { fields: { title }, suggested: people, email: row.id, account };
+  const time = span ?? (screen === "conversation" ? emailDay.mention : undefined) ?? timesAhead(said)[0];
+  // Your day is already beside the email.
+  if (time && from && screen === "conversation") return calendar.addBeside(start, { start: time.start, end: time.end }, from);
+  await calendar.addFrom({ ...start, fields: { title, ...(time && { start: time.start, end: time.end }) } });
 }
 function openCalendar() {
   // An email you can't see isn't being read.
@@ -1128,7 +1144,7 @@ const commands: Command[] = [
     { name: "Collapse all emails", keys: [":"], where: ["reader"], run: () => conversation.setAll(false) },
     { name: "Show all pictures", keys: [], where: ["reader"], run: showPictures },
     { name: "Show or hide email details", keys: ["shift+h"], where: ["reader"], run: () => conversation.toggleHeaders().then((filled) => filled && finder.refresh(), () => {}) },
-    { name: "Make an event from this email", keys: [], where: both, run: () => attempt(eventFromEmail) },
+    { name: "Make an event from this email", also: ["Create an event", "Create a meeting"], keys: [], where: both, run: () => attempt(() => eventFromEmail()) },
     { name: "View source", keys: [], where: ["reader"], run: viewSource },
   ]),
   ...group("Attachments", [
@@ -1201,7 +1217,7 @@ async function openMenu() {
   const items: Item<Choice>[] = commands
     .filter((c) => !c.hidden && c.where.includes(here))
     .sort((a, b) => MENU_ORDER.indexOf(a.group) - MENU_ORDER.indexOf(b.group))
-    .map((c) => ({ name: c.name, keys: c.keys[0], group: c.group, value: c }));
+    .map((c) => ({ name: c.name, also: c.also, keys: c.keys[0], group: c.group, value: c }));
   const find = (typed: string) => ({ name: `Search mail for "${typed}"`, value: { run: () => searchFor(typed) } });
   await (await pick("Type a command or a search", items, find))?.run();
 }
@@ -1239,8 +1255,9 @@ await onKey(reader, (chord) => {
   const forCard = calendar.cardKey(chord);
   if (forCard !== null) return forCard;
   const focus = document.activeElement;
+  // Also while its form is beside an email.
+  if (calendar.isTyping) return false;
   if (calendar.isOpen) {
-    if (calendar.isTyping) return false;
     if (focus instanceof HTMLButtonElement && (chord === "enter" || chord === "space")) return false;
     return shortcuts.press("calendar", chord);
   }
@@ -1272,6 +1289,7 @@ await listen("calendar-changed", () => {
   calendar.refresh();
   void agenda.refresh();
   void rail.findInvitations();
+  void emailDay.refresh();
 });
 await listen("drafts-changed", () => void draftsChanged());
 await listen<{ message: string | null; options: Parameters<typeof say>[1] | null }>("written", ({ payload: { message, options } }) => {
@@ -1288,7 +1306,7 @@ await listen<number>("quit-asked", async ({ payload: count }) => {
   const yes = await confirm(`${emails} scheduled. Kite can only send while it is running. Quit anyway?`, "Quit");
   await invoke("quit", { yes });
 });
-const [compact] = await Promise.all([invoke<boolean>("compact"), loadIcons(), loadAccounts(), agenda.refresh()]);
+const [compact] = await Promise.all([invoke<boolean>("compact"), loadIcons(), loadAccounts(), agenda.refresh(), emailDay.refresh()]);
 document.body.toggleAttribute("data-compact", compact === true);
 await loadSplits();
 await refresh(false);

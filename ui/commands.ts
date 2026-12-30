@@ -3,6 +3,8 @@ export type Where = "list" | "reader" | "rail" | "agenda" | "calendar" | "compos
 
 export interface Command {
   name: string;
+  /** Other words you may look for it with. */
+  also?: string[];
   /** Any of these. Two parts mean one key after the other. */
   keys: string[];
   where: Where[];

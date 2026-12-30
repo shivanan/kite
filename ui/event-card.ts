@@ -20,6 +20,9 @@ export interface CalendarEvent {
   service: string;
   state: "" | "Cancelled" | "Updated" | "Reply";
   past: boolean;
+  /** As in `Showing`. */
+  start: string;
+  end: string;
   /** How many other events the file has. */
   more: number;
   /** Which event it is, for finding it on your calendar. */

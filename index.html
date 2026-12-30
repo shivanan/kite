@@ -67,28 +67,28 @@
         <div id="cal-views" class="k-seg" role="tablist" aria-label="How much to show"></div>
       </header>
       <div id="cal-body"></div>
-      <form id="cal-form" role="dialog" autocomplete="off" hidden>
-        <input id="event-title" placeholder="Title" aria-label="Title" />
-        <div class="event-when">
-          <input id="event-day" type="date" aria-label="Day" />
-          <input id="event-from" type="time" aria-label="From" />
-          <span id="event-end"><span>to</span><input id="event-to" type="time" aria-label="Until" /><input id="event-last" type="date" aria-label="Last day" title="Last day" /></span>
-          <label class="event-whole"><input id="event-whole" type="checkbox" />All day</label>
-        </div>
-        <div class="field"><label for="event-repeat">Repeats</label><select id="event-repeat"></select><i class="icon icon-more"></i></div>
-        <div id="event-ending" class="field"><label for="event-ends">Until</label><select id="event-ends"><option value="">No end</option><option value="day">Last day</option></select><i class="icon icon-more"></i><input id="event-until" type="date" aria-label="Last day it can be on" /></div>
-        <div class="field"><label for="event-guests">Guests</label><div class="people"><input id="event-guests" placeholder="Name or email address" spellcheck="false" /></div></div>
-        <div id="event-suggested" class="event-suggested" hidden></div>
-        <div class="field"><label for="event-place">Place</label><input id="event-place" placeholder="Room, address or link" /></div>
-        <div class="field"><label for="event-notes">Notes</label><textarea id="event-notes" rows="3"></textarea></div>
-        <div class="field"><label for="event-calendar">Calendar</label><select id="event-calendar"></select><i class="icon icon-more"></i></div>
-        <p id="event-problem" role="alert"></p>
-        <div class="event-foot"><button type="submit" id="event-save" class="k-btn k-btn-primary k-btn-sm" title="⌘↵">Save</button><button type="button" id="event-cancel" class="k-btn k-btn-ghost k-btn-sm" title="esc">Cancel</button></div>
-      </form>
       <ul id="suggestions" role="listbox" aria-label="People" hidden></ul>
     </section>
     <!-- An event, over the calendar or the inbox. -->
     <div id="cal-card" role="dialog" hidden></div>
+    <form id="cal-form" role="dialog" autocomplete="off" hidden>
+      <input id="event-title" placeholder="Title" aria-label="Title" />
+      <div class="event-when">
+        <input id="event-day" type="date" aria-label="Day" />
+        <input id="event-from" type="time" aria-label="From" />
+        <span id="event-end"><span>to</span><input id="event-to" type="time" aria-label="Until" /><input id="event-last" type="date" aria-label="Last day" title="Last day" /></span>
+        <label class="event-whole"><input id="event-whole" type="checkbox" />All day</label>
+      </div>
+      <div class="field"><label for="event-repeat">Repeats</label><select id="event-repeat"></select><i class="icon icon-more"></i></div>
+      <div id="event-ending" class="field"><label for="event-ends">Until</label><select id="event-ends"><option value="">No end</option><option value="day">Last day</option></select><i class="icon icon-more"></i><input id="event-until" type="date" aria-label="Last day it can be on" /></div>
+      <div class="field"><label for="event-guests">Guests</label><div class="people"><input id="event-guests" placeholder="Name or email address" spellcheck="false" /></div></div>
+      <div id="event-suggested" class="event-suggested" hidden></div>
+      <div class="field"><label for="event-place">Place</label><input id="event-place" placeholder="Room, address or link" /></div>
+      <div class="field"><label for="event-notes">Notes</label><textarea id="event-notes" rows="3"></textarea></div>
+      <div class="field"><label for="event-calendar">Calendar</label><select id="event-calendar"></select><i class="icon icon-more"></i></div>
+      <p id="event-problem" role="alert"></p>
+      <div class="event-foot"><button type="submit" id="event-save" class="k-btn k-btn-primary k-btn-sm" title="⌘↵">Save</button><button type="button" id="event-cancel" class="k-btn k-btn-ghost k-btn-sm" title="esc">Cancel</button></div>
+    </form>
     <section id="conversation">
       <div id="toolbar" role="toolbar" aria-label="Conversation" data-tauri-drag-region>
         <button id="back" class="k-btn k-btn-ghost k-btn-sm"><i class="icon icon-back"></i><span id="back-name"></span></button>
@@ -131,7 +131,15 @@
         <!-- No scripts run in here. "allow-same-origin" only lets Kite scroll it and open its messages. -->
         <iframe id="reader" title="Email" sandbox="allow-same-origin allow-top-navigation-by-user-activation"></iframe>
       </main>
-      <aside id="rail" aria-label="Attachments in this conversation" hidden>
+      <aside id="rail" aria-label="Beside this conversation" hidden>
+        <section id="day" aria-label="Your day" hidden>
+          <div class="k-rail-head" data-tauri-drag-region><i class="icon icon-calendar"></i><span id="day-title" class="k-rail-title"></span></div>
+          <div id="day-choices" class="k-seg" role="tablist" aria-label="Times in this email" hidden></div>
+          <p id="day-note" role="status"></p>
+          <div id="day-answer"></div>
+          <div id="day-above"></div>
+          <div id="day-hours"></div>
+        </section>
         <div class="k-rail-head" data-tauri-drag-region>
           <i class="icon icon-clip"></i>
           <span class="k-rail-title">Attachments</span>

@@ -74,6 +74,7 @@ fn set_up() -> Setup {
         if std::env::var_os("KITE_SELFTEST").is_none() {
             demo::showcase(&store, act::now())?;
             demo::codes(&store, act::now())?;
+            demo::meeting(&store, act::now())?;
         }
         return Ok((App::new(store, folder.clone(), true), Some(folder)));
     }
@@ -126,7 +127,7 @@ fn main() {
     let builder = builder.invoke_handler(commands![
         selftest::selftest_start,
         selftest::selftest_focus,
-        selftest::selftest_showcase, selftest::selftest_code, selftest::selftest_clipboard, selftest::selftest_hud,
+        selftest::selftest_showcase, selftest::selftest_code, selftest::selftest_meeting, selftest::selftest_clipboard, selftest::selftest_hud,
         selftest::selftest_look,
         selftest::selftest_theme,
         selftest::selftest_status,

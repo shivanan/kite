@@ -54,6 +54,8 @@ Once a calendar is connected, the inbox shows the rest of today on its right. Cl
 
 While writing, **Insert free times** in the command menu shows your week. Drag over the times you can offer, and they go into the email as text with your time zone. Only your own calendars that are shown count as busy, and whole-day events marked "free" in Google don't.
 
+When an email has an invitation or talks about a time, such as "can we meet Thursday at 3pm?", that day of your calendar shows beside it with the time marked. Click the time, or any free half hour, to start an event there. **Make an event from this email** in the command menu (also under "Create an event" and "Create a meeting") starts with that time too. Kite only takes a day together with a time of day, and shows the words it read, so you can check. Your own time zone counts unless the email names another. If it reads one wrong, `ui/mentioned-times.ts` is where to improve it, with example sentences in `mentioned-times.test.ts`.
+
 An invitation has Yes, Maybe and No beside the email, with what else you have then. They appear once Google has put the event on your calendar.
 
 Kite reminds you of events at the times set in Google Calendar, for the calendars you show and only while it is running. macOS asks once whether it may. **Status** has the switch, and says if macOS doesn't allow them. They need the installed app; from the project folder they only show inside Kite. If Google Calendar or another app reminds you too, turn one of them off.

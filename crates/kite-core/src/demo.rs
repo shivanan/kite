@@ -186,6 +186,17 @@ pub fn showcase(store: &Store, now: i64) -> Result<()> {
     store.save(account, &mails)
 }
 
+/// Somebody asks to meet tomorrow.
+pub fn meeting(store: &Store, now: i64) -> Result<()> {
+    let html = "<p>Hi,</p><p>The sensor layout is nearly done. Could we meet tomorrow at 3pm for 30 minutes to go through it? If that doesn't suit you, the day after tomorrow at 10am is fine too.</p><p>Thanks,<br>Nadia</p>";
+    let account = store.accounts()?[0].id;
+    store.save(account, &[Mail {
+        gmail_id: "meet".into(), thread_id: "meet".into(), date: now - 6 * 60_000, labels: ["INBOX", "UNREAD", "IMPORTANT"].map(String::from).to_vec(),
+        from_name: "Nadia Haddad".into(), from_addr: "nadia@team.example".into(), to: "you@home.example, \"Ana Silva\" <ana@team.example>".into(), subject: "Sensor layout".into(),
+        snippet: "Hi, The sensor layout is nearly done. Could we meet tomorrow at 3pm for 30 minutes to go through it?".into(), text: crate::mail::html_to_text(html), html: Some(html.into()), ..Mail::default()
+    }])
+}
+
 /// A code and a sign-in link that have just arrived.
 pub fn codes(store: &Store, now: i64) -> Result<()> {
     let mail = |id: &str, minutes: i64, name: &str, addr: &str, subject: &str, html: &str| Mail {

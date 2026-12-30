@@ -504,6 +504,8 @@ pub struct ThreadView {
     meetings: Vec<FileView>,
     /// The code or link in it.
     code: Option<crate::codes::Card>,
+    /// For finding the times it talks about.
+    said: Vec<kite_core::event_emails::Said>,
 }
 
 /// One stop in the message strip.
@@ -590,7 +592,7 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
     };
     let files = files.into_iter().map(sent).collect();
     let meetings = attachments::list_meetings(&thread.messages).into_iter().map(sent).collect();
-    Ok(ThreadView { html, subject, account, account_tone: people::account_tone(at), counts, blocked, messages, files, meetings, code })
+    Ok(ThreadView { html, subject, account, account_tone: people::account_tone(at), counts, blocked, messages, files, meetings, code, said: kite_core::event_emails::said(&thread.messages) })
 }
 
 /// What a calendar file says. `None` if it has no event Kite can read.

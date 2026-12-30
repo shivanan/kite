@@ -204,7 +204,7 @@ fn tidy(line: &str) -> String {
 }
 
 /// What an HTML email says, with a new line wherever the page has one. A code is often alone on its line, sometimes with each digit in a box of its own.
-fn lines(html: &str) -> String {
+pub(crate) fn lines(html: &str) -> String {
     let (mut out, mut at) = (String::with_capacity(html.len() / 4), 0);
     let lower = lower(html);
     while let Some(start) = html[at..].find('<').map(|i| at + i) {

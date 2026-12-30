@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { answerButtons, sendAnswer, type Answer, type Asked } from "./answers";
 import { preview, TONES, type Chip } from "./chips";
 import { drawEvent, type CalendarEvent } from "./event-card";
+import type { Invited } from "./email-day";
 import { count, el, icon, size } from "./parts";
 import { say } from "./toast";
 
@@ -29,6 +30,8 @@ interface Invitation extends Asked {
   moved: string | null;
   /** What else you have then. */
   also: string[];
+  start: string;
+  end: string;
 }
 
 const FILTERS = [
@@ -68,7 +71,13 @@ export class Rail {
   private drawn = "";
   private wanted = localStorage.getItem("rail") !== "hidden";
 
-  constructor(private readonly jump: (message: number) => void) {
+  /** Whether your day is above the attachments, which keeps this open without any. */
+  private hasDay = false;
+  /** The invited event it is for, which is answered there. */
+  private dayEvent: string | null = null;
+
+  /** `invited` is told about the newest invitation that isn't over. */
+  constructor(private readonly jump: (message: number) => void, private readonly invited: (conversation: number, invited: Invited | null) => void) {
     $("rail-sort").onclick = () => {
       this.newestFirst = !this.newestFirst;
       this.draw();
@@ -87,6 +96,12 @@ export class Rail {
 
   get isOpen() {
     return !this.element.hidden;
+  }
+
+  setDay(there: boolean, event: string | null) {
+    if (there === this.hasDay && event === this.dayEvent) return;
+    [this.hasDay, this.dayEvent] = [there, event];
+    this.draw();
   }
 
   show(conversation: number, files: Attachment[], meetings: Attachment[] = []) {
@@ -141,11 +156,25 @@ export class Rail {
       const invitation = await invoke<Invitation | null>("invitation", { file, about }).catch((e) => (console.warn(e), null));
       return [file, invitation] as const;
     }));
+    if (conversation !== this.conversation) return;
+    this.invited(conversation, this.newestInvited(new Map(found)));
     const key = JSON.stringify(found);
-    if (conversation !== this.conversation || key === this.invitationsKey) return;
+    if (key === this.invitationsKey) return;
     this.invitationsKey = key;
     this.invitations = new Map(found.filter((f): f is [number, Invitation] => !!f[1]));
     this.draw();
+  }
+
+  private newestInvited(known: Map<number, Invitation | null>): Invited | null {
+    for (const file of this.files.toReversed()) {
+      const event = file.id !== null && this.events.get(file.id);
+      if (!event || !known.has(file.id!)) continue;
+      const found = known.get(file.id!);
+      // Where your calendar has it counts, because it may have moved since.
+      if (found) return { title: event.title, message: file.message, start: found.start, end: found.end, event: `${found.id} ${found.key}`, answer: found.answer, reply: (answer) => this.answer(found, answer) };
+      if (!event.past && !event.repeats) return { title: event.title, message: file.message, start: event.start, end: event.end, event: null, answer: "none", reply: () => {} };
+    }
+    return null;
   }
 
   private async answer(invitation: Invitation, answer: Answer) {
@@ -164,14 +193,16 @@ export class Rail {
     const others = also.length > 3 ? [...also.slice(0, 2), `and ${also.length - 2} more`] : also;
     return el("div", "k-invited",
       ...(moved ? [el("p", "", `Moved since: ${moved}`)] : []),
-      answerButtons(invitation.answer, (answer) => this.answer(invitation, answer)),
+      ...(this.hasDay && this.dayEvent === `${invitation.id} ${invitation.key}` ? [] : [answerButtons(invitation.answer, (answer) => this.answer(invitation, answer))]),
       el("p", "", also.length ? `You also have ${others.join("; ")}` : "You have nothing else then"));
   }
 
   private draw() {
     const { real } = this;
     const hidden = this.files.length - real.length;
-    this.element.hidden = !this.wanted || (!real.length && !this.meetings.length);
+    const some = !!real.length || !!this.meetings.length;
+    this.element.hidden = !this.wanted || (!some && !this.hasDay);
+    this.element.classList.toggle("is-bare", !some);
     $("rail-filters").hidden = !real.length;
     $("rail-count").textContent = String(real.length);
     $("rail-order").textContent = this.newestFirst ? "Newest" : "Oldest";

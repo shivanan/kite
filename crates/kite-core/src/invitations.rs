@@ -32,6 +32,9 @@ pub struct Invitation {
     pub moved: Option<String>,
     /// What else you have then, such as `Dentist, 9 – 9:45 AM`. For one that repeats, at its next date.
     pub also: Vec<String>,
+    /// When it is now, as in `Event`.
+    pub start: String,
+    pub end: String,
 }
 
 impl Store {
@@ -100,6 +103,8 @@ impl Store {
             id: copy.id, key: date, all,
             answer: body.answer(),
             owner: now_at.organizer.clone(),
+            start: now_at.start.clone(),
+            end: now_at.end.clone(),
             moved: moved.then(|| format!("{}, {}", now_at.day, now_at.time)),
             also: self.busy(&span, &about.uid, here)?.iter().map(|(body, span)| format!("{}, {}", body.title(), in_words(body, span).time)).collect(),
         }))
@@ -162,6 +167,7 @@ mod tests {
         };
         let visit = ask("visit", "", "20261230T100000").unwrap();
         assert_eq!((visit.answer, visit.owner.as_str(), visit.all, visit.moved.clone()), ("none", "Ann", false, None));
+        assert_eq!((visit.start.as_str(), visit.end.as_str()), ("2026-12-30T10:00", "2026-12-30T11:00"));
         assert_eq!(visit.also, ["weekly, 10:00 – 11:00 AM", "dentist, 10:30 – 11:30 AM"], "only your own, timed, and really at the same time");
         assert_eq!(ask("visit", "", "20261230T090000").unwrap().moved.as_deref(), Some("Wed, Dec 30, 10:00 – 11:00 AM"));
 

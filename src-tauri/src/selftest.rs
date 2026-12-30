@@ -209,6 +209,14 @@ pub fn selftest_code(app: AppHandle) {
     tauri::Emitter::emit(&app, "mail-changed", ()).unwrap();
 }
 
+/// Somebody asks to meet tomorrow.
+#[tauri::command]
+pub fn selftest_meeting(app: AppHandle) {
+    assert!(enabled());
+    kite_core::demo::meeting(&app.state::<crate::app::App>().store, crate::act::now()).unwrap();
+    tauri::Emitter::emit(&app, "mail-changed", ()).unwrap();
+}
+
 /// What is on the test's own clipboard, and once more after its time is up.
 #[tauri::command]
 pub fn selftest_clipboard(other: Option<bool>) -> String {
