@@ -5,7 +5,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/signing.sh
-profile=${KITE_NOTARY_PROFILE:-kite}
+notary=(--keychain-profile "${KITE_NOTARY_PROFILE:-kite}")
+# GitHub keeps it in a Keychain of its own.
+[[ -n "${KITE_NOTARY_KEYCHAIN:-}" ]] && notary+=(--keychain "$KITE_NOTARY_KEYCHAIN")
 share=; [[ "${1:-}" == --share ]] && share=yes
 
 kind="Apple Development"; [[ $share ]] && kind="Developer ID Application"
@@ -14,7 +16,7 @@ if [[ -z "$name" ]]; then
   echo "No \"$kind\" certificate found. docs/SIGNING.md says how to make one." >&2
   exit 1
 fi
-if [[ $share ]] && ! xcrun notarytool history --keychain-profile "$profile" > /dev/null 2>&1; then
+if [[ $share ]] && ! xcrun notarytool history "${notary[@]}" > /dev/null 2>&1; then
   echo "Apple's checking service isn't set up, or can't be reached. docs/SIGNING.md says how." >&2
   exit 1
 fi
@@ -49,7 +51,7 @@ ln -s /Applications "$contents/Applications"
 hdiutil create -quiet -ov -volname Kite -srcfolder "$contents" -format UDZO "$image"
 codesign --force --sign "$name" --timestamp "$image"
 echo "Sending it to Apple to be checked. This can take a few minutes."
-xcrun notarytool submit "$image" --keychain-profile "$profile" --wait
+xcrun notarytool submit "$image" "${notary[@]}" --wait
 xcrun stapler staple "$image"
 spctl --assess --type open --context context:primary-signature --verbose "$image"
 echo "Ready to share: $image"

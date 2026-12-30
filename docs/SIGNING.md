@@ -45,7 +45,40 @@ Other Macs only open an app without warnings if it is signed with a **Developer 
 
 Kite doesn't update itself, so do this for each new version.
 
+Or let GitHub do it, as below.
+
 Not tested yet: `--share` from start to finish, which needs the Developer ID certificate, and running Kite on an Intel Mac.
+
+## On GitHub: set up once
+Every push to the branch `release` runs the tests, then `build-app.sh --share`, and puts the disk image under **Releases** ([the workflow](../.github/workflows/release.yml)). It needs your certificate and a key for Apple's check. Never put either in the repository or in a chat.
+
+1. **Export the certificate.** Keychain Access > login > My Certificates > right-click **Developer ID Application** > **Export**. Save it as `kite.p12` in Downloads, with a new, long password.
+2. **Make a key for Apple's check.** [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api) > Users and Access > Integrations > Team Keys > **+**, with the role **Developer**. Download the `.p8` file, which works only once, and note the **Key ID** and the **Issuer ID**.
+3. **Make a place for the secrets.** On GitHub: Settings > Environments > **New environment**, named `release`. Under **Deployment branches and tags**, allow only the branch `release`. For a private repository, GitHub may ask for a paid plan here; if so, add the secrets under Settings > Secrets and variables > Actions instead. The workflow finds them there too, but then any branch's workflows can read them.
+4. **Add these secrets** there:
+
+   | Name | Value |
+   |---|---|
+   | `DEVELOPER_ID_P12` | what `base64 -i ~/Downloads/kite.p12 \| pbcopy` puts on the clipboard |
+   | `DEVELOPER_ID_PASSWORD` | the password from step 1 |
+   | `NOTARY_KEY` | the whole text of the `.p8` file |
+   | `NOTARY_KEY_ID` | the Key ID |
+   | `NOTARY_ISSUER_ID` | the Issuer ID |
+
+5. **Delete `kite.p12`**, and keep the `.p8` file somewhere safe or delete it too.
+6. **Protect the branch.** Settings > Rules > Rulesets: let only yourself push to `release`. Whoever can push there can sign an app in your name.
+
+## On GitHub: each version
+1. Raise `"version"` in `src-tauri/tauri.conf.json` and commit it to `main`. GitHub refuses a version that is already released.
+2. Push it to `release`:
+   ```
+   git push origin main main:release
+   ```
+3. Follow it under **Actions**. The disk image appears under **Releases**, and anyone who can see the repository can download it.
+
+GitHub doesn't run `window-test.sh`, which measures times that a shared machine can't promise. Run it here first.
+
+Not tested yet: the workflow itself, which needs the secrets.
 
 ## Signing in on the other Mac
 The app contains no mail, logins or Google details.

@@ -1,0 +1,98 @@
+# Every push to the branch `release` becomes a signed disk image under Releases. See docs/SIGNING.md.
+name: Release
+
+on:
+  push:
+    branches: [release]
+
+permissions:
+  contents: read
+
+# Two pushes in a row are built one after the other.
+concurrency:
+  group: release
+
+jobs:
+  # Has no secrets, so nothing that only the tests need ever runs next to the certificate.
+  test:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: This version isn't released yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er .version src-tauri/tauri.conf.json)
+          if [[ -n "$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == \"v$version\") | .id")" ]]; then
+            echo "::error::Version $version is already released. Raise \"version\" in src-tauri/tauri.conf.json."
+            exit 1
+          fi
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - run: rustup toolchain install 1.99.0 --profile minimal && rustup default 1.99.0
+      - run: bun install --frozen-lockfile
+      # Also checks the types. The Rust side doesn't compile without its result.
+      - run: bun run build
+      - run: bun test ui scripts
+      - run: cargo test --workspace --locked
+
+  release:
+    needs: test
+    runs-on: macos-26
+    timeout-minutes: 90
+    # Its secrets are only for the branch `release`.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - run: rustup toolchain install 1.99.0 --profile minimal && rustup default 1.99.0
+      - run: bun install --frozen-lockfile
+      - name: Unlock the certificate
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          for name in CERTIFICATE CERTIFICATE_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+            [[ -n "${!name}" ]] || { echo "::error::A secret is missing ($name). docs/SIGNING.md lists them."; exit 1; }
+          done
+          umask 077
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -t 7200 -u "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
+          printf %s "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -f pkcs12 -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+
+          printf '%s\n' "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials kite --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" --keychain "$keychain"
+          rm "$RUNNER_TEMP/certificate.p12" "$RUNNER_TEMP/notary.p8"
+          echo "KITE_NOTARY_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+      - name: Build, sign and have Apple check it
+        run: ./scripts/build-app.sh --share
+      - name: Lock the certificate away
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+      - name: Put it under Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er .version src-tauri/tauri.conf.json)
+          gh release create "v$version" "target/universal-apple-darwin/release/bundle/Kite-$version.dmg" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Kite $version" --generate-notes
