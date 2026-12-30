@@ -94,6 +94,7 @@ pub async fn run(google: GoogleCalendar, calendars: &[Listed]) -> Outcome<Vec<(b
     });
     note("add an event, and refuse the same one twice", check.add().await);
     note("change it, make it a whole day and back", check.change().await);
+    note("add a Google Meet link, and take it away again", check.meet().await);
     note("keep what somebody else changed meanwhile", check.together().await);
     note("don't delete a version Kite hasn't seen", check.stale_delete().await);
     note("change and delete single dates of a repeating event", check.dates().await);
@@ -269,6 +270,30 @@ impl Check {
         self.remove("weekly", 14, Which::One)?;
         self.send().await?;
         self.shows("weekly", &[(0, "weekly"), (8, "weekly, moved"), (21, "weekly"), (28, "weekly"), (35, "weekly")]).await
+    }
+
+    async fn meet(&self) -> Outcome {
+        let link = |wanted| Fields { meet: Some(wanted), ..Fields::default() };
+        for id in [self.new_event("meet", Fields { meet: Some(true), ..self.at(5, 10, 11) }).await?, self.new_event("later meet", self.at(5, 12, 13)).await?] {
+            if self.look(&id).await?["conferenceData"].is_null() {
+                self.edit("later meet", 5, Which::One, link(true))?;
+                self.send().await?;
+            }
+            // Google can take a moment to make it.
+            for left in (0..10).rev() {
+                if self.look(&id).await?["hangoutLink"].is_string() {
+                    break;
+                }
+                expect(left > 0, "Google made no link")?;
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        }
+        self.forgotten.set(self.forgotten.get() + self.kite.read(&self.google).await?);
+        self.edit("meet", 5, Which::One, link(false))?;
+        self.send().await?;
+        let left = self.showing(&self.kite, "meet")?;
+        let form = self.kite.store.event_form(left[0].id, &left[0].key)?;
+        expect(form.meet == Some(false), "the link is still there")
     }
 
     async fn following(&self) -> Outcome {

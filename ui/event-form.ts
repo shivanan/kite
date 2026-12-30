@@ -18,6 +18,8 @@ export interface EventForm extends Span {
   place: string;
   notes: string;
   guests: string[];
+  /** Whether it has a Google Meet link. `null` if it has another service's video call, which stays as it is. */
+  meet: boolean | null;
   repeats: boolean;
   first: boolean;
   /** Who it belongs to, if only they can change it. */
@@ -25,7 +27,7 @@ export interface EventForm extends Span {
 }
 
 /** What to change. Whatever is missing stays as it is. */
-export type Fields = Partial<Pick<EventForm, "calendar" | "title" | "start" | "end" | "rule" | "place" | "notes" | "guests">>;
+export type Fields = Partial<Pick<EventForm, "calendar" | "title" | "start" | "end" | "rule" | "place" | "notes" | "guests" | "meet">>;
 export type Which = "one" | "following" | "all";
 
 /** One date of an event, or `null` for a new one. */
@@ -48,6 +50,7 @@ const field = {
   repeat: $<HTMLSelectElement>("event-repeat"),
   ends: $<HTMLSelectElement>("event-ends"),
   until: $<HTMLInputElement>("event-until"),
+  meet: $<HTMLInputElement>("event-meet"),
   place: $<HTMLInputElement>("event-place"),
   notes: $<HTMLTextAreaElement>("event-notes"),
   calendar: $<HTMLSelectElement>("event-calendar"),
@@ -175,12 +178,14 @@ export class EventEditor {
   open(target: Target, event: EventForm, groups: Group[], { suggested = [], email = null }: { suggested?: string[]; email?: number | null } = {}) {
     this.target = target;
     // What a new event starts out with is worth asking about before it is dropped.
-    this.before = target ? event : { ...event, title: "", place: "", notes: "", guests: [] };
+    this.before = target ? event : { ...event, title: "", place: "", notes: "", guests: [], meet: false };
     this.suggested = suggested;
     this.email = email;
     problem.textContent = "";
     field.title.value = event.title;
     field.place.value = event.place;
+    field.meet.checked = event.meet === true;
+    $("event-video").hidden = event.meet === null;
     field.notes.value = event.notes;
     field.until.value = lastDay(event.rule);
     field.ends.value = field.until.value ? "day" : "";
@@ -279,7 +284,7 @@ export class EventEditor {
   private changes(): Fields {
     const now: Required<Fields> = {
       calendar: Number(field.calendar.value), title: field.title.value.trim(), ...this.span,
-      rule: until(field.repeat.value, this.lastDay), place: field.place.value.trim(), notes: field.notes.value.trim(), guests: this.guests.people,
+      rule: until(field.repeat.value, this.lastDay), place: field.place.value.trim(), notes: field.notes.value.trim(), guests: this.guests.people, meet: field.meet.checked,
     };
     const { before } = this;
     // Kept just as Google wrote it, unless you chose something else.
@@ -288,6 +293,7 @@ export class EventEditor {
     if (now.calendar !== before.calendar) changed.calendar = now.calendar;
     if (now.start !== before.start || now.end !== before.end) Object.assign(changed, this.span);
     for (const name of ["title", "rule", "place", "notes"] as const) if (now[name] !== before[name].trim()) changed[name] = now[name];
+    if (before.meet !== null && now.meet !== before.meet) changed.meet = now.meet;
     if (now.guests.join() !== before.guests.join()) changed.guests = now.guests;
     return changed;
   }
@@ -318,11 +324,12 @@ export class EventEditor {
     if (notify === null) return "";
     const fields: Fields = {
       calendar: Number(field.calendar.value), title: field.title.value, ...this.span, rule: until(field.repeat.value, this.lastDay),
-      place: field.place.value, notes: field.notes.value, guests,
+      place: field.place.value, notes: field.notes.value, guests, meet: field.meet.checked,
     };
     await invoke("add_event", { fields, notify, email: this.email });
     localStorage.setItem("calendar-add", field.calendar.value);
-    return notify ? "Added. The invitation goes out in 10 seconds." : "Added.";
+    const link = field.meet.checked ? "Added. Google makes the Meet link in 10 seconds." : "Added.";
+    return notify ? "Added. The invitation goes out in 10 seconds." : link;
   }
 
   private async change(target: NonNullable<Target>, fields: Fields, guests: string[]) {

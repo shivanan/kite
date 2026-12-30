@@ -109,7 +109,11 @@ impl GoogleCalendar {
 
     /// Changes only the fields in `fields`, and only if the event is still the version called `etag`.
     pub async fn change(&self, calendar: &str, event: &str, fields: &Value, etag: Option<&str>, notify: bool) -> Result<Value> {
-        let request = self.0.http.patch(self.event_url(calendar, event)).query(&told(notify)).json(fields);
+        let mut request = self.0.http.patch(self.event_url(calendar, event)).query(&told(notify)).json(fields);
+        // Also to take a video call away. Google ignores it otherwise.
+        if fields.get("conferenceData").is_some() {
+            request = request.query(&[("conferenceDataVersion", "1")]);
+        }
         self.0.call(WRITE, if_still(request, etag)).await
     }
 

@@ -511,6 +511,48 @@ async fn an_answer_for_one_date_or_all_of_them() {
 }
 
 #[tokio::test]
+async fn a_meet_link_comes_from_google_and_can_go_again() {
+    let w = ready().await;
+    let meet = |meet| Fields { meet: Some(meet), ..Fields::default() };
+    let form = |name: &str, day| {
+        let (id, key) = w.find(name, day);
+        (w.store.event_form(id, &key).unwrap().meet, w.store.event_details(id, &key, NOW).unwrap().unwrap().event.join)
+    };
+    let link = |id: &str| w.google().calendar(ME).events[id]["hangoutLink"].as_str().map(String::from);
+    // A new one, whose first try got no answer: still one event with one link.
+    let made = w.store.add_event(&Fields { calendar: Some(w.calendar_id(ME)), title: Some("call".into()), ..Fields { meet: Some(true), ..day(12) } }, false, NOW).unwrap();
+    assert_eq!(form("call", 12), (Some(true), None), "on its way");
+    w.google().trouble = Some((0, Trouble::After));
+    assert!(w.send(LATER).await.0.is_err());
+    w.send(LATER).await.0.unwrap();
+    let url = link(&made[0].event);
+    assert!(url.is_some());
+    assert_eq!(form("call", 12), (Some(true), url));
+
+    // Added to one that was there, and undone after Google had it.
+    let added = change(&w, "lunch", 5, Which::One, &meet(true), false);
+    w.send(LATER).await.0.unwrap();
+    assert!(link("lunch").is_some() && form("lunch", 5).1.is_some());
+    assert!(change(&w, "lunch", 5, Which::One, &meet(true), false).is_empty(), "it has one already");
+    assert_eq!(w.store.undo_events(&added, NOW).unwrap(), Undone::Yes);
+    w.send(LATER).await.0.unwrap();
+    assert_eq!((link("lunch"), form("lunch", 5)), (None, (Some(false), None)));
+
+    // Taken away: gone here at once, then at Google.
+    change(&w, "call", 12, Which::One, &meet(false), false);
+    assert_eq!(form("call", 12), (Some(false), None));
+    w.send(LATER).await.0.unwrap();
+    assert_eq!(link(&made[0].event), None);
+
+    // Other changes leave a link alone, and another service's call is never replaced.
+    w.google().calendar(ME).events.get_mut("review").unwrap()["conferenceData"] = json!({"conferenceSolution": {"key": {"type": "addOn"}}});
+    w.google().calendar(ME).changes.push("review".into());
+    w.sync().await.unwrap();
+    assert_eq!(form("review", 6).0, None);
+    assert!(change(&w, "review", 6, Which::One, &meet(true), false).is_empty());
+}
+
+#[tokio::test]
 async fn hidden_guests_are_never_removed() {
     let w = World::new(|s| {
         some(s);

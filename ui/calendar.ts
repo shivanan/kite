@@ -633,8 +633,8 @@ export class CalendarScreen {
     this.add(fields.start && fields.end ? { start: fields.start, end: fields.end } : undefined, fields, account, more);
   }
 
-  /** The same without leaving the email: the form opens beside `from`. */
-  async addBeside({ fields, account, ...more }: Start, span: Span, from: HTMLElement) {
+  /** The same without leaving the mail: the form opens beside `from`. Without a time it starts at the next half hour, or in the morning after a working day. */
+  async addBeside({ fields, account, ...more }: Start, from: HTMLElement, span = soon()) {
     if (this.editor.isOpen) return this.editor.focus();
     this.calendars = await invoke<Calendar[]>("calendars");
     if (from.isConnected) this.add(span, fields, account, more, from);
@@ -663,7 +663,7 @@ export class CalendarScreen {
     const last = Number(localStorage.getItem("calendar-add"));
     const theirs = this.calendars.filter((c) => c.accountId === account).map((c) => c.id);
     const calendar = (account && (own.find((c) => c.id === last && theirs.includes(c.id)) ?? own.find((c) => theirs.includes(c.id)))) || (own.find((c) => c.id === last) ?? own[0]);
-    this.openEditor(null, { title: "", rule: "", repeating: "", place: "", notes: "", guests: [], ...known, ...span, calendar: calendar.id, repeats: false, first: true, owner: null }, groups, more, from);
+    this.openEditor(null, { title: "", rule: "", repeating: "", place: "", notes: "", guests: [], meet: false, ...known, ...span, calendar: calendar.id, repeats: false, first: true, owner: null }, groups, more, from);
   }
 
   private openEditor(target: Target, event: EventForm, groups: Group[], more: Pick<Start, "suggested" | "email"> = {}, from?: HTMLElement) {
@@ -1016,6 +1016,13 @@ export class CalendarScreen {
       { name: "Back to mail", keys: ["g i", "u"], where, run: () => this.close() },
     ];
   }
+}
+
+/** An hour at a time people meet, not too long from now. */
+function soon(now = new Date()): Span {
+  const next = Math.ceil((now.getHours() * 60 + now.getMinutes() + 1) / 30) * 30;
+  const start = next < 540 ? timeOn(today(now), 540) : next > 1080 ? timeOn(addDays(today(now), 1), 540) : timeOn(today(now), next);
+  return { start, end: later(start, 60) };
 }
 
 /** Whether a line is shown on a day of the month, which may need its last line to say how many are left out. */

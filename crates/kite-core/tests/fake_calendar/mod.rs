@@ -57,6 +57,16 @@ pub enum Trouble {
     After,
 }
 
+/// In Google's shape, such as `abc-defg-hij`, and always the same for one call.
+fn meet_link(call: &str) -> String {
+    let mut seed = call.bytes().fold(7u64, |n, b| n.wrapping_mul(1_000_003) ^ u64::from(b));
+    let code: String = (0..10).map(|_| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        char::from(b'a' + ((seed >> 40) % 26) as u8)
+    }).collect();
+    format!("https://meet.google.com/{}-{}-{}", &code[..3], &code[3..7], &code[7..])
+}
+
 impl Calendar {
     pub fn put(&mut self, id: &str, event: Value) {
         let mut event = event;
@@ -137,7 +147,7 @@ impl Server {
                         event["conferenceData"]["conferenceId"] = id.as_str().into();
                     }
                     let meeting = event["conferenceData"]["conferenceId"].as_str().unwrap_or_default().to_string();
-                    event["hangoutLink"] = format!("https://meet.google.com/{meeting}").into();
+                    event["hangoutLink"] = meet_link(&meeting).into();
                 }
                 stamp(&mut event, version);
                 calendar.put(&id, event.clone());
@@ -154,7 +164,8 @@ impl Server {
                 if etag.is_some() && etag.as_deref() != event["etag"].as_str() {
                     return fail(412, "conditionNotMet");
                 }
-                for (field, value) in body.as_object().unwrap() {
+                let calls = query.get("conferenceDataVersion").is_some_and(|v| v == "1");
+                for (field, value) in body.as_object().unwrap().iter().filter(|(field, _)| calls || *field != "conferenceData") {
                     match value {
                         Value::Null => {
                             event.as_object_mut().unwrap().remove(field);
@@ -167,6 +178,11 @@ impl Server {
                         }
                         _ => event[field] = value.clone(),
                     }
+                }
+                if calls && event["conferenceData"].is_null() {
+                    event.as_object_mut().unwrap().remove("hangoutLink");
+                } else if calls && event["hangoutLink"].is_null() {
+                    event["hangoutLink"] = meet_link(event["conferenceData"]["createRequest"]["requestId"].as_str().unwrap()).into();
                 }
                 stamp(&mut event, version);
                 calendar.put(id, event.clone());

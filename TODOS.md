@@ -22,7 +22,7 @@ Calendar:
 - Reminders have never been seen as real Mac notifications, nor has their Join button. Check with the installed app once a calendar is connected.
 - An invitation Google hasn't put on your calendar can't be answered from the email.
 - There is no way to disconnect a calendar except removing the account.
-- Not planned yet: adding Google Meet links, moving events between accounts, making or sharing whole calendars, rooms, tasks, guests' free times, booking pages, calendars that aren't Google's, searching events.
+- Not planned yet: moving events between accounts, making or sharing whole calendars, rooms, tasks, guests' free times, booking pages, calendars that aren't Google's, searching events.
 
 Needed during version 1:
 - Emails you are writing are only on this computer. Gmail's own drafts are listed but can't be edited in Kite.

@@ -828,9 +828,22 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await at(offered()[0]);
     await wait(100);
     check("its people become guests only if you say so", document.querySelectorAll("#cal-form .k-person").length === 1, String(document.querySelectorAll("#cal-form .k-person").length));
+    const shape = $("cal-form").getBoundingClientRect();
+    check("the form is over the email, without going to the calendar", !("calendar" in document.body.dataset) && page() === "conversation" && shape.left >= 0 && shape.right <= innerWidth && shape.top >= 0 && shape.bottom <= innerHeight, `${shape.left} ${shape.top} ${shape.right} ${shape.bottom}`);
+    await at($("event-meet"));
+    check("it can have a Google Meet link", $<HTMLInputElement>("event-meet").checked && $("event-video").offsetHeight < 40 && !bordered(document).length, `${$("event-video").offsetHeight} ${bordered(document).join()}`);
+    await picture("event-meet");
+    const eventDay = $<HTMLInputElement>("event-day").value;
     await at($("event-save"));
     await wait(150);
     await at([...$("menu-list").children].find((i) => i.textContent!.includes("Don't send")) as HTMLElement);
+    await wait(400);
+    check("saving stays in the email", $("cal-form").hidden && !("calendar" in document.body.dataset) && page() === "conversation" && toast().includes("Meet link"), toast());
+    const [saved] = (await invoke<{ id: number; key: string; title: string }[]>("agenda", { from: eventDay, to: eventDay })).filter((e) => e.title === "Site visit and handover");
+    check("the event asks Google for the link", (await invoke<{ meet: boolean | null }>("event_form", { id: saved.id, key: saved.key })).meet === true);
+    await type("g", 5);
+    await type("c", 8);
+    await type("t", 17);
     await wait(400);
     const made = () => [...document.querySelectorAll<HTMLElement>("#cal-body [data-event]")].find((b) => b.textContent!.includes("Site visit and handover"));
     check("it is on the calendar", !!made(), toast());
@@ -850,6 +863,20 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await picture("meetings");
     await type("u", 32);
     await wait(200);
+
+    await type("k", 40, "cmd");
+    await typeInMenu("make an event");
+    await type("\r", 36);
+    await wait(500);
+    const over = $("cal-form").getBoundingClientRect();
+    check("from the list, the form opens over the list", !$("cal-form").hidden && page() === "list" && !("calendar" in document.body.dataset) && over.left >= 0 && over.right <= innerWidth && over.top >= 0 && over.bottom <= innerHeight, `${page()} ${over.left} ${over.top} ${over.right} ${over.bottom}`);
+    await picture("event-from-list");
+    await type("\u001b", 53);
+    await wait(150);
+    await type("\uf701", 125);
+    await type("\r", 36);
+    await wait(200);
+    check("and dropping it goes back to the list", $("cal-form").hidden && page() === "list" && document.activeElement === list, document.activeElement?.id ?? "");
 
     // Today, beside the inbox
     const agenda = $("agenda");

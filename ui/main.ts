@@ -1053,17 +1053,22 @@ async function openConversation(id: number) {
   openCurrent();
 }
 
-/** At the time it talks about, unless you chose another. */
-async function eventFromEmail(span?: Span, from = emailDay.place) {
+/** Where a form about the email you are on goes: beside your day or the attachments, or under its subject or row. */
+function besideEmail() {
+  if (screen === "list") return elements.get(rows[selected].id)!.element;
+  return emailDay.place ?? [$("day-hours"), $("rail-list"), $("subject")].find((e) => e.getClientRects().length)!;
+}
+
+/** At the time it talks about, unless you chose another. The email stays in view. */
+async function eventFromEmail(span?: Span, beside?: HTMLElement) {
   const row = current();
   if (!row || row.draft) return;
   clearTimeout(readTimer);
+  const from = beside ?? besideEmail();
   const { account, title, people, said } = await invoke<{ account: number; title: string; people: string[]; said: Said[] }>("suggest_event", { thread: row.id });
   const start = { fields: { title }, suggested: people, email: row.id, account };
   const time = span ?? (screen === "conversation" ? emailDay.mention : undefined) ?? timesAhead(said)[0];
-  // Your day is already beside the email.
-  if (time && from && screen === "conversation") return calendar.addBeside(start, { start: time.start, end: time.end }, from);
-  await calendar.addFrom({ ...start, fields: { title, ...(time && { start: time.start, end: time.end }) } });
+  await calendar.addBeside(start, from, time && { start: time.start, end: time.end });
 }
 function openCalendar() {
   // An email you can't see isn't being read.

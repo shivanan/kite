@@ -22,7 +22,7 @@ async fn only_touches_its_own_calendars_and_cleans_up() {
         w.google().asked.clear();
         let results = steps::run(w.google.clone(), &found).await.unwrap();
         assert!(results.iter().all(|(ok, _)| *ok), "{results:#?}");
-        assert_eq!(results.len(), 7 + names.len());
+        assert_eq!(results.len(), 8 + names.len());
         let google = w.google();
         assert!(google.asked.iter().all(|a| a.starts_with("calendars Kite test")), "{:?}", google.asked);
         assert!(google.emails.is_empty());

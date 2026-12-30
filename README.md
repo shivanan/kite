@@ -52,7 +52,9 @@ Below it, **Plan your day** has when your first meeting starts, when the last on
 
 `C` adds an event, or drag across empty time. Drag an event to move it, or its lower edge to change how long it is. `E` edits and `#` deletes the open event, or the one under the mouse. If it repeats, Kite asks which dates you mean; if it has guests, whether Google should email them. Nobody is emailed without that. Every change shows at once, waits 10 seconds for `Z`, then goes to Google. `Z` still works afterwards, unless guests were told or the event was deleted. Without a connection changes wait, marked with an arrow. If somebody else changed the same thing meanwhile, the sidebar asks whose version to keep.
 
-`Q` adds an event from words, such as "Lunch with Ann Friday 1pm for 45 min". It shows what it understood as you type, then opens the form, and nothing is saved until you save it there. **Make an event from this email** in the command menu takes the subject as the title and offers the people as guests; nobody is added until you click them. The event then has a link back to the email, which stays on this Mac.
+Tick **Google Meet link** in the form to give an event a video call, or untick it to take the link away. Google makes the link when the event reaches it, about 10 seconds after you save, and puts it in the invitation. Calls from other services, such as Zoom, stay as they are.
+
+`Q` adds an event from words, such as "Lunch with Ann Friday 1pm for 45 min". It shows what it understood as you type, then opens the form, and nothing is saved until you save it there. **Make an event from this email** in the command menu takes the subject as the title and offers the people as guests; nobody is added until you click them. The form opens over the email, so you can go on reading. The event then has a link back to the email, which stays on this Mac.
 
 While writing, **Insert free times** in the command menu shows your week. Drag over the times you can offer, and they go into the email as text with your time zone. Only your own calendars that are shown count as busy, and whole-day events marked "free" in Google don't.
 

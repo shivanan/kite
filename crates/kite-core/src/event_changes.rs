@@ -113,6 +113,8 @@ pub struct Fields {
     pub notes: Option<String>,
     /// Everyone but you, such as `Ann Lee <ann@x.test>`.
     pub guests: Option<Vec<String>>,
+    /// Whether it has a Google Meet link. Google makes the link once the event gets there.
+    pub meet: Option<bool>,
 }
 
 /// An event as you can edit it.
@@ -129,6 +131,8 @@ pub struct Form {
     pub place: String,
     pub notes: String,
     pub guests: Vec<String>,
+    /// Whether it has a Google Meet link. `None` if it has a video call of another service, which Kite leaves alone.
+    pub meet: Option<bool>,
     /// It has other dates, so ask which ones a change is for.
     pub repeats: bool,
     /// This is its first date, so "this and following" would be all of them.
@@ -165,6 +169,8 @@ fn same(field: &str, a: &Value, b: &Value, zone: &TimeZone) -> bool {
     match field {
         "start" | "end" => time(a) == time(b),
         "recurrence" => lines(a) == lines(b),
+        // Google fills in the rest of it, so only having one counts.
+        "conferenceData" => a.is_null() == b.is_null(),
         _ => a.as_str().unwrap_or_default().trim() == b.as_str().unwrap_or_default().trim(),
     }
 }
@@ -204,6 +210,10 @@ impl Change {
         let mut event = event.clone();
         for (field, value) in &self.set {
             event[field] = value.clone();
+        }
+        // The link goes with its call. Google keeps it in two places.
+        if self.set.get("conferenceData").is_some_and(Value::is_null) {
+            event["hangoutLink"] = Value::Null;
         }
         if self.touches_guests() {
             event["attendees"] = self.with_guests(&event).into();
@@ -675,7 +685,10 @@ impl Store {
         while let Some(change) = self.next_event_change(account, now)? {
             let calendar = change.ends_in();
             let body: Option<String> = self.read().query_row("SELECT body FROM events WHERE calendar_id=? AND google_id=?", params![calendar, change.event], |r| r.get(0)).optional()?;
-            let body: Option<Value> = body.and_then(|b| serde_json::from_str(&b).ok()).filter(|_| change.edit != Edit::Delete);
+            let mut body: Option<Value> = body.and_then(|b| serde_json::from_str(&b).ok()).filter(|_| change.edit != Edit::Delete);
+            if let Some(event) = body.as_mut().filter(|b| b["conferenceData"].is_object() && b["hangoutLink"].is_null()) {
+                event["hangoutLink"] = "https://meet.google.com/abc-defg-hij".into();
+            }
             self.event_change_done(&change, body.as_ref())?;
             any = true;
         }
@@ -843,6 +856,16 @@ fn new_guest(person: &str) -> Result<Value> {
     Ok(guest)
 }
 
+/// `None` if its video call is from another service.
+fn has_meet(event: &Value) -> Option<bool> {
+    let call = &event["conferenceData"];
+    if call.is_null() {
+        return Some(event["hangoutLink"].is_string());
+    }
+    let kind = [&call["conferenceSolution"]["key"]["type"], &call["createRequest"]["conferenceSolutionKey"]["type"]].into_iter().find_map(Value::as_str);
+    (kind == Some("hangoutsMeet") || event["hangoutLink"].is_string()).then_some(true)
+}
+
 /// What the plain fields come to, and only where something is different.
 fn plain_changes(fields: &Fields, target: Option<&Target>, me: Option<&str>) -> Result<Change> {
     let mut change = Change::default();
@@ -855,6 +878,11 @@ fn plain_changes(fields: &Fields, target: Option<&Target>, me: Option<&str>) -> 
     }
     if let Some(notes) = fields.notes.as_ref().map(|n| n.trim()).filter(|n| *n != calendar::all_notes(event["description"].as_str().unwrap_or_default()).trim()) {
         change.set.insert("description".into(), notes.into());
+    }
+    if let Some(meet) = fields.meet.filter(|meet| has_meet(event).is_some_and(|has| has != *meet)) {
+        // Google makes one call for each request ID, so trying again doesn't make another.
+        let call = if meet { json!({"createRequest": {"requestId": new_id(), "conferenceSolutionKey": {"type": "hangoutsMeet"}}}) } else { Value::Null };
+        change.set.insert("conferenceData".into(), call);
     }
     if let Some(people) = &fields.guests {
         if event["attendeesOmitted"] == true {
@@ -1066,6 +1094,7 @@ impl Store {
                 place: t.body.location.trim().into(),
                 notes: calendar::all_notes(&t.body.description).trim().into(),
                 guests: guests(&t.event).iter().filter(|g| !is_me(g) && g["resource"] != true && g["organizer"] != true).map(person).collect(),
+                meet: has_meet(&t.event),
                 repeats: t.series.is_some(),
                 first: t.is_first(),
                 owner: owner(&t.body),
@@ -1401,7 +1430,7 @@ mod tests {
                 None => ms(event["start"]["dateTime"].as_str().unwrap()),
             };
             let form = store.event_form_in(1, &date, &zone(HOME)).unwrap();
-            let same = Fields { calendar: Some(calendar), title: Some(form.title), start: Some(form.start), end: Some(form.end), rule: Some(form.rule), place: Some(form.place), notes: Some(form.notes), guests: Some(form.guests) };
+            let same = Fields { calendar: Some(calendar), title: Some(form.title), meet: form.meet, start: Some(form.start), end: Some(form.end), rule: Some(form.rule), place: Some(form.place), notes: Some(form.notes), guests: Some(form.guests) };
             for which in [Which::One, Which::Following, Which::All] {
                 assert!(store.change_event_in(1, &date, which, &same, false, 0, &zone(HOME)).unwrap().is_empty(), "{which:?} {event}");
             }

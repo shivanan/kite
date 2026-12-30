@@ -161,7 +161,10 @@ button:is(.k-btn-primary, #send, #confirm-yes):hover { background: var(--accent-
 #cal-form [hidden] { display: none; }
 .event-whole { display: flex; align-items: center; gap: 6px; height: 26px; margin-left: var(--space-1); color: var(--ink-muted); }
 .event-whole input { margin: 0; accent-color: var(--accent); }
-#cal-form .field label { width: 64px; }
+#cal-form .field label, #event-video > span { width: 64px; }
+#event-video > span { flex: none; color: var(--ink-muted); }
+#cal-form #event-video label { display: flex; align-items: center; gap: 6px; width: auto; color: var(--ink); }
+#event-video input { flex: none; margin: 0; accent-color: var(--accent); }
 #event-until { margin-left: var(--space-3); }
 .field:has(textarea) { align-items: flex-start; }
 .field:has(textarea) label { line-height: 32px; }
