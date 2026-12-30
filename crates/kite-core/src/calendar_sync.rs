@@ -28,6 +28,8 @@ pub struct Round {
     pub changed: bool,
     /// What to tell you about, by calendar. The other calendars are fine.
     pub problems: Vec<(i64, String, String)>,
+    /// How many calendars had to be read from the beginning, because Google forgot where Kite was.
+    pub forgotten: usize,
 }
 
 pub struct CalendarSyncer {
@@ -91,11 +93,20 @@ impl CalendarSyncer {
             round.changed = true;
             changed();
         }
+        self.read_known(&mut round, changed).await?;
+        Ok(round)
+    }
+
+    /// Reads whatever changed on the calendars Kite already knows, without asking Google which there are.
+    pub async fn read_known(&self, round: &mut Round, changed: impl Fn()) -> Result<()> {
         let places = self.store.calendar_places(self.account)?;
         let (all, mut failed, mut last) = (places.len(), 0, None);
         for place in places {
             let read = match self.read(&place, place.since.as_deref()).await {
-                Err(Error::Forgotten) => self.read(&place, None).await,
+                Err(Error::Forgotten) => {
+                    round.forgotten += 1;
+                    self.read(&place, None).await
+                }
                 read => read,
             };
             match read {
@@ -120,7 +131,7 @@ impl CalendarSyncer {
         match last {
             // It isn't about one of them after all.
             Some(e) if failed == all => Err(e),
-            _ => Ok(round),
+            _ => Ok(()),
         }
     }
 

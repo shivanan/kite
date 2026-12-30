@@ -9,11 +9,13 @@ use steps::NAMES;
 
 #[tokio::test]
 async fn only_touches_its_own_calendars_and_cleans_up() {
-    for names in [&NAMES[..1], &NAMES[..]] {
+    // The real Google sometimes forgets where Kite had read up to, even within a minute.
+    for (names, forgets) in [(&NAMES[..1], false), (&NAMES[..], false), (&NAMES[..], true)] {
         let w = World::new(|s| {
             s.calendar("me@x.test").put("lunch", on(5, "Kite check in the wrong place"));
             for name in names {
                 s.calendar(name).put("mine", on(6, "yours"));
+                s.calendar(name).oldest = if forgets { usize::MAX } else { 0 };
             }
         }).await;
         let found = steps::choose(&w.google.calendars().await.unwrap()).unwrap();

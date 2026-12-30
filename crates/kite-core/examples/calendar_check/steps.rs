@@ -3,13 +3,14 @@
 use jiff::civil::Date;
 use jiff::{Timestamp, ToSpan, ZonedDateTime};
 use kite_core::agenda::{Listed, Showing};
+use kite_core::calendar_sync::{CalendarSyncer, Round};
 use kite_core::event_changes::{Fields, Which, UNDO};
 use kite_core::event_sender::{Event, EventSender};
 use kite_core::google_calendar::GoogleCalendar;
 use kite_core::store::Store;
 use kite_core::Error;
 use serde_json::{json, Value};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -60,21 +61,13 @@ impl Kite {
         Ok(Self { store, account, _dir: dir })
     }
 
-    /// As sync does, but for the test calendars alone.
-    async fn read(&self, google: &GoogleCalendar) -> Outcome {
-        for place in self.store.calendar_places(self.account)? {
-            let mut page = None::<String>;
-            loop {
-                let found = google.events(&place.google_id, place.since.as_deref(), page.as_deref()).await?;
-                self.store.save_events(place.id, &found.items)?;
-                page = found.next_page_token;
-                if page.is_none() {
-                    self.store.finish_calendar(place.id, &found.next_sync_token.ok_or("no sync token")?, None)?;
-                    break;
-                }
-            }
-        }
-        Ok(())
+    /// Kite's own sync, but for the test calendars alone. Returns how often Google forgot where it was.
+    async fn read(&self, google: &GoogleCalendar) -> Outcome<usize> {
+        let mut round = Round::default();
+        let syncer = CalendarSyncer::new(self.store.clone(), self.account, google.clone());
+        syncer.read_known(&mut round, || {}).await.map_err(|e| format!("reading: {e}"))?;
+        expect(round.problems.is_empty(), format!("reading: {:?}", round.problems))?;
+        Ok(round.forgotten)
     }
 }
 
@@ -84,12 +77,14 @@ struct Check {
     kite: Kite,
     /// A Monday, at least a week from now.
     first: Date,
+    /// How often Google forgot where Kite had read up to.
+    forgotten: Cell<usize>,
 }
 
 pub async fn run(google: GoogleCalendar, calendars: &[Listed]) -> Outcome<Vec<(bool, String)>> {
     let today = ZonedDateTime::now().date();
     let ahead = 14 - i64::from(today.weekday().to_monday_zero_offset());
-    let check = Check { google, calendars: calendars.to_vec(), kite: Kite::new(calendars)?, first: today.checked_add(ahead.days())? };
+    let check = Check { google, calendars: calendars.to_vec(), kite: Kite::new(calendars)?, first: today.checked_add(ahead.days())?, forgotten: Cell::new(0) };
     // Whatever a run that was stopped halfway left behind.
     check.clean().await?;
     let mut results = vec![];
@@ -110,6 +105,7 @@ pub async fn run(google: GoogleCalendar, calendars: &[Listed]) -> Outcome<Vec<(b
         println!("Skipped moving between calendars: there is no \"{}\".", NAMES[1]);
     }
     note("remove everything again", check.clean().await);
+    println!("Google forgot where Kite had read up to {} times, so Kite read everything again.", check.forgotten.get());
     Ok(results)
 }
 
@@ -148,7 +144,7 @@ impl Check {
             Event::Problem(text) | Event::Waiting(text) => said.borrow_mut().push(text),
             Event::Conflict => said.borrow_mut().push("Kite saw a conflict".to_string()),
             Event::Delivered => {}
-        }).await?;
+        }).await.map_err(|e| format!("sending: {e}"))?;
         let said = said.into_inner();
         expect(said.is_empty(), said.join(" "))
     }
@@ -193,7 +189,7 @@ impl Check {
         let list = |all: Vec<Showing>| all.iter().map(|e| format!("{} {}", &e.start[..10], e.title)).collect::<Vec<_>>();
         let mut left = 5;
         loop {
-            self.kite.read(&self.google).await?;
+            self.forgotten.set(self.forgotten.get() + self.kite.read(&self.google).await?);
             let other = Kite::new(&self.calendars)?;
             other.read(&self.google).await?;
             let (here, there) = (list(self.showing(&self.kite, title)?), list(self.showing(&other, title)?));
@@ -295,7 +291,7 @@ impl Check {
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
         expect(link.is_string(), "Google made no video link, so this can't be checked")?;
-        self.kite.read(&self.google).await?;
+        self.forgotten.set(self.forgotten.get() + self.kite.read(&self.google).await?);
         self.edit("series", 7, Which::One, titled("series, one date"))?;
         self.edit("series", 28, Which::One, titled("series, changed after"))?;
         self.send().await?;
