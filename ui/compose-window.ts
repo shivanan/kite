@@ -6,7 +6,7 @@ import { onPageKey } from "./keys";
 import { confirm, type Item, pick } from "./menu";
 import { loadIcons } from "./parts";
 import { writingCommands } from "./writing-keys";
-import { restoreZoom, zoomCommands } from "./zoom";
+import { restoreZoom, lookCommands } from "./looks";
 
 // One email in a window of its own. Rust opens it, see writing.rs.
 
@@ -29,7 +29,7 @@ async function putAway() {
   }
 }
 
-const shortcuts = new Shortcuts([...writingCommands(composer, putAway, openMenu), ...zoomCommands.map((c) => ({ ...c, group: "Kite" }))]);
+const shortcuts = new Shortcuts([...writingCommands(composer, putAway, openMenu), ...lookCommands.map((c) => ({ ...c, group: "Kite" }))]);
 
 const MENU_ORDER = ["Sending", "People", "Email", "Go to", "Format", "Kite"];
 

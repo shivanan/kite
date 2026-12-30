@@ -5,7 +5,7 @@ Deferred from version 1 (see [the plan](docs/PLAN.md)):
 - Command-line tool. It opens a second way into mail, so it needs access controls.
 - Mobile
 - Windows and Linux builds. `keychain.rs` and `reader_keys.rs` are Mac only.
-- Themes
+- Themes, beyond light and dark
 - Custom shortcuts
 - Non-Gmail accounts
 

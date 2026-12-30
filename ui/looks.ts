@@ -16,9 +16,15 @@ export async function restoreZoom() {
   if (zoom !== 1) setZoom(zoom);
 }
 
+const look = (look: string) => () => invoke("set_look", { look }).catch((e) => say(String(e), { time: 10_000 }));
+
 const everywhere: Command["where"] = ["list", "reader", "agenda", "calendar", "compose"];
-export const zoomCommands: Omit<Command, "group">[] = [
+/** How Kite looks, in every window. */
+export const lookCommands: Omit<Command, "group">[] = [
   { name: "Bigger text", keys: ["cmd+="], where: everywhere, run: () => setZoom(zoom + 0.1) },
   { name: "Smaller text", keys: ["cmd+-"], where: everywhere, run: () => setZoom(zoom - 0.1) },
   { name: "Normal text size", keys: ["cmd+0"], where: everywhere, run: () => setZoom(1) },
+  { name: "Light mode", keys: [], where: everywhere, run: look("light") },
+  { name: "Dark mode", keys: [], where: everywhere, run: look("dark") },
+  { name: "Auto mode: light or dark, like the Mac", keys: [], where: everywhere, run: look("auto") },
 ];

@@ -445,6 +445,22 @@ pub fn zoom(app: State<App>) -> Answer<f64> {
     Ok(app.store.setting("zoom").map_err(text)?.and_then(|z| z.parse().ok()).unwrap_or(1.0))
 }
 
+/// Light, dark, or like the Mac. For every window, and the emails in them.
+pub fn wear(handle: &AppHandle, look: &str) {
+    handle.set_theme(match look {
+        "light" => Some(tauri::Theme::Light),
+        "dark" => Some(tauri::Theme::Dark),
+        _ => None,
+    });
+}
+
+/// `light`, `dark` or `auto`.
+#[tauri::command(async)]
+pub fn set_look(handle: AppHandle, app: State<App>, look: String) -> Answer<()> {
+    wear(&handle, &look);
+    app.store.set_setting("look", &look).map_err(text)
+}
+
 /// Whether lists show each conversation on one line.
 #[tauri::command(async)]
 pub fn compact(app: State<App>) -> Answer<bool> {

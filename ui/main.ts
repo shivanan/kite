@@ -21,7 +21,7 @@ import { Strip, type Message } from "./strip";
 import { onSendNow, onUndo, say } from "./toast";
 import { describeWhen } from "./when";
 import { writingCommands } from "./writing-keys";
-import { restoreZoom, zoomCommands } from "./zoom";
+import { restoreZoom, lookCommands } from "./looks";
 
 interface Thread {
   html: string;
@@ -1044,7 +1044,7 @@ const commands: Command[] = [
     { name: "Back to the list", keys: ["u"], where: ["reader"], run: leave },
     { name: "Page down", keys: ["space"], where: ["list"], run: () => page(1), hidden: true },
     { name: "Page up", keys: ["shift+space"], where: ["list"], run: () => page(-1), hidden: true },
-    { name: "Jump to top", keys: ["cmd+arrowup"], where: ["list"], run: () => select(0) },
+    { name: "Jump to top", keys: ["cmd+arrowup", "g g"], where: ["list"], run: () => select(0) },
     { name: "Jump to bottom", keys: ["cmd+arrowdown"], where: ["list"], run: () => select(rows.length - 1) },
     { name: "Show new messages", keys: ["shift+n"], where: both, run: () => (void invoke("check_now"), select(0)) },
     { name: "Next part of the inbox", keys: ["tab"], where: ["list"], run: () => nextSplit(1) },
@@ -1145,7 +1145,7 @@ const commands: Command[] = [
   ]),
   ...group("Kite", [
     { name: "Compact mode on or off", keys: [], where: ["list"], run: () => attempt(toggleCompact) },
-    ...zoomCommands,
+    ...lookCommands,
     { name: "Add account", keys: [], where: anywhere, run: () => $("add").click() },
     { name: "Status and activity", keys: [], where: anywhere, run: openStatus },
     { name: "Remove an account", keys: [], where: anywhere, run: openStatus },

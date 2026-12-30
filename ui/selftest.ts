@@ -73,6 +73,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await wait(800);
 
   const page = () => document.body.dataset.screen ?? "list";
+  const dark = () => matchMedia("(prefers-color-scheme: dark)").matches;
+  const likeTheMac = dark();
   await wait(700);
   results.push(["starting Kite shows the whole list and marks nothing as read", page() === "list" && !!document.querySelector('#list li[aria-selected="true"].is-unread')]);
   await inFront();
@@ -477,6 +479,14 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await wait(200);
     await type("x", 7);
     const at = rowOf(row()!);
+    const looks: boolean[] = [];
+    for (const look of ["dark mode", "light mode", "dark mode", "auto mode", "light mode", "auto mode"]) {
+      await type("k", 40, "cmd");
+      await choose(look);
+      await wait(300);
+      looks.push(dark());
+    }
+    check("light and dark mode can be chosen, and auto is like the Mac", looks.join() === [true, false, true, likeTheMac, false, likeTheMac].join(), `${looks} on a ${likeTheMac ? "dark" : "light"} Mac`);
     await type("k", 40, "cmd");
     await choose("compact");
     await wait(200);
