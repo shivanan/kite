@@ -12,11 +12,14 @@ This folder is the source of truth for Kite's new UI. Build the macOS app to mat
 | `design-system/tokens.css` | The same tokens as CSS variables | Reference only (web previews) |
 | `design-system/components/<Name>/README.md` | Per-component guidelines: props, states, do/don't | Build one native view per component |
 | `design-system/components/bundle.css`, `bundle.js`, `index.d.ts` | Reference implementation (React/CSS) of every component | Read for exact paddings, sizes, states and behaviour. **Do not ship it**; port it |
-| `screens/Inbox.dc.html`, `screens/Conversation.dc.html` | The two screens as built mock-ups | Read for exact layout and composition. Sample data in them is placeholder |
+| `assets/AppIcon.appiconset/` | The macOS app icon, all sizes 16–1024 with `Contents.json` | Drop into the app's asset catalog as `AppIcon` |
+| `assets/kite-icon-*-1024.png` | The icon in three colourways (teal is the primary) | Marketing, website, alternative icons |
+| `assets/AppIcon-NoTail.appiconset/`, `assets/kite-icon-notail-*-1024.png` | The same icon without the tail, kite enlarged and centred | Use instead of `AppIcon` if the tailless version is chosen |
+| `screens/Inbox.dc.html`, `screens/Conversation.dc.html`, `screens/Calendar.dc.html`, `screens/CodeEmail.dc.html`, `screens/CodeNotification.dc.html` | The screens as built mock-ups | Read for exact layout and composition. Sample data in them is placeholder |
 
 Live versions (need a claude.ai login with access): design system https://claude.ai/artifact/M5pYtbSsyQwLK8X4w4WBN7 · screens https://claude.ai/artifact/Vjtf2pPb5UzmEDrEPtPaCx
 
-## The app has three screens
+## The app has three screens (Inbox, Conversation, Calendar)
 
 There is no three-pane layout and no persistent conversation list beside the reader.
 
@@ -24,9 +27,9 @@ There is no three-pane layout and no persistent conversation list beside the rea
 
 Window grid: `sidebar-width` (216) | list (fills the rest). Rows: `toolbar` (44–52pt unified title bar) | list.
 
-- **Sidebar** (`sidebar` colour): traffic lights; primary **Compose** button (C); mailboxes All inboxes (G I), Starred (G S), Snoozed, Sent (G T), Drafts (G D); an **Accounts** section with one row per Gmail account, each with its own tone dot and unread count; at the bottom, a **sync panel** showing per-account "N left" with a 3pt accent progress bar, plus **Add account**. Download progress lives only here, never in the toolbar.
+- **Sidebar** (`sidebar` colour): traffic lights; a **Mail | Calendar** segmented switch (⌘1 / ⌘2) that swaps the whole window between Mail and Calendar; primary **Compose** button (C); mailboxes All inboxes (G I), Starred (G S), Snoozed, Sent (G T), Drafts (G D); an **Accounts** section with one row per Gmail account, each with its own tone dot and unread count; at the bottom, a **sync panel** showing per-account "N left" with a 3pt accent progress bar, plus **Add account**. Download progress lives only here, never in the toolbar.
 - **Toolbar**: only a 420pt search field on the right (focus with `/`, Gmail query syntax passes through). The mailbox title and unread count head the list itself.
-- **List**: full width, built from `MessageRow` (52pt, two lines). A row with attachments is 86pt: below the two lines, one line of 24pt file chips (type dot and name; an icon for links, invitations and folders), newest first and each file once, which scrolls sideways and fades out at the edge. A click opens Quick Look, or the browser for a link. Compact mode, switched in the command menu, uses one 32pt line without the avatar or the files: name, subject and snippet, date. Rows are grouped under sticky date headings: Today, then each earlier month this year, then "Earlier this year", then one heading per previous year. Unread = accent dot + bold sender/subject. The cursor row uses `row-cursor`; J/K and the mouse both move it, and whichever was used last leads, so a shortcut is always for the one highlighted row; X-selected rows use `row-checked`.
+- **List**: full width, built from `MessageRow` (52pt, two lines). Rows are grouped under sticky date headings: Today, then each earlier month this year, then "Earlier this year", then one heading per previous year. Unread = accent dot + bold sender/subject. The J/K cursor row uses `row-cursor`; X-selected rows use `row-checked`.
 - **Opening**: click, ↵ or O opens the conversation view, replacing the list. It's not a split view.
 
 ### 2. Conversation view
@@ -35,27 +38,41 @@ Window grid: message strip 76pt | reader (fills) | attachment rail `rail-width` 
 
 - **Toolbar** (spans strip + reader): traffic lights; **← All inboxes** (U) back to the list, restoring scroll position and cursor; Archive E, Delete #, Label L, Snooze B (ghost icon buttons); then "1 of 13" (position in the list; J/K move to the next/previous conversation from here); Reply all (A) and Forward (F).
 - **Message strip** (NEW component, not yet in the design system; spec below).
-- **Reader**: subject (`title-xl`), account chip + "7 emails · 7 attachments · 6 people", then **every email expanded** as an unboxed `MessageCard` in a column that fills the space left of the attachment rail, which keeps its width. Clicking the name or the "to" line shows that email's details (from, to, cc, date, subject); clicking elsewhere on the header collapses or expands it. Bottom padding lets the last email scroll to the top.
+- **Reader**: subject (`title-xl`), account chip + "7 emails · 7 attachments · 6 people", then **every email expanded** as an unboxed `MessageCard` in a column capped at 720pt. Clicking a card header collapses or expands it. Bottom padding lets the last email scroll to the top.
 - **Attachment rail**: `AttachmentRail` exactly as its README describes. It lists all real attachments in the conversation with type tile, name, sender (dot in sender's tone + name) and date, grouped by day, newest first, filterable. Below it is a 48pt footer: "N signature images hidden · Show".
 
-### 3. Calendar
+### 3. Calendar (week view)
 
-Added after the first two, in the same style. It covers the mail, which is left just as it was underneath.
+Same window shell and minimal rules as Mail: no borders, panes separated by background only. Grid: `sidebar-width` (216) | week.
 
-- **Getting there:** `G C`, or the calendar icon at the top of the sidebar. `G I`, `U` or the mail icon go back to the place you left.
-- **Sidebar** (216pt, `sidebar`): the two icons, a small month, then every account's calendars under its address. A click shows or hides a calendar in Kite only. Hidden ones have a grey swatch and faint name. Days with events have a dot; the days in view are `row-cursor`.
-- **Connecting:** an account without its calendar has a "Connect calendar" button under its address; with none connected, the page offers them all. Trouble is one `danger` line under the address, with "Sign in again" if that would help.
-- **Toolbar** (44pt): Today, earlier, later, the month as `title-xl`, and Day / Week / Month / Year.
-- **Day and week:** 48pt to the hour, 4pt between days. Hours take turns between 4.5% and 2% `ink` over `surface`, so there are no lines (`surface-sunken` is too close to `surface` in the dark). Whole days, and anything of 24 hours or more, run across the top, which stays in place. It opens on the current time, or at 7 AM. Now is a 2pt `danger` line in today's column only.
-- **Month:** a tinted cell for each day. Long events run across the days as bars; the rest are a dot, the time and the title. What doesn't fit is "3 more", which opens the day.
-- **Year:** twelve small months. The busier the day, the deeper its `accent-soft`. A click opens the day.
-- **Events** are filled with their calendar's tone (`*-soft`, with its `*-ink` for text). Overlapping ones share the width. Past ones are faded, declined ones struck out with no fill, and unanswered or "maybe" ones striped. An event on several calendars shows once, with a dot for each.
-- **Event card:** 320pt, `surface-raised` with `shadow-popover`, beside the event. It holds what the attachment rail shows for an invitation, then its calendars, a way to open it in Google Calendar, and Edit and Delete with their keys if you may.
-- **Event form:** 380pt, the same surface, beside the time it is about. The title is `title`, without a box; the day and hours are `surface-sunken` fields on one line; the rest are rows with a 64pt `ink-muted` label. The last day only shows for something that repeats, and its date only once you choose one. Escape asks before it drops anything you wrote.
-- **Dragging:** across empty time adds, an event moves, its last 6pt stretch it. The new place is a filled block with `shadow-popover`, or `accent-soft` days when it is about whole days; the event itself fades to 40%. Times land on quarters of an hour.
-- **Questions** (which dates, whether to email the guests) use the command menu, so they take one key or one click. Nothing is emailed without the second one.
-- **Waiting** to reach Google: an arrow after the title. **Changed by someone else too:** a `danger` line at the top of the calendar list with Choose, which shows both versions side by side.
-- **Keys:** `D` `W` `M` `Y` change the view, `J` / `K` or the arrows move in time, `T` is today, `N` / `P` move between events, `Enter` opens one and `Esc` closes it.
+- **Sidebar** (`sidebar` colour, top to bottom):
+  - traffic lights;
+  - **Mail | Calendar** switch (Calendar active);
+  - primary **New event** button (C);
+  - a **mini month**: Monday-first, today as an accent disc, the visible week's row tinted `row-cursor`, ‹ › to change month, click a day to jump;
+  - **calendars grouped by account**: a heading per Gmail/Google account (its address), then one row per calendar with a checkbox drawn in that calendar's tone (filled with a white tick when on, outline when off; off rows go `ink-muted`). Toggling hides or shows that calendar's events immediately. Calendar colours map to the six label tones; each calendar keeps the colour Google gives it, mapped to the nearest tone;
+  - **Add account** at the bottom.
+- **Toolbar**: Today (T), ‹ › previous/next week (K / J), title as a date range ("Dec 28 – Jan 3", `title-xl`) with the ISO week number in `meta`; on the right, a Day / Week / Month segmented control (D / W / M) and an event search button (/).
+- **Week grid**:
+  - Day headings show the weekday in `meta` and the date at 17pt. Today has an accent disc and an accent weekday.
+  - An **all-day** row sits under the headings: pill events in the calendar's tone.
+  - The timed grid runs 8 AM – 8 PM by default at 60pt per hour and scrolls for earlier or later hours. Hour labels sit in a 56pt gutter. Faint `line` hour rules are at 60% opacity, with no vertical lines. Weekend columns get a `surface-sunken` wash.
+  - **Events** are `radius-sm` blocks with the calendar tone's `-bg` fill and `-ink` text, and no border. The title is 12/16 semibold; the time range shows at ≥45 min and the location at ≥60 min. Past events drop to 55% opacity.
+  - **Now** is a 2pt `danger` line with an 8pt dot across today's column.
+- Events from all accounts are merged into one grid; the colour says which calendar (and so which account) each comes from. Overlapping events split the column width side by side (not shown in the mock-up).
+
+### Find in conversation (new)
+
+A search field in the conversation toolbar (300pt, `surface-sunken`, no border; ⌘F focuses it) searches **only this conversation**.
+
+- **Fields searched:** To, Cc, Subject and body of every email. Quoted text (earlier emails quoted underneath a reply) is **excluded by default**. A small **"Quoted text"** switch next to the field includes it. Matching is case-insensitive substring; diacritic-insensitive is preferred.
+- **In the field:** "2 of 5" counter, previous/next buttons (⇧⌘G / ⌘G; ⇧↵ / ↵ while typing), clear (esc). When empty it shows a ⌘F keycap. With no results: "No matches".
+- **Summary line** above the first email: "3 matches in 2 emails · To, Cc, Subject and body". If quoted text is off but has matches, append a link "+1 in quoted text" that turns the switch on.
+- **Message strip:** emails with matches get an accent count badge on their avatar (bottom-right, 16pt pill, `on-accent` text). Emails without matches fade to 35% opacity. The strip header becomes "2 of 7".
+- **Reader:** emails with matches are force-expanded and show "N matches" next to the time. Emails without matches fade to 40% but stay in place for context. Every match is wrapped in a highlight (`label-butter-bg` fill, `ink` text, 3pt radius). The **current** match uses `accent` fill with `on-accent` text and is scrolled to about a third of the way down the reader.
+- **Header fields:** each expanded email shows To and Cc rows (and a Subject row only when the subject itself matched), so header hits are visible and highlighted.
+- **Quoted text:** collapsed behind "··· Show quoted text". When the switch is on and the quoted part has matches, it opens automatically with the matches highlighted.
+- Clearing the search restores everything (no fading, original collapse state).
 
 ### Message strip spec (new)
 
@@ -76,21 +93,52 @@ The screens are deliberately borderless. Where `bundle.css` or a component READM
 
 - **No borders or dividers anywhere.** That includes pane edges, toolbar bottoms, list rows, sticky headings, cards, file pills, keycaps, and the rail footer. Panes are told apart only by background: `sidebar` tint for the mailbox sidebar and the attachment rail, `surface` for content.
 - **Message list rows** have no separators. They are 56pt tall with a `radius-sm` hover (`surface-sunken`) and cursor (`row-cursor`) fill, inset 24pt from the window edge. The page title "All inboxes" (`title-xl`) sits at the top of the list, not in the toolbar. The toolbar holds only search. There's no shortcut strip; shortcuts live in tooltips, menus and ⌘K.
-- **Emails in a conversation are not cards.** Each is avatar + name/recipients + time, then the body in `reading` type indented 44pt to line up with the name. Emails are separated by 24pt of space, with the column filling the space beside the attachment rail. The jump highlight is an `accent-soft` background that fades over 400ms, not a ring.
-- **People in To, Cc and Bcc** are `surface-sunken` chips (24pt, `radius-xs`) with the name and a faint ×; selected ones are `accent`, and anything that is not an address is `danger-soft`. The line under a dragged person turns `accent-soft`. Send and its neighbours stay at the bottom of the window.
+- **Emails in a conversation are not cards.** Each is avatar + name/recipients + time, then the body in `reading` type indented 44pt to line up with the name. Emails are separated by 24pt of space, with the column capped at 720pt. The jump highlight is an `accent-soft` background that fades over 400ms, not a ring.
 - **Toolbar actions** are all ghost buttons (icon or icon + label), with no visible keycaps; the shortcut is in each tooltip.
 - **Message strip** sits on `surface` with no fill of its own; the connecting line is `line`, and avatar rings use `surface`.
 - **Keycaps** (where shown: the strip footer, the rail footer, search) are `surface-sunken` fills with no border.
 - The "pictures hidden" notice is inline meta text after the email/attachment count, with a "Show pictures" text button. It's not a banner.
 
+## Codes: one-time codes and sign-in links (new)
+
+Kite pulls the code or link out of verification emails and puts it where it can be used in one action.
+
+### Detection (on device, no network)
+- **Candidate email**: received in the last 30 minutes, **sender authenticated** (Gmail `Authentication-Results` shows DKIM or SPF pass for the From domain), and the subject or body contains a trigger phrase in any common form: *verification code, one-time, OTP, passcode, security code, 2FA, sign in, log in, confirm your email, magic link*.
+- **Code**: a 4–8 character token (digits, or uppercase letters and digits, optionally split by a space or dash) within ~120 characters of a trigger phrase, or set apart on its own line or in a large/bold style. Reject years, dates, times, amounts, phone numbers, order numbers and anything inside a URL. Pick the highest-confidence single candidate; if two tie, show none and fall back to the plain email.
+- **Link**: a button-like link (`<a>` styled as a button, or link text such as Sign in, Log in, Verify, Confirm) whose host is the sender's registrable domain or a subdomain of it. If the host differs from the sender's domain, still show it but with a **warning** in `danger`: "Opens xyz-login.com, not github.com".
+- **Expiry**: parse "expires in N minutes/hours" or "valid for N…". Otherwise default to 10 minutes for codes and 20 for links, counted from the received time.
+
+### Inbox: Codes tray
+- A **Codes** section above the first date group, shown only while at least one unexpired code or link exists. One card per item (max 3, newest first), side by side, each on `surface-sunken` with `radius-md` and no border.
+- **Code card**: sender avatar and name, "verification code", live "expires in m:ss"; the code in SF Mono 28pt semibold with 0.12em tracking, grouped 3+3 for 6 digits; **Copy code** (primary, ⇧⌘C keycap) and **Done** (marks used and archives, E). Clicking the code opens the email.
+- **Link card**: sender, "sign-in link", expiry; the link's text as a 15pt title; a check-line "✓ Opens notion.so, which matches the sender" (`label-mint-ink`), or the `danger` warning above; **Open link** (primary) and **Copy link**.
+- When a card expires it fades out. The email stays in the inbox and is not auto-archived unless the user turns that on in Settings (default: archive codes 1 hour after they are copied).
+- The code emails also appear as normal rows in the list, with the snippet replaced by "Code 482 913 · expires in 10 minutes".
+
+### Opening a code email
+- The extracted item appears first, in a `sidebar`-tinted panel (`radius-lg`, 24pt padding) above the original message:
+  - the header shows "Verification code" and the live expiry, which turns `danger` in the last minute and reads "Expired" after;
+  - each digit sits in its own 52×64 `surface-sunken` cell in SF Mono 34pt, grouped 3+3;
+  - **Copy code** (primary, ⇧⌘C) and **Done, archive it**; after copying, the hint reads "Clipboard clears in 90s";
+  - a footer shows "✓ Verified sender: github.com", any device/location details parsed from the email, and a `danger` text button **Didn't request this?** (opens report-phishing / secure-account help).
+- Below it, an **Original email** section (Hide/Show), in `ink-muted`, with the extracted code highlighted in place so people can verify what was picked.
+
+### Background and keyboard
+- **⇧⌘C** is a global shortcut: it copies the newest unexpired code from any app, shows a small confirmation HUD, and clears the clipboard after 90 seconds (only if the clipboard still holds that code). Mark the pasteboard item as concealed/transient so clipboard managers skip it.
+- When Kite isn't frontmost, a new code posts a macOS notification: title "<Sender> code", body showing the code in mono plus the expiry, actions **Copy code** and **Open email**. Sign-in links get **Open link** instead, with the destination domain shown in the body.
+- Copying never happens automatically without a user action.
+
 ## Attachment rules (most important behaviour)
 
 1. **Hide signature/inline images from the rail and from the message's attachment pills**: any MIME part that's referenced by `cid:` from the HTML body, or has `Content-Disposition: inline`, or is an image under ~20 KB with no filename (or a generic one such as `noname`, `image`, `mobile`, `email`). Count them for the "N signature images hidden · Show" footer; Show reveals them in a separate group.
 2. **Identical files** (same content hash) sent more than once are listed under each message that sent them. A file with the **same name but different content** later in the thread gets a `v2`, `v3`… badge.
-3. **Shared files** (links to Google Drive, Dropbox, SharePoint and OneDrive) count as attachments, typed by the linked file. The rail lists them last, under "Shared files", with the name of the service.
-4. **Invitations** (.ics) show the event in the rail: a calendar page as the tile, the title, and below it when, how often, where, who, the notes and a Join button. Times are the reader's own, with the sender's time when it differs. Cancelled events are struck out.
-5. **Meetings** (links to Zoom, Teams and Google Meet) are listed once each under "Meetings", after the attachments, with a Join button. They don't count as attachments.
-6. Rail keyboard: ⇧A focus rail · J/K move · Space Quick Look · ↵ jump to the email (expands + flashes + moves the strip) · ⌘S save · esc back to reader.
+3. **Drive links** in the body count as attachments, typed by the linked file.
+4. Rail keyboard: ⇧A focus rail · J/K move · Space Quick Look · ↵ jump to the email (expands + flashes + moves the strip) · ⌘S save · esc back to reader.
+
+## App icon
+
+A tilted pastel kite, flat and faceted. Its top facet's V-shaped lower edge doubles as an envelope flap, and its tail has two bows. Primary colourway: Kite teal (`#11766f`) ground, with butter (`#f5c451`), rose (`#f4a9c1`) and lilac (`#c9b8ff`) facets and a soft-teal tail. A **tailless** version (kite 10% larger, centred) is also provided. **Ivory** and **Night** colourways are provided as optional alternative icons (e.g. a Settings choice). The PNGs follow the macOS grid: an 824pt rounded square inside a 1024 canvas with a soft drop shadow, on a transparent background.
 
 ## Non-negotiables (from the design system README)
 
@@ -109,7 +157,9 @@ The screens are deliberately borderless. Where `bundle.css` or a component READM
 
 - [ ] Inbox and Conversation match the screens at 1440×900 in light and dark, with no borders or dividers.
 - [ ] Opening a conversation and pressing U returns to the same list position.
-- [ ] The calendar, in all four views, also has no lines, and going back to the mail keeps your place.
 - [ ] Strip scroll-spy, click-to-jump, and N/P all work, and the rail's ↵ updates the strip.
 - [ ] Signature images never appear in the rail or pills; the hidden count is right.
 - [ ] Every action has its Gmail shortcut; no confirmation dialogs for reversible actions.
+- [ ] Codes: tray appears for fresh verified codes and links, Copy and ⇧⌘C work from anywhere, the clipboard clears after 90s, and links show a domain check.
+- [ ] Calendar week view merges both accounts' calendars, toggles per calendar, and matches the screen in light and dark.
+- [ ] Find in conversation searches To/Cc/Subject/body, skips quoted text unless the switch is on, badges and fades strip stops, and highlights every match with the current one distinct.
