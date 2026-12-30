@@ -12,7 +12,7 @@ body { margin: 0; height: 100vh; overflow: hidden; font: var(--type-body); backg
 
 /* Two screens, one over the other, so the list keeps its place while you read. */
 #inbox, #conversation, #calendar { position: absolute; inset: 0; background: var(--surface); }
-#inbox { display: grid; grid-template: var(--toolbar) minmax(0, 1fr) / var(--sidebar-width) minmax(0, 1fr); }
+#inbox { display: grid; grid-template: var(--toolbar) minmax(0, 1fr) / var(--sidebar-width) minmax(0, 1fr) auto; }
 #conversation, [data-screen="conversation"] #inbox { visibility: hidden; }
 [data-screen="conversation"] #conversation { visibility: visible; }
 /* The calendar covers both, and gives back whichever was there. */
@@ -323,6 +323,25 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 .k-att:is(:hover, [aria-selected="true"]) .k-att-size { display: none; }
 .k-icon-btn { width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--ink-muted); }
 .k-icon-btn:hover { background: var(--surface-raised); color: var(--ink); }
+
+/* Today, beside the inbox */
+#agenda { grid-area: 1 / 3 / 3 / 4; display: flex; flex-direction: column; width: var(--rail-width); box-sizing: border-box; min-height: 0; background: var(--sidebar); }
+@media (max-width: 979px) { #agenda { display: none; } }
+.agenda-row { position: relative; }
+.agenda-event { display: grid; grid-template-columns: 6px minmax(0, 1fr); column-gap: var(--space-2); align-items: baseline; width: 100%; padding: 6px var(--space-2); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--ink); text-align: left; cursor: default; }
+.agenda-event:hover { background: var(--surface-sunken); }
+.agenda-event.is-open { background: var(--row-cursor); }
+.agenda-event:focus-visible { outline-offset: -2px; }
+.agenda-event .k-file-dot { align-self: start; margin-top: 6px; }
+.agenda-event > :not(i) { grid-column: 2; overflow: hidden; text-overflow: ellipsis; }
+.agenda-event b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font: var(--type-snippet); font-weight: 600; overflow-wrap: anywhere; }
+.agenda-event span { font: var(--type-meta); font-weight: 400; color: var(--ink-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.agenda-event small { font: var(--type-meta); color: var(--ink-muted); }
+.agenda-event small.is-soon { font-weight: 600; color: var(--accent); }
+.agenda-row .k-join { position: absolute; right: var(--space-2); top: 8px; }
+.agenda-row:has(.k-join) .agenda-event { padding-right: 76px; }
+.agenda-event.is-open + .k-join { background: var(--accent); color: var(--on-accent); }
+.cal-note p { margin: 0 0 var(--space-1); }
 
 /* Inbox */
 #sidebar, #cal-sidebar { grid-area: 1 / 1 / 3 / 2; display: flex; flex-direction: column; min-height: 0; box-sizing: border-box; background: var(--sidebar); }

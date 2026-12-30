@@ -38,6 +38,14 @@
           <ul id="rows" role="presentation"></ul>
         </div>
       </div>
+      <aside id="agenda" aria-label="Today's agenda" hidden>
+        <div class="k-rail-head" data-tauri-drag-region>
+          <i class="icon icon-calendar"></i>
+          <span class="k-rail-title">Today</span>
+          <span id="agenda-day" class="k-rail-count"></span>
+        </div>
+        <div id="agenda-list" class="k-rail-list" role="list"></div>
+      </aside>
     </section>
     <section id="calendar" tabindex="-1" aria-label="Calendar">
       <aside id="cal-sidebar">
@@ -58,7 +66,6 @@
         <div id="cal-views" class="k-seg" role="tablist" aria-label="How much to show"></div>
       </header>
       <div id="cal-body"></div>
-      <div id="cal-card" role="dialog" hidden></div>
       <form id="cal-form" role="dialog" autocomplete="off" hidden>
         <input id="event-title" placeholder="Title" aria-label="Title" />
         <div class="event-when">
@@ -79,6 +86,8 @@
       </form>
       <ul id="suggestions" role="listbox" aria-label="People" hidden></ul>
     </section>
+    <!-- An event, over the calendar or the inbox. -->
+    <div id="cal-card" role="dialog" hidden></div>
     <section id="conversation">
       <div id="toolbar" role="toolbar" aria-label="Conversation" data-tauri-drag-region>
         <button id="back" class="k-btn k-btn-ghost k-btn-sm"><i class="icon icon-back"></i><span id="back-name"></span></button>

@@ -112,6 +112,17 @@ pub struct Showing {
     pub waiting: bool,
 }
 
+/// An event that isn't over yet today.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Coming {
+    #[serde(flatten)]
+    pub event: Showing,
+    pub tone: String,
+    /// Where to join it, and what that is called.
+    pub join: Option<String>,
+    pub service: String,
+}
+
 /// What opens when you click an event.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -694,6 +705,27 @@ impl Store {
         Ok(busy)
     }
 
+    /// What is left of today, without what you declined. `None` if no calendar is connected.
+    pub fn coming_up(&self, now: i64) -> Result<Option<Vec<Coming>>> {
+        self.coming_up_in(now, &TimeZone::system())
+    }
+
+    fn coming_up_in(&self, now: i64, here: &TimeZone) -> Result<Option<Vec<Coming>>> {
+        let calendars = self.calendars()?;
+        if calendars.is_empty() {
+            return Ok(None);
+        }
+        let today = Timestamp::from_millisecond(now).unwrap_or(Timestamp::UNIX_EPOCH).to_zoned_datetime(here.clone()).date();
+        let mut coming = vec![];
+        for event in self.agenda_in(today, today, now, here)?.into_iter().filter(|e| !e.past && e.answer != "no") {
+            let tone = calendars.iter().find(|c| c.id == event.calendars[0]).map(|c| c.tone.clone()).unwrap_or_default();
+            let details = self.event_details(event.id, &event.key, now)?.map(|d| d.event);
+            let (join, service) = details.filter(|d| d.state != "Cancelled").map(|d| (d.join, d.service)).unwrap_or_default();
+            coming.push(Coming { event, tone, join, service });
+        }
+        Ok(Some(coming))
+    }
+
     /// Everything about one date of an event. `None` if it is gone.
     pub fn event_details(&self, id: i64, date: &str, now: i64) -> Result<Option<Details>> {
         let here = TimeZone::system();
@@ -852,6 +884,30 @@ mod tests {
         store.save_events(1, &[timed("night", "2027-03-13T02:30:00-05:00", "2027-03-13T03:00:00-05:00", "America/New_York", json!({"recurrence": ["RRULE:FREQ=DAILY;COUNT=3"]}))]).unwrap();
         let nights: Vec<String> = agenda(&store, "2027-03-13", "2027-03-16").into_iter().filter(|e| e.ends_with("night")).collect();
         assert_eq!(nights, ["03-13T15:30 to 03-13T16:00 night", "03-14T15:30 to 03-14T16:00 night", "03-15T14:30 to 03-15T15:00 night"]);
+    }
+
+    #[test]
+    fn what_is_left_of_today() {
+        let here = TimeZone::get("Asia/Singapore").unwrap();
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(Store::open(&empty.path().join("t.sqlite3")).unwrap().coming_up_in(NOW, &here).unwrap(), None, "nothing is connected");
+        let (_dir, store) = store();
+        assert_eq!(store.coming_up_in(NOW, &here).unwrap(), Some(vec![]));
+        let zone = "Asia/Singapore";
+        let day = |id: &str, from: u32, to: u32, more| timed(id, &format!("2026-12-29T{from:02}:00:00+08:00"), &format!("2026-12-29T{to:02}:00:00+08:00"), zone, more);
+        store.save_events(1, &[
+            day("over", 9, 12, json!({})),
+            day("running", 11, 13, json!({"location": "https://zoom.us/j/123456789"})),
+            day("later", 15, 16, json!({"hangoutLink": "https://meet.google.com/abc-defg-hij"})),
+            day("declined", 17, 18, json!({"attendees": [{"email": "me@x.test", "self": true, "responseStatus": "declined"}]})),
+            timed("tomorrow", "2026-12-30T10:00:00+08:00", "2026-12-30T11:00:00+08:00", zone, json!({})),
+            json!({"id": "trip", "summary": "trip", "start": {"date": "2026-12-28"}, "end": {"date": "2026-12-30"}}),
+        ]).unwrap();
+        store.save_events(3, &[day("hidden", 20, 21, json!({}))]).unwrap();
+        store.show_calendar(3, false).unwrap();
+        let left: Vec<_> = store.coming_up_in(NOW, &here).unwrap().unwrap().into_iter().map(|c| (c.event.title, c.join, c.service, c.tone.is_empty())).collect();
+        let row = |title: &str, join: Option<&str>, service: &str| (title.to_string(), join.map(String::from), service.to_string(), false);
+        assert_eq!(left, [row("trip", None, ""), row("running", Some("https://zoom.us/j/123456789"), "Zoom meeting"), row("later", Some("https://meet.google.com/abc-defg-hij"), "Google Meet")]);
     }
 
     #[test]

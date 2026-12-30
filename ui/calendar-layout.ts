@@ -47,7 +47,7 @@ const format = (options: Intl.DateTimeFormatOptions) => {
 };
 export const weekdayName = format({ weekday: "short" });
 export const monthName = format({ month: "long" });
-const shortMonth = format({ month: "short" });
+export const shortMonth = format({ month: "short" });
 export const longDay = format({ weekday: "long", month: "long", day: "numeric", year: "numeric" });
 
 /** The first day of its week. 0 is Sunday. */

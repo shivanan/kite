@@ -3,7 +3,7 @@
 use crate::act::{now, Undo};
 use crate::app::{load, text, Answer, App};
 use crate::notify::{self, Allowed};
-use kite_core::agenda::{Calendar, Details, Showing, Taken};
+use kite_core::agenda::{Calendar, Coming, Details, Showing, Taken};
 use kite_core::calendar::About;
 use kite_core::event_changes::{Conflict, EventChange, Fields, Form, Which};
 use kite_core::event_emails::{self, Suggested};
@@ -34,6 +34,11 @@ pub fn show_calendar(app: State<App>, id: i64, shown: bool) -> Answer<()> {
 #[tauri::command(async)]
 pub fn agenda(app: State<App>, from: String, to: String) -> Answer<Vec<Showing>> {
     app.store.agenda(day(&from)?, day(&to)?, now()).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn coming_up(app: State<App>) -> Answer<Option<Vec<Coming>>> {
+    app.store.coming_up(now()).map_err(text)
 }
 
 #[tauri::command(async)]

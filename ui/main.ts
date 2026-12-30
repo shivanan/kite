@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
+import { Agenda } from "./agenda";
 import { CalendarScreen } from "./calendar";
 import { preview, type Chip } from "./chips";
 import { Shortcuts, type Command } from "./commands";
@@ -970,13 +971,14 @@ const openStatus = () =>
     await loadSplits();
     // The list may have been showing the account that is gone.
     go({ account: null });
+    void agenda.refresh();
     await draftsChanged();
   }));
 
 // Every command, for both the keyboard and the command menu
 
 const both: Command["where"] = ["list", "reader"];
-const anywhere: Command["where"] = [...both, "calendar"];
+const anywhere: Command["where"] = [...both, "agenda", "calendar"];
 /** Moves the cursor a screenful, keeping one row in sight. Rows with attachments are taller. */
 function page(step: 1 | -1) {
   let to = selected;
@@ -986,12 +988,18 @@ function page(step: 1 | -1) {
   }
   select(to === selected ? selected + step : to);
 }
-const calendar = new CalendarScreen(() => (screen === "list" ? list : reader).focus(), openConversation);
+const calendar = new CalendarScreen(() => {
+  // You may have hidden a calendar.
+  void agenda.refresh();
+  (screen === "list" ? list : reader).focus();
+}, openConversation);
+const agenda = new Agenda((event, from) => calendar.openCard(event, from, event.tone), openCalendar);
 
 /** Opens a conversation that may not be in the list. It stays there while you read it. */
 async function openConversation(id: number) {
   const row = await invoke<Row | null>("thread_row", { id });
   if (!row) return say("That conversation is no longer in Gmail.");
+  calendar.closeCard();
   calendar.close();
   if (!rows.some((r) => r.id === id)) setRows([...rows.slice(0, selected), row, ...rows.slice(selected)], true);
   select(rows.findIndex((r) => r.id === id));
@@ -1100,9 +1108,17 @@ const commands: Command[] = [
     { name: "Save attachment", keys: ["cmd+s"], where: ["rail"], run: () => rail.saveActive() },
     { name: "Back to the emails", keys: ["escape"], where: ["rail"], run: () => reader.focus() },
   ]),
+  ...group("Today's agenda", [
+    { name: "Go to today's agenda", keys: ["shift+a"], where: ["list"], run: () => agenda.focus() },
+    { name: "Show or hide today's agenda", keys: ["cmd+alt+0"], where: ["list", "agenda"], run: () => agenda.toggle() },
+    { name: "Join the next meeting", keys: [], where: both, run: () => agenda.joinNext() },
+    { name: "Next event", keys: ["j", "arrowdown"], where: ["agenda"], run: () => agenda.move(1) },
+    { name: "Previous event", keys: ["k", "arrowup"], where: ["agenda"], run: () => agenda.move(-1) },
+    { name: "Back to the emails", keys: ["escape"], where: ["agenda"], run: () => list.focus(), hidden: true },
+  ]),
   ...group("Go to", [
     { name: "Go to inbox", keys: ["g i"], where: both, run: () => showPart("first") },
-    { name: "Go to calendar", keys: ["g c"], where: both, run: openCalendar },
+    { name: "Go to calendar", keys: ["g c"], where: [...both, "agenda"], run: openCalendar },
     { name: "Type an event", keys: [], where: both, run: () => calendar.type() },
     { name: "Go to other", keys: ["g o"], where: both, run: () => showPart("other") },
     { name: "Go to snoozed", keys: ["g h"], where: anywhere, run: goTo("REMINDERS") },
@@ -1140,7 +1156,7 @@ const commands: Command[] = [
 
 const shortcuts = new Shortcuts(commands);
 
-const MENU_ORDER = ["Calendar", "Actions", "Go to", "Conversation", "Labels", "Moving around", "Kite", "Anywhere"];
+const MENU_ORDER = ["Calendar", "Actions", "Go to", "Conversation", "Labels", "Today's agenda", "Moving around", "Kite", "Anywhere"];
 
 async function openMenu() {
   const here = calendar.isOpen ? "calendar" : screen === "list" ? "list" : "reader";
@@ -1183,6 +1199,8 @@ await onKey(reader, (chord) => {
   // These were meant for the email whose window is on its way.
   if (opening) return true;
   if (document.querySelector("dialog[open]")) return false;
+  const forCard = calendar.cardKey(chord);
+  if (forCard !== null) return forCard;
   const focus = document.activeElement;
   if (calendar.isOpen) {
     if (calendar.isTyping) return false;
@@ -1200,6 +1218,7 @@ await onKey(reader, (chord) => {
   }
   // Buttons keep Enter and Space.
   if (focus instanceof HTMLButtonElement && (chord === "enter" || chord === "space")) return false;
+  if (agenda.element.contains(focus)) return shortcuts.press("agenda", chord);
   if (rail.element.contains(focus)) return shortcuts.press("rail", chord);
   return shortcuts.press(screen === "list" ? "list" : "reader", chord);
 });
@@ -1211,6 +1230,7 @@ await listen("mail-changed", () => {
 await listen("status", () => void loadAccounts());
 await listen("calendar-changed", () => {
   calendar.refresh();
+  void agenda.refresh();
   void rail.findInvitations();
 });
 await listen("drafts-changed", () => void draftsChanged());
@@ -1228,7 +1248,7 @@ await listen<number>("quit-asked", async ({ payload: count }) => {
   const yes = await confirm(`${emails} scheduled. Kite can only send while it is running. Quit anyway?`, "Quit");
   await invoke("quit", { yes });
 });
-const [compact] = await Promise.all([invoke<boolean>("compact"), loadIcons(), loadAccounts()]);
+const [compact] = await Promise.all([invoke<boolean>("compact"), loadIcons(), loadAccounts(), agenda.refresh()]);
 document.body.toggleAttribute("data-compact", compact === true);
 await loadSplits();
 await refresh(false);

@@ -830,6 +830,33 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     $("rail-list").scrollTop = 9999;
     await picture("meetings");
     await type("u", 32);
+    await wait(200);
+
+    // Today, beside the inbox
+    const agenda = $("agenda");
+    const popup = $("cal-card");
+    const todays = (name: string) => [...agenda.querySelectorAll<HTMLElement>(".agenda-row")].find((r) => r.textContent!.includes(name));
+    const [day, next] = [0, 1].map((n) => new Date(Date.now() + n * 864e5).toLocaleDateString("sv"));
+    const { id: mineToo } = (await invoke<{ id: number; yours: boolean }[]>("calendars")).find((c) => c.yours)!;
+    await invoke("add_event", { fields: { calendar: mineToo, title: "All-day call", start: day, end: next, place: "https://meet.google.com/abc-defg-hij" }, notify: false, email: null });
+    for (let i = 0; i < 20 && !todays("All-day call"); i++) await wait(100);
+    const beside = agenda.getBoundingClientRect();
+    check("today's agenda is beside the inbox, with a way to join", !!todays("All-day call")?.querySelector(".k-join") && list.getBoundingClientRect().right <= beside.left && Math.abs(beside.right - innerWidth) < 1, agenda.textContent ?? "");
+    check("no borders in the agenda", !bordered(document).length, bordered(document).join());
+    const kept = document.querySelectorAll("#list li[data-id]").length;
+    await at(todays("All-day call")!.querySelector(".agenda-event")!);
+    await wait(300);
+    const box = popup.getBoundingClientRect();
+    check("a click opens the same card as on the calendar", !popup.hidden && popup.querySelector("h2")!.textContent === "All-day call" && !!popup.querySelector(".k-join") && box.right <= innerWidth && box.left >= 0 && box.bottom <= innerHeight, `${popup.hidden} ${popup.textContent}`);
+    await picture("agenda");
+    await type("\u001b", 53);
+    await wait(100);
+    check("Escape closes the card and stays in the inbox", popup.hidden && page() !== "conversation");
+    await at(todays("All-day call")!.querySelector(".agenda-event")!);
+    await wait(300);
+    await type("#", 20, "shift");
+    for (let i = 0; i < 20 && todays("All-day call"); i++) await wait(100);
+    check("# in the card deletes the event and no email", !todays("All-day call") && popup.hidden && document.querySelectorAll("#list li[data-id]").length === kept, toast());
   };
   const first = row();
   await type("e", 14);

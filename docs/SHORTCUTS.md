@@ -23,6 +23,8 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Back to the list | U | works (Gmail) |
 | Attachments | Shift+A | works (Kite) |
 | Show or hide the attachments | Option+Cmd+0 | works (Kite) |
+| Go to today's agenda, from the list | Shift+A | works (Kite) |
+| Show or hide today's agenda, from the list | Option+Cmd+0 | works (Kite) |
 | Jump to top / bottom | Cmd+Up / Cmd+Down | works |
 | Switch accounts | Ctrl+1 to 9 | works |
 | Superhuman Focus | Right, Left, Down, Up | Up and Down move like K and J; the rest is undecided |

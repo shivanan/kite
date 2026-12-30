@@ -92,6 +92,8 @@ export class CalendarScreen {
   private month = monthOf(today());
   private question = 0;
   private clock = 0;
+  /** What the keys of the open card do. */
+  private acts: Record<string, () => unknown> = {};
   /** What was drawn last, so a change of size can draw it again. */
   private redraw = () => {};
 
@@ -183,6 +185,7 @@ export class CalendarScreen {
 
   /** Reads everything again. `settle` scrolls to the time of day that matters. */
   async load(settle = false) {
+    if (!this.isOpen) return;
     const mine = ++this.question;
     this.stale = false;
     const [from, to] = range(this.view, this.at, this.starts);
@@ -519,7 +522,8 @@ export class CalendarScreen {
 
   // The card
 
-  private async openCard(event: Showing, from: HTMLElement) {
+  /** Also for an event outside the calendar, which has to say its tone itself. */
+  async openCard(event: Showing, from: HTMLElement, tone = this.tone(event)) {
     const mine = ++this.question;
     let details: Details | null;
     try {
@@ -527,12 +531,14 @@ export class CalendarScreen {
     } catch (e) {
       return say(String(e));
     }
-    if (mine !== this.question || !from.isConnected) return;
-    if (!details) return void this.load();
+    // You may have gone somewhere else meanwhile.
+    if (mine !== this.question || !from.isConnected || getComputedStyle(from).visibility === "hidden") return;
+    if (!details) return this.isOpen ? void this.load() : say("That event is gone.");
+    if (!this.isOpen) this.closeCard();
     const { event: about, calendars, url, unsure, yours, waiting, answer, email } = details;
     const drawn = drawEvent(about);
     if (unsure) drawn.append(el("p", "k-event-notes", "Kite can't work out when this repeats, so only its first date is shown."));
-    const foot = el("div", "cal-card-foot", el("i", `cal-swatch k-dot-${this.tone(event)}`), el("span", "", calendars.map((name) => (this.accounts.length === 1 && name === this.accounts[0].email ? "Calendar" : name)).join(", ")));
+    const foot = el("div", "cal-card-foot", el("i", `cal-swatch k-dot-${tone}`), el("span", "", calendars.map((name) => (this.accounts.length === 1 && name === this.accounts[0].email ? "Calendar" : name)).join(", ")));
     if (url) {
       const open = el("button", "k-btn k-btn-ghost k-btn-sm", "Open in Google Calendar");
       open.type = "button";
@@ -554,8 +560,9 @@ export class CalendarScreen {
       return button;
     };
     const acts = el("div", "cal-card-acts");
-    if (event.yours) acts.append(act("Edit", "E", () => this.edit(event)));
-    if (yours) acts.append(act("Delete", "#", () => this.remove(event)));
+    this.acts = { ...(event.yours && { e: () => this.edit(event) }), ...(yours && { "#": () => this.remove(event) }) };
+    if (this.acts.e) acts.append(act("Edit", "E", this.acts.e));
+    if (this.acts["#"]) acts.append(act("Delete", "#", this.acts["#"]));
     card.replaceChildren(title, drawn, foot, ...(yours ? [acts] : []));
     card.ariaLabel = about.title;
     card.hidden = false;
@@ -565,7 +572,7 @@ export class CalendarScreen {
 
   /** Puts a panel beside something, wherever there is room. */
   private beside(panel: HTMLElement, box: DOMRect) {
-    const [own, all] = [panel.getBoundingClientRect(), page.getBoundingClientRect()];
+    const [own, all] = [panel.getBoundingClientRect(), { right: innerWidth, bottom: innerHeight }];
     const zoom = own.width / panel.offsetWidth || 1;
     const right = box.right + 8 + own.width <= all.right - 8;
     const left = right ? box.right + 8 : box.left - 8 - own.width >= 8 ? box.left - 8 - own.width : Math.min(Math.max(8, box.left), all.right - own.width - 8);
@@ -574,11 +581,24 @@ export class CalendarScreen {
     panel.style.top = `${Math.max(8, Math.min(below, all.bottom - own.height - 8)) / zoom}px`;
   }
 
+  /**
+   * A key pressed while an event is open over the inbox, where E and # would otherwise be for an email.
+   * Returns whether it was used, or `null` if it is for whatever is underneath.
+   */
+  cardKey(chord: string): boolean | null {
+    if (card.hidden || this.isOpen || chord.startsWith("cmd+")) return null;
+    if (chord === "escape") return this.closeCard();
+    if (chord === "e" || chord === "#") return void this.acts[chord]?.(), true;
+    if (chord === "tab" || chord === "shift+tab") return false;
+    if (!card.contains(document.activeElement)) this.closeCard();
+    return null;
+  }
+
   /** Whether there was one to close. */
-  private closeCard() {
+  closeCard() {
     if (card.hidden) return false;
     card.hidden = true;
-    body.querySelector(".is-open")?.classList.remove("is-open");
+    for (const open of document.querySelectorAll(":is(.cal-event, .agenda-event).is-open")) open.classList.remove("is-open");
     if (this.stale) void this.load();
     return true;
   }
@@ -672,6 +692,12 @@ export class CalendarScreen {
     const form = await this.formOf(event);
     if (!form || this.editor.isOpen) return;
     this.closeCard();
+    // The form is on the calendar, where you can see what else is on.
+    if (!this.isOpen) {
+      [this.at, this.month] = [event.start.slice(0, 10), monthOf(event.start)];
+      if (this.view === "year") this.view = "week";
+      await this.open();
+    }
     this.openEditor({ id: event.id, key: event.key }, form, this.groups(this.calendars.find((c) => c.id === form.calendar)?.accountId));
   }
 
