@@ -1,0 +1,5 @@
+From: no-reply@shop.test
+Subject: 482913 is your Shop code
+Find: code 482913
+
+<p>Hi Sam, enter it to continue. Your order 7712345 is waiting.</p>

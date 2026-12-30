@@ -1,0 +1,5 @@
+From: no-reply@app.test
+Subject: Reset your password
+Find: password reset link "Choose a new password" to app.test, 60 minutes
+
+<p>Someone asked for this. The link is valid for an hour.</p><a href="https://app.test/r?t=9f8e7d6c5b4a39281706">Choose a new password</a><a href="https://app.test/help">Help</a>

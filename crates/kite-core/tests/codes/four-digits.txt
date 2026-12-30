@@ -1,0 +1,5 @@
+From: rides@taxi.test
+Subject: Your PIN
+Find: code 4471
+
+<p>Your one-time PIN is <b>4471</b></p><p>Trip on 12/30/2026 at 10:15</p>

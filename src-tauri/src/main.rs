@@ -5,7 +5,9 @@ mod agenda;
 mod app;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod backstage;
+mod codes;
 mod health;
+mod hud;
 mod later;
 mod notify;
 mod quick_look;
@@ -71,6 +73,7 @@ fn set_up() -> Setup {
         // The window test adds this later, because its first checks count emails.
         if std::env::var_os("KITE_SELFTEST").is_none() {
             demo::showcase(&store, act::now())?;
+            demo::codes(&store, act::now())?;
         }
         return Ok((App::new(store, folder.clone(), true), Some(folder)));
     }
@@ -104,7 +107,7 @@ fn main() {
     macro_rules! commands {
         ($($extra:path),*) => {
             tauri::generate_handler![
-                app::accounts, app::inbox_unread, app::connect, app::google_app, app::use_google_app, app::sign_in, app::cancel_sign_in, app::open_sign_in_again, app::threads, app::search, app::search_gmail,
+                app::accounts, app::inbox_unread, app::connect, app::google_app, app::use_google_app, app::sign_in, app::cancel_sign_in, app::open_sign_in_again, codes::recent_codes, codes::copy_secret, app::threads, app::search, app::search_gmail,
                 app::thread, app::event, app::details, source::view_source, app::quote, app::quotes_with, app::quote_hits, app::place_size, app::symbols, app::quick_look, app::complete_thread, app::allow_images, app::save_attachment,
                 act::act, act::mark_read, act::undo, act::label_choices, act::create_label, act::senders, act::people,
                 act::drafts, act::draft, act::new_draft, act::answer_draft, act::save_draft, act::change_sender, act::attach,
@@ -123,7 +126,7 @@ fn main() {
     let builder = builder.invoke_handler(commands![
         selftest::selftest_start,
         selftest::selftest_focus,
-        selftest::selftest_showcase,
+        selftest::selftest_showcase, selftest::selftest_code, selftest::selftest_clipboard, selftest::selftest_hud,
         selftest::selftest_look,
         selftest::selftest_theme,
         selftest::selftest_status,
@@ -147,6 +150,7 @@ fn main() {
     let builder = builder.invoke_handler(commands![]);
 
     let app = builder
+        .plugin(codes::shortcut())
         .manage(app)
         .menu(later::menu)
         .on_menu_event(|handle, event| later::on_menu(handle, event.id().as_ref()))
@@ -191,6 +195,7 @@ fn main() {
                 later::stay_awake();
                 notify::start(app.handle().clone());
             }
+            codes::watch(app.handle().clone());
             if !app.state::<App>().sample {
                 app::start_all(app.handle().clone());
                 health::tend(app.handle().clone());

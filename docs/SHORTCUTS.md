@@ -38,6 +38,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Mute | Shift+M | works |
 | Bin | # | works |
 | Mark as spam | ! | works |
+| Copy the newest one-time code | Cmd+Shift+C | works, from any app while there is a code |
 | Unsubscribe | Cmd+U | works |
 | Print | Cmd+P | works |
 | Select conversation | X | works |

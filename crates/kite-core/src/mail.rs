@@ -22,6 +22,8 @@ pub struct Mail {
     pub headers: Headers,
     /// Sent by a machine, such as an out-of-office reply or a bounce.
     pub automatic: bool,
+    /// The sender's domain if Gmail confirmed it, `""` if it couldn't. `None` on mail from before Kite kept this.
+    pub verified: Option<String>,
 }
 
 /// What replying, threading and unsubscribing need.
@@ -72,6 +74,7 @@ impl From<Message> for Mail {
         let auto = header("Auto-Submitted").to_ascii_lowercase();
         let automatic = (!auto.is_empty() && !auto.starts_with("no")) || header("Precedence").eq_ignore_ascii_case("auto_reply")
             || message.header("X-Autoreply").is_some() || message.header("X-Autorespond").is_some();
+        let verified = Some(crate::codes::verified(&header("Authentication-Results"), &from_addr));
         let (mut html, mut text, mut files) = (vec![], vec![], vec![]);
         if let Some(payload) = &message.payload {
             collect(payload, &mut html, &mut text, &mut files);
@@ -96,6 +99,7 @@ impl From<Message> for Mail {
             text,
             files,
             automatic,
+            verified,
         }
     }
 }

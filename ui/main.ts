@@ -5,6 +5,8 @@ import { setUpAccounts, type Account } from "./accounts";
 import { Agenda } from "./agenda";
 import { CalendarScreen } from "./calendar";
 import { preview, type Chip } from "./chips";
+import { Codes } from "./codes";
+import type { CodeCard } from "./code-words";
 import { Shortcuts, type Command } from "./commands";
 import type { Draft, Target } from "./compose";
 import { confirm, pick, pickTime, type Item } from "./menu";
@@ -34,12 +36,20 @@ interface Thread {
   blocked: number;
   files: Attachment[];
   meetings: Attachment[];
+  code: CodeCard | null;
   messages: Message[];
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const list = $("list");
 const reader = $<HTMLIFrameElement>("reader");
+const codes = new Codes($("codes"), $("list"), reader, {
+  shows: (card) => place.label === "INBOX" && !searching() && !filter && (place.account === null || place.account === card.accountId),
+  open: (card) => attempt(() => openConversation(card.thread)),
+  done: (card) => attempt(() => actOn("archive", "Archived", card)),
+  spam: (card) => attempt(() => actOn("spam", "Marked as spam", card)),
+  expired: () => refresh(true, true),
+});
 const strip = new Strip((index) => jumpTo(index));
 const rail = new Rail((index) => jumpTo(index));
 const conversation = new Reader(reader, (index) => strip.mark(index), (message) => invoke("quote", { thread: showing.id, message }), () => invoke("details", { thread: showing.id }));
@@ -99,6 +109,8 @@ const searching = () => !!search.value.trim();
 
 function draw(row: Row) {
   // "Yesterday" is only right for a day.
+  const code = row.newest ? codes.about(row.newest) : undefined;
+  if (code) row = { ...row, snippet: code };
   const key = JSON.stringify([row, place.label, new Date().toDateString()]);
   const known = elements.get(row.id);
   if (known?.row === key) return known.element;
@@ -231,10 +243,12 @@ async function refresh(keepPlace: boolean, hold = false) {
     invoke<Split[]>("splits", { account: place.account }),
     invoke<Row[]>("threads", { account: place.account, label, filter, keep, limit }),
     place.label === "DRAFT" ? invoke<Draft[]>("drafts", { account: place.account }) : [],
+    codes.load(),
   ]);
   if (mine !== question) return;
   splits = parts;
   drawSplits();
+  codes.draw();
   setRows([...unsent.map(draftRow), ...next], keepPlace, hold);
 }
 
@@ -289,6 +303,7 @@ async function find(query: string, mine: number, keepPlace: boolean, hold: boole
   if (mine !== question) return;
   local = found;
   drawSplits();
+  codes.draw();
   setRows(results(), keepPlace, hold);
 }
 
@@ -339,6 +354,7 @@ let leaveUnread = 0;
 const loaded = (id: number) => () => {
   if (showing.id !== id) return;
   delete document.body.dataset.loading;
+  codes.tick();
   finder.again();
 };
 
@@ -372,6 +388,7 @@ async function show() {
   delete document.body.dataset.draft;
   strip.show(thread.messages, thread.messages.map((_, i) => thread.files.filter((f) => f.message === i && !f.hidden).length));
   rail.show(id, thread.files, thread.meetings);
+  codes.show(thread.code);
   drawSubject(thread);
   // Reloading the same page would be a waste.
   const same = showing.id === id;
@@ -406,6 +423,7 @@ function drawSubject(thread: Thread) {
 async function showDraft(id: number, draft: Draft) {
   document.body.dataset.draft = "";
   rail.show(id, []);
+  codes.show(null);
   const html = await invoke<string>("preview", { html: draft.content.html + draft.content.below });
   if (id !== rows[selected]?.id || (showing.id === id && showing.html === html)) return;
   showing = { id, html };
@@ -447,6 +465,7 @@ function leave() {
   screen = "list";
   document.body.dataset.screen = screen;
   delete document.body.dataset.draft;
+  codes.show(null);
   clearTimeout(readTimer);
   clearTimeout(completeTimer);
   showing = { id: 0, html: "" };
@@ -472,6 +491,8 @@ void listen<string>("page-action", ({ payload }) => {
     void conversation.details(Number(email))?.then((filled) => filled && finder.refresh(), () => {});
     return;
   }
+  const button = /^code\/(\w+)$/.exec(payload)?.[1];
+  if (button) return void attempt(() => codes.press(button));
   const file = rail.files[Number(/^file\/(\d+)$/.exec(payload)?.[1])];
   if (!file) return;
   rail.activate(file);
@@ -661,6 +682,15 @@ function change(run: (targets: Target[]) => Promise<boolean>, what: string, step
     if (changed) say(`${what}${many}`, { undo: true });
     else say("There's nothing to change.");
   });
+}
+
+/** Does something to the conversation of a code, which may not be in the list. */
+async function actOn(kind: string, what: string, card: CodeCard) {
+  if (screen === "conversation") return act({ kind }, what);
+  const newest = rows.find((r) => r.id === card.thread)?.newest ?? card.message;
+  const changed = await invoke<boolean>("act", { targets: [{ thread: card.thread, newest }], action: { kind }, what });
+  await refresh(true);
+  if (changed) say(what, { undo: true });
 }
 
 const simple = (kind: string, what: string) => () => act({ kind }, what);
@@ -1064,6 +1094,8 @@ const commands: Command[] = [
     { name: "Mark unread", keys: ["shift+u"], where: both, run: markUnread },
     { name: "Mute or unmute", keys: ["shift+m"], where: both, run: simple("mute", "Changed mute") },
     { name: "Move to bin", keys: ["#"], where: both, run: simple("trash", "Moved to bin") },
+    { name: "Copy the code", keys: ["cmd+shift+c"], where: anywhere, run: () => attempt(async () => codes.copyNewest()) },
+    { name: "Open the sign-in link", keys: [], where: both, run: () => attempt(async () => codes.openNewestLink()) },
     { name: "Mark as spam", keys: ["!"], where: both, run: simple("spam", "Marked as spam") },
     { name: "Unsubscribe", keys: ["cmd+u"], where: both, run: unsubscribe },
     { name: "Print", keys: ["cmd+p"], where: both, run: print },
@@ -1228,6 +1260,9 @@ await onKey(reader, (chord) => {
   return shortcuts.press(screen === "list" ? "list" : "reader", chord);
 });
 
+await listen("codes-changed", () => void codes.load().then(() => codes.draw()));
+// The shortcut, while it belongs to Kite everywhere.
+await listen("copy-code", () => void attempt(async () => codes.copyNewest()));
 await listen("mail-changed", () => {
   void refresh(true, true);
   void loadAccounts();

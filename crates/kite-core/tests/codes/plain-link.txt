@@ -1,0 +1,8 @@
+From: no-reply@app.test
+Subject: Confirm your email address
+Find: confirmation link "Confirm your email address" to app.test, 1440 minutes
+
+Welcome! Open this link to confirm your email:
+https://app.test/confirm/9f8e7d6c5b4a39281706
+
+It expires in 24 hours.

@@ -1,0 +1,5 @@
+From: feedback@slack.test
+Subject: Slack confirmation code: XQZ-7HJ
+Find: code XQZ-7HJ
+
+<h1>Confirm your email address</h1><p>Your confirmation code is below — enter it in your open browser window.</p><div>XQZ-7HJ</div>

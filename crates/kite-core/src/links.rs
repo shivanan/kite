@@ -76,7 +76,7 @@ fn written_out(html: &str) -> impl Iterator<Item = String> + '_ {
 }
 
 /// The address and the inside of every `<a href>`.
-fn anchors(html: &str) -> impl Iterator<Item = (&str, &str)> {
+pub(crate) fn anchors(html: &str) -> impl Iterator<Item = (&str, &str)> {
     let lower = html.to_ascii_lowercase();
     let mut at = 0;
     std::iter::from_fn(move || loop {
@@ -109,12 +109,12 @@ fn recognise(address: &str, text: &str, known: Known) -> Option<Link> {
     Some(link)
 }
 
-fn secure(address: &str) -> Option<Url> {
+pub(crate) fn secure(address: &str) -> Option<Url> {
     Url::parse(address.trim()).ok().filter(|u| u.scheme() == "https")
 }
 
 /// What Outlook's Safe Links and Google's redirects lead to.
-fn wrapped(url: &Url) -> Option<Url> {
+pub(crate) fn wrapped(url: &Url) -> Option<Url> {
     let host = url.host_str()?;
     let name = if host.ends_with(".safelinks.protection.outlook.com") {
         "url"

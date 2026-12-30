@@ -94,7 +94,7 @@ pub fn start(handle: AppHandle) {
 }
 
 /// Tests must not put anything on your screen.
-fn tested() -> bool {
+pub fn tested() -> bool {
     cfg!(debug_assertions) && std::env::var_os("KITE_SELFTEST").is_some()
 }
 

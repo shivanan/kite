@@ -1,0 +1,5 @@
+From: service@bank.test
+Subject: Ihr Code
+Find: code 663920
+
+<p>Ihr Bestätigungscode lautet: 663920</p>

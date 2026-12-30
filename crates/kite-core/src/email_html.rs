@@ -4,6 +4,7 @@
 //! and the frame's sandbox (no scripts, no access to Kite).
 
 use crate::attachments::Listed;
+use crate::codes::{self, Found, What};
 use crate::gmail::Message;
 use crate::mail::{addresses, html_to_text, File, Mail};
 use crate::store::StoredMail;
@@ -25,6 +26,8 @@ pub struct View<'a> {
     /// A paperclip, as a `data:` address.
     pub clip: &'a str,
     pub now: i64,
+    /// The code or link in one of the emails, by position.
+    pub code: Option<&'a (usize, Found)>,
 }
 
 /// The app answers these addresses, so a conversation can show before its images arrive.
@@ -185,6 +188,13 @@ fn card(i: usize, m: &StoredMail, view: &View, images: &[(String, String)]) -> S
         f.size.map(size).unwrap_or_default())).collect();
     let pills = if pills.is_empty() { pills } else { format!("<div class=\"k-card-files\">{pills}</div>") };
     let count = if files.is_empty() { String::new() } else { format!("<span class=\"k-card-att\"><i class=\"kite-clip\"></i>{}</span>", files.len()) };
+    let mut shown = body(i, mail, images, true).0;
+    if let Some((_, found)) = view.code.filter(|(at, _)| *at == i) {
+        if let What::Code { written, .. } = &found.what {
+            shown = codes::highlight(&shown, written);
+        }
+        shown = format!("{}<details class=\"kite-original\" open><summary>Original email</summary>{shown}</details>", code_panel(found, view.actions));
+    }
     format!(
         "<details class=\"k-card\" open><summary class=\"k-card-head\"><span class=\"k-avatar k-tone-{}\" aria-hidden=\"true\">{}</span>\
          <a class=\"k-card-who\" target=\"_top\" draggable=\"false\" href=\"{}details/{i}\" title=\"Show or hide details\"><b title=\"{}\">{}</b><span class=\"k-card-to\">to {}</span></a>\
@@ -192,7 +202,46 @@ fn card(i: usize, m: &StoredMail, view: &View, images: &[(String, String)]) -> S
          <dl class=\"kite-head\">{}</dl><div class=\"k-card-body\">{}</div>{pills}</details>",
         people::sender_tone(mail, view.me), text(&people::initials(&mail.from_name)), view.actions, text(&mail.from_addr), text(&mail.from_name),
         text(&people::recipients(&mail.to, view.me)), text(&mail.snippet), dates::full(mail.date), dates::day_and_time(mail.date, view.now),
-        details(mail, None), body(i, mail, images, true).0)
+        details(mail, None), shown)
+}
+
+/// The code or link in an email, ready to use. Kite fills in how long it still works.
+fn code_panel(found: &Found, actions: &str) -> String {
+    let button = |action: &str, class: &str, name: &str| format!("<a class=\"{class}\" target=\"_top\" draggable=\"false\" href=\"{actions}code/{action}\">{name}</a>");
+    let mut label = found.name.to_string();
+    label[..1].make_ascii_uppercase();
+    let (main, buttons, check) = match &found.what {
+        What::Code { value, .. } => {
+            let spoken = value.chars().map(String::from).collect::<Vec<_>>().join(" ");
+            let cells: String = parts(value).iter().map(|part| format!("<span>{}</span>", part.chars().map(|c| format!("<b>{c}</b>")).collect::<String>())).collect();
+            let keys = "<span class=\"kite-keys\"><kbd>⇧</kbd><kbd>⌘</kbd><kbd>C</kbd></span>";
+            (format!("<div class=\"kite-digits\" role=\"img\" aria-label=\"Code {spoken}\">{cells}</div>"),
+                button("copy", "kite-do", &format!("<span class=\"kite-copy\">Copy code</span>{keys}")), String::new())
+        }
+        What::Link { title, site, own, .. } => {
+            let check = if *own { format!("<span class=\"kite-good\">✓ Opens {}, which matches the sender</span>", text(site)) } else { format!("<span class=\"kite-bad\">Opens {}, which isn't the sender's own site</span>", text(site)) };
+            (format!("<div class=\"kite-link-title\">{}</div>", text(title)), button("open", "kite-do", "Open link") + &button("copy", "kite-quiet", "<span class=\"kite-copy\">Copy link</span>"), check)
+        }
+    };
+    let sender = match found.verified.as_deref() {
+        Some("") => "<span class=\"kite-bad\">Gmail couldn't confirm who sent this</span>".into(),
+        Some(domain) => format!("<span class=\"kite-good\">✓ Verified sender: {}</span>", text(domain)),
+        None => String::new(),
+    };
+    let origin = if found.origin.is_empty() { String::new() } else { format!("<span>Requested from {}</span>", text(&found.origin)) };
+    format!(
+        "<section class=\"kite-code-panel\" aria-label=\"{label}\"><div class=\"kite-code-top\"><span>{label}</span><span class=\"kite-left\"></span></div>{main}\
+         <div class=\"kite-code-do\">{buttons}{}<span class=\"kite-code-note\"></span></div><div class=\"kite-code-about\">{check}{sender}{origin}{}</div></section>",
+        button("done", "kite-quiet", "Done, archive it"), button("help", "kite-bad", "Didn't request this?"))
+}
+
+/// A code in the groups that are easy to read: `482 913`.
+fn parts(code: &str) -> Vec<&str> {
+    match code.split_once('-') {
+        Some((a, b)) => vec![a, b],
+        None if matches!(code.len(), 6 | 8) => vec![&code[..code.len() / 2], &code[code.len() / 2..]],
+        None => vec![code],
+    }
 }
 
 /// Who an email is from and to, when, and its subject. Kite stores To and Cc together; Gmail's `headers` tell them apart.

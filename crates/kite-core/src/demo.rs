@@ -88,7 +88,7 @@ fn mail(i: usize, me: &str) -> Mail {
              <img src=\"https://images.example/{i}.png\" alt=\"\">{logo}")),
         text,
         files,
-        automatic: false,
+        ..Mail::default()
     }
 }
 
@@ -184,6 +184,23 @@ pub fn showcase(store: &Store, now: i64) -> Result<()> {
     }
     let account = store.accounts()?[0].id;
     store.save(account, &mails)
+}
+
+/// A code and a sign-in link that have just arrived.
+pub fn codes(store: &Store, now: i64) -> Result<()> {
+    let mail = |id: &str, minutes: i64, name: &str, addr: &str, subject: &str, html: &str| Mail {
+        gmail_id: id.into(), thread_id: id.into(), date: now - minutes * 60_000, labels: ["INBOX", "UNREAD", "IMPORTANT"].map(String::from).to_vec(),
+        from_name: name.into(), from_addr: addr.into(), to: "you@home.example".into(), subject: subject.into(),
+        snippet: crate::mail::html_to_text(html).chars().take(120).collect(), text: crate::mail::html_to_text(html), html: Some(html.into()),
+        verified: addr.split_once('@').map(|(_, domain)| domain.into()), ..Mail::default()
+    };
+    let account = store.accounts()?[0].id;
+    store.save(account, &[
+        mail("code", 3, "GitHub", "noreply@github.com", "[GitHub] Please verify your device", "<p>Hey Alex!</p><p>A sign in attempt requires further verification because we did not recognize your device. To complete the sign in, enter the verification code on the unrecognized device.</p>\
+            <p>Device: Chrome on macOS<br>Location: Colombo<br>Verification code: 482913</p><p>The code expires in 10 minutes. If you did not attempt to sign in to your account, your password may be compromised.</p><p>Thanks,<br>The GitHub Team</p>"),
+        mail("login-link", 4, "Notion", "notify@notion.so", "Your Notion login link", "<p><a href=\"https://www.notion.so/loginwithemail?state=a81b2c3d4e5f60718293\">Log in to Notion</a></p>\
+            <p>This link expires in 20 minutes. If you didn't try to log in, you can safely ignore this email.</p>"),
+    ])
 }
 
 /// A conversation with an invitation, meetings and shared files.

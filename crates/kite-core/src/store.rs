@@ -113,7 +113,7 @@ CREATE INDEX unshown ON messages(id) WHERE shown IS NULL;
 ALTER TABLE threads ADD COLUMN shown TEXT NOT NULL DEFAULT '[0,[]]';
 PRAGMA user_version = 7;
 ";
-const UPGRADES: [&str; 13] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, crate::agenda::SCHEMA, crate::event_changes::SCHEMA, crate::invitations::SCHEMA, crate::reminders::SCHEMA, crate::event_emails::SCHEMA, crate::marks::SCHEMA];
+const UPGRADES: [&str; 14] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, crate::agenda::SCHEMA, crate::event_changes::SCHEMA, crate::invitations::SCHEMA, crate::reminders::SCHEMA, crate::event_emails::SCHEMA, crate::marks::SCHEMA, crate::codes::SCHEMA];
 
 /// Sync stops when less than this is free, in bytes, so the Mac itself doesn't run out.
 const KEEP_FREE: u64 = 1_000_000_000;
@@ -738,7 +738,7 @@ impl Store {
         };
         let mut messages: Vec<StoredMail> = db
             .prepare_cached(
-                "SELECT m.id, m.gmail_id, m.date, m.from_name, m.from_addr, m.recipients, m.subject, m.snippet, b.html, b.text
+                "SELECT m.id, m.gmail_id, m.date, m.from_name, m.from_addr, m.recipients, m.subject, m.snippet, b.html, b.text, m.verified
                  FROM messages m JOIN bodies b ON b.message_id=m.id WHERE m.account_id=? AND m.thread_id=? ORDER BY m.id")?
             .query_map(params![account_id, gmail_id], |r| {
                 Ok(StoredMail {
@@ -756,6 +756,7 @@ impl Store {
                         snippet: r.get(7)?,
                         html: r.get(8)?,
                         text: r.get(9)?,
+                        verified: r.get(10)?,
                         ..Mail::default()
                     },
                 })
@@ -1054,10 +1055,10 @@ fn insert(tx: &Transaction, account: i64, mail: &Mail) -> Result<i64> {
         ids.push(tx.last_insert_rowid());
     }
     let (files, links, shown) = shown(mail, &ids)?;
-    tx.prepare_cached("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![
+    tx.prepare_cached("INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?.execute(params![
         id, account, mail.gmail_id, mail.thread_id, mail.date, mail.from_name, mail.from_addr, mail.to, mail.subject, mail.snippet,
         mail.headers.reply_to, mail.headers.message_id, mail.headers.references, mail.headers.unsubscribe, mail.headers.one_click,
-        files, links, shown
+        files, links, shown, mail.verified
     ])?;
     tx.prepare_cached("INSERT INTO bodies VALUES(?,?,?)")?.execute(params![id, mail.html, mail.text])?;
     tx.prepare_cached("INSERT INTO search(rowid, subject, sender, recipients, body) VALUES(?,?,?,?,?)")?.execute(params![

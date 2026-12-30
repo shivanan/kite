@@ -1,0 +1,5 @@
+From: hello@app.test
+Subject: Sign in to App
+Find: code 482913, 10 minutes
+
+<h1>Your sign-in code</h1><p style="letter-spacing:4px">482&nbsp;913</p><p>This code is valid for the next 10 minutes.</p>

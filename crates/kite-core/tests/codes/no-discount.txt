@@ -1,0 +1,5 @@
+From: deals@shop.test
+Subject: Your code for 20% off
+Find: nothing
+
+<p>Use code <b>SAVE20</b> at checkout for 20% off. Ends 2026.</p><p>SAVE20</p>

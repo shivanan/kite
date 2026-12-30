@@ -1,0 +1,5 @@
+From: no-reply@accounts.google.com
+Subject: Google Verification Code
+Find: code 730194
+
+<html><body><p>Dear Google User,</p><p>We received a request to access your Google Account <a>sam@x.test</a> through your email address. Your Google verification code is:</p><div style="text-align:center"><strong>730194</strong></div><p>If you did not request this code, it is possible that someone else is trying to access the Google Account.</p><p>© 2026 Google LLC, 1600 Amphitheatre Parkway, Mountain View, CA 94043, USA</p></body></html>

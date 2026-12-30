@@ -1,0 +1,5 @@
+From: no-reply@accounts.test
+Subject: Security alert: new sign-in on Mac
+Find: nothing
+
+<p>We noticed a new sign-in to your account. If this wasn't you, reset your password.</p><a href="https://accounts.test/reset?t=9f8e7d6c5b4a39281706">Reset password</a>

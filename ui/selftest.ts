@@ -1361,6 +1361,46 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   note("link", linked);
   results.push(["Kite is still here after a link click", location.protocol === "tauri:" && document.contains(reader)]);
 
+  // One-time codes and sign-in links
+  await type("u", 32);
+  await type("g", 5);
+  await type("i", 34);
+  await wait(500);
+  const tray = $("codes");
+  const none = tray.hidden;
+  await invoke("selftest_code");
+  for (let i = 0; i < 50 && tray.hidden; i++) await wait(100);
+  const cards = () => [...tray.querySelectorAll<HTMLElement>(".code-card")];
+  check("a new code and sign-in link show above the inbox", none && cards().length === 2 && /GitHub.*verification code.*expires in [67]:\d\d.*482 913/s.test(cards()[0].textContent!) && !!cards()[1].textContent?.includes("✓ Opens notion.so"), tray.textContent ?? "");
+  check("their rows say it in short", !!$("rows").textContent?.includes("Code 482 913 · expires in 10 minutes") && !!$("rows").textContent?.includes("Sign-in link · expires in 20 minutes"));
+  if (wanted) await picture("codes");
+  await type("C", 8, "cmd shift");
+  await wait(300);
+  check("Cmd+Shift+C copies the newest code", (await invoke("selftest_clipboard")) === "482913", await invoke("selftest_clipboard"));
+  check("which stays if you copied something else since", (await invoke("selftest_clipboard", { other: true })) === "482913");
+  check("and is cleared when its time is up", (await invoke("selftest_clipboard", { other: false })) === "");
+  await invoke("selftest_hud");
+  tray.querySelector<HTMLElement>(".code-value")!.click();
+  await wait(900);
+  const panel = () => reader.contentDocument?.querySelector<HTMLElement>(".kite-code-panel");
+  const mark = reader.contentDocument?.querySelector("mark.kite-code")?.textContent;
+  check("the email starts with its code", !!panel() && [...panel()!.querySelectorAll(".kite-digits b")].map((b) => b.textContent).join("") === "482913" && mark === "482913"
+    && ["Expires in ", "Verified sender: github.com", "Requested from Chrome on macOS · Colombo"].every((w) => panel()!.textContent!.includes(w)), panel()?.textContent ?? "");
+  if (wanted) await picture("code-email");
+  const tap = async (name: string) => {
+    const box = panel()!.querySelector(`a[href$="code/${name}"]`)!.getBoundingClientRect();
+    const frame = reader.getBoundingClientRect();
+    await inFront();
+    await invoke("selftest_click", { x: frame.left + box.left + 20, y: frame.top + box.top + box.height / 2 });
+    await wait(700);
+  };
+  await tap("copy");
+  check("its button copies the code", (await invoke("selftest_clipboard")) === "482913" && /Clipboard clears in \d\d s/.test(panel()!.textContent!), panel()!.textContent ?? "");
+  await tap("done");
+  await type("u", 32);
+  await wait(300);
+  check("Done archives it, and its card goes", cards().length === 1 && !tray.textContent?.includes("GitHub"), tray.textContent ?? "");
+
   // Without an account, as on a new Mac. Sample mode never signs in for real.
   for (const { id } of (await invoke<{ accounts: { id: number }[] }>("accounts")).accounts) await invoke("remove_account", { id });
   const welcome = $("welcome");

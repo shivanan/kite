@@ -1,0 +1,5 @@
+From: no-reply@shop.test
+Subject: Confirm your order
+Find: code 553201, 15 minutes
+
+<p>Order number: 88120045</p><p>To confirm, enter the code 553201 within 15 minutes.</p><p>Total: $1200</p>

@@ -401,6 +401,29 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 #splits button[aria-selected="true"] .k-side-count { color: var(--accent); }
 
 #list { flex: 1 1 0; min-height: 0; overflow: auto; outline: none; }
+/* One-time codes and sign-in links that have just arrived. */
+#codes { padding: var(--space-5) calc(var(--space-6) + var(--space-3)) var(--space-2); }
+.codes-head { display: flex; align-items: center; justify-content: space-between; min-height: 18px; margin-bottom: var(--space-2); font: var(--type-meta); font-weight: 600; color: var(--ink-faint); }
+.codes-hint { font-weight: 400; color: var(--ink-muted); }
+.codes-cards { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.code-card { flex: 1 1 360px; min-width: 0; max-width: 640px; box-sizing: border-box; padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--surface-sunken); transition: opacity 400ms ease-out; }
+.code-card.is-over { opacity: 0; }
+.code-head { display: flex; align-items: center; gap: var(--space-2); font: var(--type-snippet); color: var(--ink-muted); }
+.code-head .k-avatar { width: 20px; height: 20px; font-size: 9px; }
+.code-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--ink); }
+.code-name { flex: none; }
+.code-left { flex: none; margin-left: auto; font: var(--type-meta); font-variant-numeric: tabular-nums; }
+.code-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); min-height: 36px; margin-top: 6px; }
+.code-main button { cursor: default; }
+.code-value, .code-title { border: 0; padding: 0; background: transparent; color: var(--ink); text-align: left; border-radius: var(--radius-xs); }
+.code-value { font: 600 28px/36px var(--font-mono); letter-spacing: .12em; white-space: nowrap; }
+.code-link { display: flex; flex-direction: column; flex: 1 1 150px; min-width: 0; font: var(--type-meta); }
+.code-title { font: var(--type-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.code-good { color: var(--label-mint-ink); }
+.code-bad { color: var(--danger); font-weight: 600; }
+.code-buttons { display: flex; gap: var(--space-1); }
+.code-buttons .k-btn-ghost:hover { background: var(--line); }
+@media (prefers-reduced-motion: reduce) { .code-card { transition: none; } }
 #rows { margin: 0; padding: 0 0 var(--space-8); list-style: none; }
 .k-day { position: sticky; top: 0; z-index: 2; padding: var(--space-5) calc(var(--space-6) + var(--space-3)) var(--space-2); background: var(--surface); font: var(--type-meta); font-weight: 600; color: var(--ink-faint); }
 /* 56pt rather than the token's 52: the handoff asks for more room now that nothing separates the rows. */

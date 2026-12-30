@@ -1,0 +1,5 @@
+From: team@bank.test
+Subject: Your one-time passcode
+Find: code 904417, 5 minutes
+
+<style>.d{color:#112233}</style><table><tr><td>Use this code to log in</td></tr><tr><td>9</td><td>0</td><td>4</td><td>4</td><td>1</td><td>7</td></tr><tr><td>It expires in five minutes. Call us on +65 6123 4567.</td></tr></table>

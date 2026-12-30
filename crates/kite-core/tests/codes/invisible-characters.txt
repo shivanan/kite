@@ -1,0 +1,5 @@
+From: x@app.test
+Subject: Verify it is you
+Find: code 118240
+
+<div>&#847;&zwnj;&#8203;</div><p>Verification code</p><p>118&#8203;240</p>

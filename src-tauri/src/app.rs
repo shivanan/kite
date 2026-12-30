@@ -58,6 +58,7 @@ pub struct App {
     stop_signing_in: Notify,
     /// The address of that sign-in.
     signing_in: Mutex<Option<String>>,
+    pub codes: crate::codes::Codes,
 }
 
 struct RunningCalendar {
@@ -102,6 +103,7 @@ impl App {
             symbols: HashMap::new(),
             stop_signing_in: Notify::new(),
             signing_in: Mutex::default(),
+            codes: crate::codes::Codes::default(),
         }
     }
 
@@ -500,6 +502,8 @@ pub struct ThreadView {
     /// Oldest first, as are the meetings.
     files: Vec<FileView>,
     meetings: Vec<FileView>,
+    /// The code or link in it.
+    code: Option<crate::codes::Card>,
 }
 
 /// One stop in the message strip.
@@ -556,8 +560,9 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
     let blocked = blocked_senders(&app, &thread)?.len();
     let subject = thread.messages.first().map(|m| m.mail.subject.clone()).unwrap_or_default();
     let (files, now) = (attachments::list(&thread.messages), now());
+    let code = kite_core::codes::in_thread(&thread.messages);
     let view = View {
-        me: &me, files: &files, show_images: blocked == 0, now,
+        me: &me, files: &files, show_images: blocked == 0, now, code: code.as_ref(),
         actions: &app.actions, clip: app.symbols.get("clip").map_or("", String::as_str),
     };
     let html = thread_page(&thread.messages, &view);
@@ -571,6 +576,7 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
         unread: m.unread,
     }).collect();
     let counts = counts(&thread.messages, &files);
+    let code = code.map(|(i, found)| crate::codes::Card::new(id, thread.messages[i].id, thread.account_id, &thread.messages[i].mail, found));
     let sent = |file: Listed| {
         let mail = &thread.messages[file.message].mail;
         FileView {
@@ -584,7 +590,7 @@ pub fn thread(app: State<App>, id: i64) -> Answer<ThreadView> {
     };
     let files = files.into_iter().map(sent).collect();
     let meetings = attachments::list_meetings(&thread.messages).into_iter().map(sent).collect();
-    Ok(ThreadView { html, subject, account, account_tone: people::account_tone(at), counts, blocked, messages, files, meetings })
+    Ok(ThreadView { html, subject, account, account_tone: people::account_tone(at), counts, blocked, messages, files, meetings, code })
 }
 
 /// What a calendar file says. `None` if it has no event Kite can read.

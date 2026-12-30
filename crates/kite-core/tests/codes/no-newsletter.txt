@@ -1,0 +1,5 @@
+From: news@blog.test
+Subject: What we shipped in 2026
+Find: nothing
+
+<p>We added one-time passcodes to every plan.</p><p>Over 250000 people use them. Log in to try it.</p><a href="https://blog.test/login">Log in</a>

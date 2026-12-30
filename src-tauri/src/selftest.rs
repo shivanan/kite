@@ -201,6 +201,34 @@ pub fn selftest_showcase(app: tauri::State<crate::app::App>) -> Vec<i64> {
     store.thread_rows(1, &["showcase".into(), "long".into(), "visit".into()]).unwrap().iter().map(|t| t.id).collect()
 }
 
+/// Two emails arrive, one with a code and one with a sign-in link.
+#[tauri::command]
+pub fn selftest_code(app: AppHandle) {
+    assert!(enabled());
+    kite_core::demo::codes(&app.state::<crate::app::App>().store, crate::act::now()).unwrap();
+    tauri::Emitter::emit(&app, "mail-changed", ()).unwrap();
+}
+
+/// What is on the test's own clipboard, and once more after its time is up.
+#[tauri::command]
+pub fn selftest_clipboard(other: Option<bool>) -> String {
+    assert!(enabled());
+    match other {
+        Some(other) => crate::codes::clipboard::time_is_up(other),
+        None => crate::codes::clipboard::read(),
+    }
+}
+
+/// Shows the message over other apps, unseen like everything here.
+#[tauri::command]
+pub fn selftest_hud(app: AppHandle) {
+    assert!(enabled());
+    crate::hud::show(&app, "Copied the code from GitHub", "The clipboard clears in 90 seconds");
+    if let Some(folder) = std::env::var_os("KITE_PICTURES") {
+        crate::hud::picture(&app, std::path::Path::new(&folder).join("hud.png"));
+    }
+}
+
 /// Makes the accounts look as if they were still downloading, stuck, or done.
 #[tauri::command]
 pub fn selftest_status(app: AppHandle, state: String) {

@@ -17,6 +17,7 @@ pub mod event_sender;
 pub mod gmail;
 pub mod google;
 pub mod google_calendar;
+pub mod codes;
 pub mod invitations;
 pub mod keychain;
 pub mod links;

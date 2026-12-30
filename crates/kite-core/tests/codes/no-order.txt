@@ -1,0 +1,5 @@
+From: no-reply@shop.test
+Subject: Your order 88120045 has shipped
+Find: nothing
+
+<p>Order #88120045</p><p>Tracking number 55120098</p><p>Sign in to see your order: <a href="https://shop.test/o/88120045">View order</a></p><p>Singapore 048623</p>

@@ -1,0 +1,5 @@
+From: fly@air.test
+Subject: Your booking is confirmed
+Find: nothing
+
+<p>Confirmation code: HMAB12</p><p>Thank you for your booking. Flight 4471 on 30 December 2026.</p><p>Your booking reference is above.</p>
