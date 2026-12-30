@@ -45,6 +45,7 @@ pub enum Status {
 
 pub enum Event {
     Status(Status),
+    /// Something may also wait to go to Gmail.
     MailChanged,
     /// This many conversations came back to the inbox.
     Returned(usize),
@@ -122,10 +123,29 @@ impl Syncer {
         control.poll_every().min(due.map_or(Duration::MAX, |ms| Duration::from_millis(ms as u64)))
     }
 
-    fn run_timers(&self, report: &impl Fn(Event)) -> Result<()> {
+    async fn run_timers(&self, report: &impl Fn(Event)) -> Result<()> {
+        if self.store.any_lost(self.account)? {
+            self.read_labels(&self.gmail.in_background()).await?;
+            self.store.look_at_lost_again(self.account)?;
+        }
+        if self.store.share_timers(self.account, now())? {
+            report(Event::MailChanged);
+        }
         let count = self.store.run_timers(self.account, now())?;
         if count > 0 {
             report(Event::Returned(count));
+        }
+        Ok(())
+    }
+
+    /// Deletes Kite's labels for times long past. One that Gmail won't delete can stay.
+    pub async fn tidy_marks(&self) -> Result<()> {
+        for label in self.store.old_marks(self.account, now())? {
+            match self.gmail.in_background().delete_label(&label).await {
+                Ok(()) | Err(Error::NotFound) => self.store.forget_mark(self.account, &label)?,
+                Err(Error::Api { status: 400..=499, .. }) => {}
+                Err(e) => return Err(e),
+            }
         }
         Ok(())
     }
@@ -136,16 +156,17 @@ impl Syncer {
             if self.catch_up().await? {
                 report(Event::MailChanged);
             }
-            self.run_timers(report)?;
+            self.run_timers(report).await?;
             let next_poll = Instant::now() + control.poll_every();
             loop {
                 let more = self.download().await?;
                 let queue = self.store.queue(self.account)?;
                 if !more {
+                    self.tidy_marks().await?;
                     return Ok(queue);
                 }
                 report(Event::MailChanged);
-                self.run_timers(report)?;
+                self.run_timers(report).await?;
                 report(Event::Status(Status::Downloading { waiting: queue.waiting }));
                 if Instant::now() >= next_poll {
                     break;

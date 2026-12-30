@@ -113,7 +113,7 @@ CREATE INDEX unshown ON messages(id) WHERE shown IS NULL;
 ALTER TABLE threads ADD COLUMN shown TEXT NOT NULL DEFAULT '[0,[]]';
 PRAGMA user_version = 7;
 ";
-const UPGRADES: [&str; 12] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, crate::agenda::SCHEMA, crate::event_changes::SCHEMA, crate::invitations::SCHEMA, crate::reminders::SCHEMA, crate::event_emails::SCHEMA];
+const UPGRADES: [&str; 13] = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, crate::agenda::SCHEMA, crate::event_changes::SCHEMA, crate::invitations::SCHEMA, crate::reminders::SCHEMA, crate::event_emails::SCHEMA, crate::marks::SCHEMA];
 
 /// Sync stops when less than this is free, in bytes, so the Mac itself doesn't run out.
 const KEEP_FREE: u64 = 1_000_000_000;
@@ -372,7 +372,7 @@ impl Store {
     pub fn labels(&self, account: i64) -> Result<Vec<(String, String)>> {
         let db = self.read();
         let mut query = db.prepare_cached(&format!(
-            "SELECT id, name FROM labels WHERE account_id=? AND kind='user' AND name NOT IN ('{MUTED}','{SNOOZED}') ORDER BY name COLLATE NOCASE"))?;
+            "SELECT id, name FROM labels WHERE account_id=? AND kind='user' AND name NOT IN ('{MUTED}','{SNOOZED}') AND name NOT LIKE 'Kite/Snoozed/%' AND name NOT LIKE 'Kite/Reminder/%' ORDER BY name COLLATE NOCASE"))?;
         let rows = query.query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -383,18 +383,18 @@ impl Store {
                 .prepare("SELECT id, tone FROM labels WHERE account_id=?")?
                 .query_map([account], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
-            tx.execute("DELETE FROM labels WHERE account_id=?", [account])?;
+            tx.execute("DELETE FROM labels WHERE account_id=? AND id NOT LIKE 'new:%'", [account])?;
             for l in labels {
                 tx.execute("INSERT INTO labels(account_id, id, name, kind, tone) VALUES(?,?,?,?,?)", params![account, l.id, l.name, l.kind, tones.get(&l.id)])?;
             }
-            Ok(())
+            crate::marks::use_made(tx, account)
         })
     }
 
     /// Your labels whose colour Gmail hasn't been asked about.
     pub fn labels_without_tone(&self, account: i64) -> Result<Vec<String>> {
         let db = self.read();
-        let mut query = db.prepare_cached("SELECT id FROM labels WHERE account_id=? AND kind='user' AND tone IS NULL")?;
+        let mut query = db.prepare_cached("SELECT id FROM labels WHERE account_id=? AND kind='user' AND tone IS NULL AND name NOT LIKE 'Kite/Snoozed/%' AND name NOT LIKE 'Kite/Reminder/%'")?;
         let rows = query.query_map([account], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -696,7 +696,7 @@ impl Store {
     pub fn add_label(&self, account: i64, label: &Label) -> Result<()> {
         self.write(|tx| {
             tx.execute("INSERT OR REPLACE INTO labels(account_id, id, name, kind) VALUES(?,?,?,'user')", params![account, label.id, label.name])?;
-            Ok(())
+            crate::marks::use_made(tx, account)
         })
     }
 
@@ -904,7 +904,7 @@ pub(crate) const ROW: &str = "t.id, t.account_id, t.senders, t.subject, t.snippe
     t.files,
     (SELECT json_group_array(json_array(n.id, n.name, coalesce(n.tone,'lilac')) ORDER BY n.name COLLATE NOCASE) FROM thread_labels s
        JOIN labels n ON n.account_id=t.account_id AND n.id=s.label
-       WHERE s.thread_id=t.id AND n.kind='user' AND n.name NOT IN ('Kite/Muted','Kite/Snoozed')),
+       WHERE s.thread_id=t.id AND n.kind='user' AND n.name NOT IN ('Kite/Muted','Kite/Snoozed') AND n.name NOT LIKE 'Kite/Snoozed/%' AND n.name NOT LIKE 'Kite/Reminder/%'),
     t.shown";
 
 pub(crate) fn thread_row(r: &rusqlite::Row) -> rusqlite::Result<ThreadRow> {
@@ -1121,13 +1121,14 @@ fn count_files(tx: &Transaction, messages: &[i64]) -> Result<()> {
 pub(crate) fn refresh_threads(tx: &Transaction, account: i64, threads: HashSet<String>) -> Result<()> {
     let me: String = tx.prepare_cached("SELECT email FROM accounts WHERE id=?")?.query_row([account], |r| r.get(0))?;
     let rules = crate::splits::rules(tx)?;
+    let marks = crate::marks::all(tx, account)?;
     for thread in threads {
-        refresh_thread(tx, account, &me, &rules, &thread)?;
+        refresh_thread(tx, account, &me, &rules, &marks, &thread)?;
     }
     Ok(())
 }
 
-fn refresh_thread(tx: &Transaction, account: i64, me: &str, rules: &[crate::splits::Rule], gmail_id: &str) -> Result<()> {
+fn refresh_thread(tx: &Transaction, account: i64, me: &str, rules: &[crate::splits::Rule], marks: &HashMap<String, crate::marks::Mark>, gmail_id: &str) -> Result<()> {
     struct Part {
         id: i64,
         date: i64,
@@ -1209,6 +1210,7 @@ fn refresh_thread(tx: &Transaction, account: i64, me: &str, rules: &[crate::spli
     if !labels.contains("INBOX") {
         tx.prepare_cached("DELETE FROM timers WHERE account_id=? AND thread_id=? AND fired IS NOT NULL")?.execute(timers)?;
     }
+    crate::marks::follow(tx, account, gmail_id, &labels, marks)?;
     let returned: Option<i64> =
         tx.prepare_cached("SELECT max(fired) FROM timers WHERE account_id=? AND thread_id=?")?.query_row(timers, |r| r.get(0))?;
     for label in labels {

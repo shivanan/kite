@@ -87,9 +87,10 @@ async fn undoing_a_snooze_restores_everything_even_an_earlier_time() {
     let w = ready().await;
     let before = w.gmail().messages.clone();
     let (edits, timers) = w.store.snooze(&[w.target("first")], DUE, "user").unwrap();
-    let (more, later) = w.store.snooze(&[w.target("first")], DUE + 5, "user").unwrap();
-    assert!(more.is_empty());
-    assert_eq!(w.store.next_timer(w.account).unwrap(), Some(DUE + 5));
+    let later_still = DUE + 5 * 60_000 + 5;
+    let (more, later) = w.store.snooze(&[w.target("first")], later_still, "user").unwrap();
+    assert_eq!(w.store.next_timer(w.account).unwrap(), Some(later_still));
+    w.store.undo(&more).unwrap();
     w.store.undo_timers(&later).unwrap();
     assert_eq!(w.store.next_timer(w.account).unwrap(), Some(DUE));
     w.store.undo(&edits).unwrap();

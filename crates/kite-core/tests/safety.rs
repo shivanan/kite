@@ -41,7 +41,7 @@ fn damage(folder: &Path) {
 async fn an_old_backup_brings_back_your_work_and_sends_nothing() {
     let w = synced(inbox).await;
     let long_ago = 1_000;
-    w.store.snooze(&[w.target("first")], i64::MAX / 2, "user").unwrap();
+    w.store.snooze(&[w.target("first")], 4_000_000_000_000, "user").unwrap();
     w.flush().await;
     w.store.save_snippet(None, "Hi", "Hello {name}").unwrap();
     w.store.add_split("Boss", "from:boss").unwrap();

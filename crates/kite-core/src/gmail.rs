@@ -323,7 +323,21 @@ impl Gmail {
     }
 
     pub async fn create_label(&self, name: &str) -> Result<Label> {
-        self.call(cost::LABEL_CREATE, self.http.post(self.url("labels")).json(&json!({ "name": name }))).await
+        self.make_label(json!({ "name": name })).await
+    }
+
+    /// One that Gmail's own list of labels and its emails don't show.
+    pub async fn create_hidden_label(&self, name: &str) -> Result<Label> {
+        self.make_label(json!({ "name": name, "labelListVisibility": "labelHide", "messageListVisibility": "hide" })).await
+    }
+
+    async fn make_label(&self, label: serde_json::Value) -> Result<Label> {
+        self.call(cost::LABEL_CREATE, self.http.post(self.url("labels")).json(&label)).await
+    }
+
+    /// Takes it off every message as well.
+    pub async fn delete_label(&self, id: &str) -> Result<()> {
+        self.request(cost::LABEL_CREATE, self.http.delete(self.url(&format!("labels/{id}")))).await.map(drop)
     }
 
     pub async fn aliases(&self) -> Result<Vec<Alias>> {

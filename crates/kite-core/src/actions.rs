@@ -242,7 +242,13 @@ pub(crate) fn parts(tx: &Transaction, target: &Target) -> Result<Option<(i64, Ve
 pub(crate) fn apply(tx: &Transaction, edits: &[Edit], requested_by: Option<&str>) -> Result<()> {
     let mut touched: HashMap<i64, Vec<String>> = HashMap::new();
     let mut queued = vec![];
-    for edit in edits {
+    let mut current = edits.to_vec();
+    for edit in &mut current {
+        for label in edit.add.iter_mut().chain(&mut edit.remove) {
+            *label = crate::marks::current(tx, edit.account, label)?;
+        }
+    }
+    for edit in &current {
         if let Some(by) = requested_by {
             tx.prepare_cached("INSERT INTO changes(account_id, ids, add_labels, remove_labels, requested_by) VALUES(?,?,?,?,?)")?
                 .execute(params![edit.account, pack(&edit.ids), pack(&edit.add), pack(&edit.remove), by])?;

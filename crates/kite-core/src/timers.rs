@@ -5,18 +5,19 @@
 //!  reminder:  sent + timer --> someone answers: forgotten
 //!                          --> due: inbox
 //! ```
-//! The label lives in Gmail and the timer lives here. A label whose timer was lost returns to the
-//! inbox at once; a timer whose label was removed does nothing. So neither can lose an email.
+//! The timers live here, and `marks.rs` shares them with your other Macs. A label without a timer returns
+//! to the inbox at once; a timer whose label was removed does nothing. So neither can lose an email.
 
 use crate::actions::{apply, parts, Edit, Target};
 use crate::mail::Mail;
+use crate::marks;
 use crate::store::{label_id, labels_of, refresh_threads, thread_row, Store, ThreadRow, MAX_FAILURES, ROW, SNOOZED};
 use crate::{Error, Result};
 use rusqlite::{params, OptionalExtension, Transaction};
 use std::collections::HashSet;
 
-const SNOOZE: &str = "snooze";
-const REMINDER: &str = "reminder";
+pub(crate) const SNOOZE: &str = "snooze";
+pub(crate) const REMINDER: &str = "reminder";
 
 /// How a conversation's timer was before a change, for undo.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,32 +83,52 @@ fn wake_edits(tx: &Transaction, account: i64, thread: &str) -> Result<Option<Vec
     if !only_unlabel.is_empty() {
         edits.push(Edit { account, ids: only_unlabel, add: vec![], remove: list(&snoozed) });
     }
-    Ok((!edits.is_empty()).then_some(edits))
+    if edits.is_empty() {
+        return Ok(None);
+    }
+    edits.extend(unmark(tx, account, thread, SNOOZE)?);
+    Ok(Some(edits))
+}
+
+/// Tells the other Macs that this is over. It comes last, after what ended it.
+fn unmark(tx: &Transaction, account: i64, thread: &str, kind: &str) -> Result<Vec<Edit>> {
+    Ok(marks::set(tx, account, thread, kind, None)?.1)
+}
+
+/// Whether nobody else has written after this message.
+pub(crate) fn unanswered_since(tx: &Transaction, account: i64, thread: &str, message: i64) -> Result<bool> {
+    let mut query = tx.prepare_cached(
+        "SELECT 1 FROM messages m WHERE m.account_id=? AND m.thread_id=? AND m.id>?
+         AND NOT EXISTS(SELECT 1 FROM message_labels l WHERE l.message_id=m.id AND l.label IN ('SENT','DRAFT','SPAM','TRASH'))")?;
+    Ok(!query.exists(params![account, thread, message])?)
 }
 
 impl Store {
     /// Takes conversations out of the inbox until `due`. The label must already exist.
     pub fn snooze(&self, targets: &[Target], due: i64, requested_by: &str) -> Result<Changed> {
         self.write(|tx| {
-            let (mut edits, mut timers) = (vec![], vec![]);
+            let (mut times, mut edits, mut old, mut timers) = (vec![], vec![], vec![], vec![]);
             for target in targets {
                 let Some((account, thread)) = thread_of(tx, target.thread)? else { continue };
                 let Some((_, parts)) = parts(tx, target)? else { continue };
                 let label = label_id(tx, account, SNOOZED)?.ok_or(Error::NotFound)?;
-                if parts.is_empty() {
-                    continue;
-                }
+                let Some(last) = parts.last() else { continue };
+                let (time, before_that) = marks::set(tx, account, &thread, SNOOZE, Some((due, &last.gmail_id)))?;
+                times.extend(time);
+                old.extend(before_that);
                 let has = |l: &str| parts.iter().filter(|p| p.labels.contains(l)).map(|p| p.gmail_id.clone()).collect::<Vec<_>>();
                 let inbox = has("INBOX");
                 if !inbox.is_empty() {
                     edits.push(Edit { account, ids: inbox, add: list(&label), remove: list("INBOX") });
                 } else if has(&label).is_empty() {
-                    let last = parts.iter().rfind(|p| !p.labels.contains("SENT")).unwrap_or(&parts[parts.len() - 1]);
+                    let last = parts.iter().rfind(|p| !p.labels.contains("SENT")).unwrap_or(last);
                     edits.push(Edit { account, ids: vec![last.gmail_id.clone()], add: list(&label), remove: vec![] });
                 }
                 timers.push(before(tx, account, &thread, SNOOZE)?);
                 set(tx, account, &thread, SNOOZE, due, target.newest, None)?;
             }
+            // Another Mac may look between any two of these, see `marks.rs`.
+            let edits = [times, edits, old].concat();
             apply(tx, &edits, Some(requested_by))?;
             refresh_timed(tx, &timers)?;
             Ok((edits, timers))
@@ -124,6 +145,9 @@ impl Store {
                 for kind in [SNOOZE, REMINDER] {
                     let before = before(tx, account, &thread, kind)?;
                     if before.was.is_some_and(|(.., fired)| fired.is_none()) {
+                        if kind == REMINDER {
+                            edits.extend(unmark(tx, account, &thread, kind)?);
+                        }
                         timers.push(before);
                         forget(tx, account, &thread, kind)?;
                     }
@@ -167,10 +191,13 @@ impl Store {
             let mut count = 0;
             for (thread, kind) in due {
                 let edits = if kind == SNOOZE { wake_edits(tx, account, &thread)? } else { remind_edits(tx, account, &thread)? };
-                let Some(edits) = edits else {
+                let Some(mut edits) = edits else {
                     forget(tx, account, &thread, &kind)?;
                     continue;
                 };
+                if kind == REMINDER {
+                    edits.extend(unmark(tx, account, &thread, REMINDER)?);
+                }
                 tx.execute("UPDATE timers SET fired=? WHERE account_id=? AND thread_id=? AND kind=?", params![now, account, thread, kind])?;
                 apply(tx, &edits, Some(&kind))?;
                 refresh_threads(tx, account, HashSet::from([thread]))?;
@@ -184,6 +211,19 @@ impl Store {
                 count += 1;
             }
             Ok(count)
+        })
+    }
+
+    /// Whether something is snoozed for no known time. Read the labels again before believing it:
+    /// an email can bring a label that is newer than the list of them.
+    pub fn any_lost(&self, account: i64) -> Result<bool> {
+        Ok(!lost(&self.read(), account)?.is_empty())
+    }
+
+    pub fn look_at_lost_again(&self, account: i64) -> Result<()> {
+        self.write(|tx| {
+            let threads = lost(tx, account)?.into_iter().collect();
+            refresh_threads(tx, account, threads)
         })
     }
 
@@ -232,13 +272,15 @@ fn remind_edits(tx: &Transaction, account: i64, thread: &str) -> Result<Option<V
     Ok(Some(edits))
 }
 
-/// Snoozed conversations without a timer, as after moving to a new computer.
+/// Snoozed conversations without a timer. One still downloading may yet bring its time along.
 fn lost(db: &rusqlite::Connection, account: i64) -> Result<Vec<String>> {
     let Some(snoozed) = label_id(db, account, SNOOZED)? else { return Ok(vec![]) };
     let mut query = db.prepare_cached(
         "SELECT t.gmail_id FROM thread_labels l JOIN threads t ON t.id=l.thread_id WHERE l.account_id=?1 AND l.label=?2
-         AND NOT EXISTS(SELECT 1 FROM timers r WHERE r.account_id=?1 AND r.thread_id=t.gmail_id AND r.kind='snooze' AND r.fired IS NULL)")?;
-    let rows = query.query_map(params![account, snoozed], |r| r.get(0))?;
+         AND NOT EXISTS(SELECT 1 FROM timers r WHERE r.account_id=?1 AND r.thread_id=t.gmail_id AND r.kind='snooze' AND r.fired IS NULL)
+         AND NOT EXISTS(SELECT 1 FROM queue q WHERE q.account_id=?1 AND q.thread_id=t.gmail_id AND q.failed<?3)
+         AND EXISTS(SELECT 1 FROM accounts a WHERE a.id=?1 AND a.listed)")?;
+    let rows = query.query_map(params![account, snoozed, MAX_FAILURES], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -249,7 +291,7 @@ fn refresh_timed(tx: &Transaction, timers: &[TimerBefore]) -> Result<()> {
     Ok(())
 }
 
-/// Starts waiting for an answer to an email that was just sent.
+/// Starts waiting for an answer to an email that was just sent. The other Macs hear of it once that email is here.
 pub(crate) fn remind(tx: &Transaction, account: i64, thread: &str, due: i64, now: i64) -> Result<()> {
     set(tx, account, thread, REMINDER, due, now * 1000, None)
 }
@@ -272,6 +314,7 @@ pub(crate) fn heard_back(tx: &Transaction, account: i64, mail: &Mail, id: i64) -
     }
     // An out-of-office message is not an answer.
     if !mail.automatic && waiting(REMINDER)? {
+        apply(tx, &unmark(tx, account, &mail.thread_id, REMINDER)?, Some(REMINDER))?;
         forget(tx, account, &mail.thread_id, REMINDER)?;
     }
     Ok(())

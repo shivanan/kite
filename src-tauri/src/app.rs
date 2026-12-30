@@ -169,6 +169,7 @@ impl App {
         let task = tauri::async_runtime::spawn(syncer.clone().run(control.clone(), move |event| match event {
             Event::Status(status) => reporter.state::<App>().set_status(&reporter, id, status),
             Event::MailChanged => {
+                reporter.state::<App>().wake_outboxes();
                 let _ = reporter.emit("mail-changed", ());
             }
             Event::Returned(count) => {

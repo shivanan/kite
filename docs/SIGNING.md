@@ -53,9 +53,9 @@ The app contains no mail, logins or Google details.
 1. Copy over the client file you downloaded from Google Cloud (`client_secret_….json`). Treat it like a password.
 2. In Kite, choose **Add account**, pick that file and sign in in the browser. Google warns that the app is unverified, which is expected.
 
-Mail downloads again from Gmail. Drafts, snooze times, snippets and settings stay on the first Mac.
+Mail downloads again from Gmail. Snoozes and reminders come along too. Drafts, scheduled emails, snippets, inbox parts and settings stay on the Mac where you made them.
 
 Before you sign in there:
 
 - **Wait until 5 January 2027** to use your own accounts on another Mac. Signing in again before then could spoil the 8-day login test.
-- **Don't use the same Gmail account on two Macs if you snooze mail.** Snooze times are only on the Mac where you set them, so the other one puts snoozed mail straight back in the inbox.
+- **Update Kite on every Mac first.** Versions from before 30 December 2026 don't share snooze times, and put snoozed mail straight back in the inbox. Open the new version once on the first Mac, online, before you sign in on another.

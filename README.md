@@ -2,7 +2,7 @@
 
 A fast, local, keyboard-driven Gmail client. See [the plan](docs/PLAN.md).
 
-**Status:** build step 5, ready for everyday use on one Mac. You can read, search, archive, label, bin, write, send, snooze, schedule emails, set reminders, use snippets and split the inbox. With accounts connected, all of this changes your real mail: even looking at an email for a second marks it read in Gmail.
+**Status:** build step 5, ready for everyday use. You can read, search, archive, label, bin, write, send, snooze, schedule emails, set reminders, use snippets and split the inbox. With accounts connected, all of this changes your real mail: even looking at an email for a second marks it read in Gmail.
 
 ## Run it
 ```
@@ -28,9 +28,9 @@ While writing, `@` and a name or address mentions someone, and `+` also adds the
 
 Actions work offline and reach Gmail when you're back online. Emails you are writing stay on this computer until you send or schedule them.
 
-Closing the window keeps Kite running, so snoozed and scheduled mail is on time. Click it in the Dock to bring it back; `Cmd+Q` quits, after sending any email still in its 10 seconds. (Quitting from the Dock, logging out or shutting down can't wait for that: such an email goes back to Drafts, and Kite says so when it next opens.) Whatever came due while Kite was closed or the Mac was asleep happens once Kite is running and online again. Snoozed mail has the label `Kite/Snoozed` in Gmail. Use Kite on one computer only: a second one has no timers, so it would return snoozed mail at once.
+Closing the window keeps Kite running, so snoozed and scheduled mail is on time. Click it in the Dock to bring it back; `Cmd+Q` quits, after sending any email still in its 10 seconds. (Quitting from the Dock, logging out or shutting down can't wait for that: such an email goes back to Drafts, and Kite says so when it next opens.) Whatever came due while Kite was closed or the Mac was asleep happens once Kite is running and online again. Snoozed mail has the label `Kite/Snoozed` in Gmail. Snoozes and reminders are the same on all your Macs: a hidden label in Gmail holds the time, such as `Kite/Snoozed/2026-12-31 08:00 UTC`, and Kite deletes it a week later. Whichever Mac is awake brings the email back. Every Mac needs this version, because older ones return snoozed mail at once. Scheduled emails go out from the Mac where you scheduled them.
 
-The inbox fills the window, with mailboxes and accounts in the sidebar; **More** there holds the rest, including your labels. The inbox starts split into Important and Other. Use `Cmd+K` to add a part, such as `from:@company.com`, or to remove one. Without parts, it is one list again.
+The inbox fills the window, with mailboxes and accounts in the sidebar; **More** there holds the rest, including your labels. The inbox starts split into Important and Other. `Cmd+K` also has **Light mode**, **Dark mode** and **Auto mode**, which follows the Mac. Use `Cmd+K` to add a part, such as `from:@company.com`, or to remove one. Without parts, it is one list again.
 
 In a conversation, `/` searches just that one: `Enter` and `Shift+Enter` go through the matches, and the strip on the left shows which emails have any. It leaves out quoted text unless you switch on **Quoted text**.
 

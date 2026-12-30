@@ -187,6 +187,8 @@ impl Store {
             }
             tx.execute("UPDATE drafts SET state='editing', send_at=NULL, send_id=NULL, pending=NULL, note=?",
                 [format!("From a backup made {}. It may have been sent since, so check Sent and Gmail's drafts first.", when(made))])?;
+            // Their labels in Gmail may be newer, or missing. Kite looks once the mail is here.
+            tx.execute("UPDATE timers SET marked=0", [])?;
             Ok(tx.commit()?)
         })();
         db.execute_batch("DETACH saved")?;

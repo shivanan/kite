@@ -89,7 +89,20 @@ impl Outbox {
     pub async fn send_changes(&self, report: &impl Fn(Event)) -> Result<()> {
         while let Some(waiting) = self.store.next_change(self.account)? {
             let edit = &waiting.edit;
-            match self.gmail.modify(&edit.ids, &edit.add, &edit.remove).await {
+            let made = match self.make_labels(&edit.add).await {
+                // The change now has the real ID.
+                Ok(true) => continue,
+                other => other,
+            };
+            let now = crate::logins::now() as i64 * 1000;
+            let add = self.store.without_old_marks(self.account, &edit.add, now)?;
+            let remove = self.store.without_old_marks(self.account, &edit.remove, now)?;
+            let done = match made {
+                Err(e) => Err(e),
+                Ok(_) if add.is_empty() && remove.is_empty() => Ok(()),
+                Ok(_) => self.gmail.modify(&edit.ids, &add, &remove).await,
+            };
+            match done {
                 Ok(()) => self.store.change_done(&waiting)?,
                 // The message is gone, so there is nothing left to label.
                 Err(Error::NotFound) if edit.ids.len() == 1 => self.store.change_done(&waiting)?,
@@ -102,6 +115,25 @@ impl Outbox {
             report(Event::Delivered);
         }
         Ok(())
+    }
+
+    /// Makes labels that were used before Gmail had them. Returns whether there were any.
+    async fn make_labels(&self, labels: &[String]) -> Result<bool> {
+        let mut any = false;
+        for name in labels.iter().filter_map(|l| crate::marks::unmade(l)) {
+            // Another Mac may have made it, perhaps just now.
+            let find = || async { Ok::<_, Error>(self.gmail.labels().await?.into_iter().find(|l| l.name.eq_ignore_ascii_case(name))) };
+            let label = match find().await? {
+                Some(label) => label,
+                None => match self.gmail.create_hidden_label(name).await {
+                    Err(e) if is_refusal(&e) => find().await?.ok_or(e)?,
+                    made => made?,
+                },
+            };
+            self.store.add_label(self.account, &label)?;
+            any = true;
+        }
+        Ok(any)
     }
 
     pub async fn send_due(&self, now: i64, report: &impl Fn(Event)) -> Result<()> {

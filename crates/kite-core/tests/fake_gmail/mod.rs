@@ -39,6 +39,7 @@ pub struct Mailbox {
     /// Draft number to the message holding it.
     pub drafts: BTreeMap<u32, u32>,
     pub labels: BTreeMap<String, String>,
+    pub deleted_labels: BTreeSet<String>,
     /// Calls that change something, in order.
     pub writes: Vec<String>,
     /// The write with this number fails, before or after Gmail has done it.
@@ -96,6 +97,11 @@ impl Mailbox {
         match (method, &path.split('/').collect::<Vec<_>>()[1..]) {
             ("POST", ["messages", "batchModify"]) | ("POST", ["messages", _, "modify"]) => {
                 let ids = if path.ends_with("batchModify") { list("ids") } else { vec![path.split('/').nth(2).unwrap().into()] };
+                // Gmail refuses the whole change for a label it doesn't have.
+                let missing = |l: &String| l.starts_with("new:") || self.deleted_labels.contains(l);
+                if list("addLabelIds").iter().chain(&list("removeLabelIds")).any(missing) {
+                    return (400, json!({"error": {"message": "Invalid label"}}));
+                }
                 for id in ids.iter().map(|id| number(id)).filter(|n| self.messages.contains_key(n)).collect::<Vec<_>>() {
                     let (add, remove) = (list("addLabelIds"), list("removeLabelIds"));
                     self.label(id, &add.iter().map(String::as_str).collect::<Vec<_>>(), &remove.iter().map(String::as_str).collect::<Vec<_>>());
@@ -104,8 +110,21 @@ impl Mailbox {
             }
             ("POST", ["labels"]) => {
                 let (id, name) = (format!("Label_{new}"), body["name"].as_str().unwrap());
+                if self.labels.values().any(|l| l.eq_ignore_ascii_case(name)) {
+                    return (409, json!({}));
+                }
                 self.labels.insert(id.clone(), name.into());
                 (200, json!({"id": id, "name": name}))
+            }
+            ("DELETE", ["labels", id]) => {
+                if self.labels.remove(*id).is_none() {
+                    return (404, json!({}));
+                }
+                self.deleted_labels.insert(id.to_string());
+                for n in self.messages.iter().filter(|(_, m)| m.1.contains(*id)).map(|(n, _)| *n).collect::<Vec<_>>() {
+                    self.label(n, &[], &[id]);
+                }
+                (204, json!(null))
             }
             ("POST", ["drafts"]) => {
                 let raw = String::from_utf8(kite_core::gmail::decode(body["message"]["raw"].as_str().unwrap()).unwrap()).unwrap();
@@ -307,6 +326,15 @@ impl World {
         let gmail = Gmail::new(&server.uri(), "token").unwrap().with_quota(Quota::new(1e9, 1e9));
         let syncer = Syncer::new(store.clone(), account, gmail.clone());
         Self { mailbox, store, syncer, account, api: gmail, _server: server, _dir: dir }
+    }
+
+    /// Another Mac with the same account, and no mail yet.
+    pub async fn another(&self) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("kite.sqlite3")).unwrap());
+        let account = store.add_account("me@x.test").unwrap();
+        let syncer = Syncer::new(store.clone(), account, self.api.clone());
+        Self { mailbox: self.mailbox.clone(), store, syncer, account, api: self.api.clone(), _server: MockServer::start().await, _dir: dir }
     }
 
     pub fn gmail(&self) -> std::sync::MutexGuard<'_, Mailbox> {

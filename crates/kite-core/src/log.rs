@@ -80,6 +80,9 @@ pub(crate) fn note_edits(tx: &Transaction, edits: &[(i64, &Edit)], who: &str) ->
             threads.extend(query.query_row(params![account, id], |r| r.get::<_, String>(0)).optional()?);
         }
         let what = describe(tx, account, &edits)?;
+        if what.is_empty() {
+            continue;
+        }
         let one = if threads.len() == 1 { threads.iter().next() } else { None };
         tx.prepare_cached("INSERT INTO log(at, account_id, who, what, thread_id, count, first_change, last_change) VALUES(?,?,?,?,?,?,?,?)")?
             .execute(params![now(), account, who, what, one, threads.len() as i64, edits[0].0, edits[edits.len() - 1].0])?;
@@ -90,6 +93,10 @@ pub(crate) fn note_edits(tx: &Transaction, edits: &[(i64, &Edit)], who: &str) ->
 fn describe(tx: &Transaction, account: i64, edits: &[(i64, &Edit)]) -> Result<String> {
     let mut add: HashSet<&str> = edits.iter().flat_map(|(_, e)| &e.add).map(String::as_str).collect();
     let mut remove: HashSet<&str> = edits.iter().flat_map(|(_, e)| &e.remove).map(String::as_str).collect();
+    // The time of a snooze goes along with it.
+    let times = crate::marks::all(tx, account)?;
+    add.retain(|l| !times.contains_key(*l));
+    remove.retain(|l| !times.contains_key(*l));
     let (snoozed, muted) = (label_id(tx, account, SNOOZED)?.unwrap_or_default(), label_id(tx, account, MUTED)?.unwrap_or_default());
     // Each explains the labels after it as well, so those aren't mentioned again.
     let known: [(bool, &str, &str, &[&str]); 14] = [

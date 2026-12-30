@@ -23,6 +23,7 @@ pub mod links;
 pub mod log;
 pub mod logins;
 pub mod mail;
+mod marks;
 pub mod oauth;
 pub mod quotes;
 pub mod reminders;
