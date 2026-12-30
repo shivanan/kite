@@ -42,6 +42,9 @@ ALTER TABLE events ADD COLUMN google TEXT;
 PRAGMA user_version = 9;
 ";
 
+/// The note on an event that says Kite blocked the time. Google keeps it, so your other Macs know too.
+pub(crate) const BLOCK: &str = "kiteBlock";
+
 /// How long a change can be taken back before it goes to Google.
 pub const UNDO: i64 = 10_000;
 
@@ -761,6 +764,12 @@ fn span_of(fields: &Fields, zone: &TimeZone, here: &TimeZone) -> Result<Option<S
     Ok(Some(Span { start, end }))
 }
 
+/// Between two times of day, with some time in it.
+fn timed_span(start: &str, end: &str, zone: &TimeZone, here: &TimeZone) -> Result<Span> {
+    let fields = Fields { start: Some(start.into()), end: Some(end.into()), ..Fields::default() };
+    span_of(&fields, zone, here)?.filter(|s| matches!(s.start, Moment::At(..)) && key(&s.start) != key(&s.end)).ok_or(Error::Unusable("That isn't a time."))
+}
+
 fn part<'a>(rule: &'a str, name: &str) -> Option<&'a str> {
     rule.split(';').find_map(|p| p.strip_prefix(name)?.strip_prefix('='))
 }
@@ -1090,6 +1099,57 @@ impl Store {
         })
     }
 
+    /// Keeps some time free of meetings, as an event that others see as busy.
+    pub fn block_time(&self, calendar: i64, start: &str, end: &str, now: i64) -> Result<Vec<EventChange>> {
+        self.block_time_in(calendar, start, end, now, &TimeZone::system())
+    }
+
+    fn block_time_in(&self, calendar: i64, start: &str, end: &str, now: i64, here: &TimeZone) -> Result<Vec<EventChange>> {
+        self.write(|tx| {
+            let place = writable(tx, calendar)?;
+            let span = timed_span(start, end, here, here)?;
+            let id = new_id();
+            // There is nobody to be on time for, so no reminders.
+            let body = json!({"id": id, "status": "confirmed", "summary": "Blocked time", "start": written(&span.start), "end": written(&span.end), "organizer": {"self": true},
+                "reminders": {"useDefault": false}, "extendedProperties": {"private": {BLOCK: "1"}}});
+            note(tx, Some(place.account), "user", "Blocked time", None, None)?;
+            Ok(vec![queue(tx, None, New { account: place.account, calendar, event: &id, edit: Edit::Add { body }, seen: &Value::Null }, false, now + UNDO)?])
+        })
+    }
+
+    /// Gives blocked time other times, because a meeting came in between. Several split it, and none remove it. All of it is undone together.
+    pub fn fit_block(&self, id: i64, date: &str, times: &[(String, String)], now: i64) -> Result<Vec<EventChange>> {
+        self.fit_block_in(id, date, times, now, &TimeZone::system())
+    }
+
+    fn fit_block_in(&self, id: i64, date: &str, times: &[(String, String)], now: i64, here: &TimeZone) -> Result<Vec<EventChange>> {
+        self.write(|tx| {
+            let t = target(tx, id, date)?;
+            if !t.body.is_block() || owner(&t.body).is_some() {
+                return Err(Error::Unusable("That isn't time you blocked."));
+            }
+            let zone = match &t.span.start {
+                Moment::At(at, _) => at.time_zone().clone(),
+                Moment::Day(_) => here.clone(),
+            };
+            let spans = times.iter().map(|(start, end)| timed_span(start, end, &zone, here)).collect::<Result<Vec<_>>>()?;
+            let seen = t.alone();
+            let event = seen["id"].as_str().unwrap_or_default();
+            let add = |event: &str, edit, seen: &Value, op| queue(tx, op, New { account: t.account, calendar: t.calendar, event, edit, seen }, false, now + UNDO);
+            note(tx, Some(t.account), "user", "Changed blocked time", None, None)?;
+            let Some((first, rest)) = spans.split_first() else { return Ok(vec![add(event, Edit::Delete, &seen, None)?]) };
+            let set = Map::from_iter([("start".to_string(), written(&first.start)), ("end".to_string(), written(&first.end))]);
+            let mut done = vec![add(event, Edit::Change(Change { set, ..Change::default() }), &seen, None)?];
+            for span in rest {
+                let mut body = fresh(&seen);
+                (body["start"], body["end"]) = (written(&span.start), written(&span.end));
+                let id = body["id"].as_str().unwrap_or_default().to_string();
+                done.push(add(&id, Edit::Add { body }, &Value::Null, Some(done[0].op))?);
+            }
+            Ok(done)
+        })
+    }
+
     /// Returns what goes to Google, for undo. Empty if nothing was different.
     pub fn change_event(&self, id: i64, date: &str, which: Which, fields: &Fields, notify: bool, now: i64) -> Result<Vec<EventChange>> {
         self.change_event_in(id, date, which, fields, notify, now, &TimeZone::system())
@@ -1271,6 +1331,43 @@ mod tests {
             Edit::Change(change) => Value::Object(change.set.clone()),
             other => panic!("{other:?}"),
         }).collect()
+    }
+
+    #[test]
+    fn blocked_time_gives_way_and_comes_back_in_one_go() {
+        let (_dir, store, calendar) = with(at(HOME, "2026-12-30T10:30:00+08:00", "2026-12-30T11:00:00+08:00", ""));
+        let here = zone(HOME);
+        let blocks = || {
+            let db = store.read();
+            let mut query = db.prepare("SELECT body FROM events ORDER BY starts").unwrap();
+            let all: Vec<String> = query.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+            all.iter().filter_map(|json| Body::read(json)).filter(Body::is_block).map(|b| {
+                let span = b.span(&here).unwrap();
+                format!("{} {} {}", b.title(), &on_the_wall(&span.start, &here)[11..], &on_the_wall(&span.end, &here)[11..])
+            }).collect::<Vec<_>>()
+        };
+        let times = |all: &[(&str, &str)]| all.iter().map(|(a, b)| (format!("2026-12-30T{a}"), format!("2026-12-30T{b}"))).collect::<Vec<_>>();
+        let added = store.block_time_in(calendar, "2026-12-30T10:00", "2026-12-30T12:00", 0, &here).unwrap();
+        assert_eq!(asked(&added)[0]["reminders"], json!({"useDefault": false}));
+        assert_eq!(blocks(), ["Blocked time 10:00 12:00"]);
+        let id: i64 = store.read().query_row("SELECT id FROM events WHERE google_id=?", [&added[0].event], |r| r.get(0)).unwrap();
+
+        let split = store.fit_block_in(id, "", &times(&[("10:00", "10:30"), ("11:00", "12:00")]), 0, &here).unwrap();
+        assert_eq!(blocks(), ["Blocked time 10:00 10:30", "Blocked time 11:00 12:00"]);
+        assert!(split.iter().all(|c| c.op == split[0].op && !c.notify));
+        assert_eq!(store.undo_events(&split, 0).unwrap(), Undone::Yes);
+        assert_eq!(blocks(), ["Blocked time 10:00 12:00"]);
+
+        let gone = store.fit_block_in(id, "", &[], 0, &here).unwrap();
+        assert!(blocks().is_empty());
+        store.undo_events(&gone, 0).unwrap();
+        assert_eq!(blocks(), ["Blocked time 10:00 12:00"]);
+
+        // A meeting is never moved this way, and a time has to be one.
+        assert!(store.fit_block_in(1, "", &[], 0, &here).is_err());
+        assert!(store.fit_block_in(id, "", &times(&[("11:00", "11:00")]), 0, &here).is_err());
+        assert!(store.block_time_in(calendar, "2026-12-30", "2026-12-31", 0, &here).is_err());
+        assert_eq!(blocks(), ["Blocked time 10:00 12:00"]);
     }
 
     fn edit(event: Value, date: &str, which: Which, fields: &Fields) -> Result<Vec<Value>> {

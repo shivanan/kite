@@ -3,7 +3,7 @@
 use crate::act::{now, Undo};
 use crate::app::{load, text, Answer, App};
 use crate::notify::{self, Allowed};
-use kite_core::agenda::{Calendar, Coming, Details, Showing, Taken};
+use kite_core::agenda::{Calendar, Coming, Details, Planned, Showing, Taken};
 use kite_core::calendar::About;
 use kite_core::event_changes::{Conflict, EventChange, Fields, Form, Which};
 use kite_core::event_emails::{self, Suggested};
@@ -41,6 +41,25 @@ pub fn agenda(app: State<App>, from: String, to: String) -> Answer<Vec<Showing>>
 #[tauri::command(async)]
 pub fn coming_up(app: State<App>) -> Answer<Option<Vec<Coming>>> {
     app.store.coming_up(now()).map_err(text)
+}
+
+/// What takes up your time today, for planning the rest of it.
+#[tauri::command(async)]
+pub fn day_plan(app: State<App>) -> Answer<Vec<Planned>> {
+    app.store.day_plan(now()).map_err(text)
+}
+
+#[tauri::command(async)]
+pub fn block_time(handle: AppHandle, app: State<App>, calendar: i64, start: String, end: String) -> Answer<bool> {
+    let changes = app.store.block_time(calendar, &start, &end, now()).map_err(text)?;
+    Ok(changed(&handle, &app, changes, "block the time"))
+}
+
+/// Makes blocked time fit around a meeting: `times` are the starts and ends it gets, and none remove it.
+#[tauri::command(async)]
+pub fn fit_block(handle: AppHandle, app: State<App>, id: i64, key: String, times: Vec<(String, String)>) -> Answer<bool> {
+    let changes = app.store.fit_block(id, &key, &times, now()).map_err(text)?;
+    Ok(changed(&handle, &app, changes, "change the blocked time"))
 }
 
 #[tauri::command(async)]

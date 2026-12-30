@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
 import { Agenda } from "./agenda";
+import { chooseWhere } from "./day-plan";
 import { CalendarScreen } from "./calendar";
 import { preview, type Chip } from "./chips";
 import { Codes } from "./codes";
@@ -1165,6 +1166,7 @@ const commands: Command[] = [
     { name: "Go to today's agenda", keys: ["shift+a"], where: ["list"], run: () => agenda.focus() },
     { name: "Show or hide today's agenda", keys: ["cmd+alt+0"], where: ["list", "agenda"], run: () => agenda.toggle() },
     { name: "Join the next meeting", keys: [], where: both, run: () => agenda.joinNext() },
+    { name: "Choose the calendar for blocked time", keys: [], where: anywhere, run: () => attempt(chooseWhere) },
     { name: "Next event", keys: ["j", "arrowdown"], where: ["agenda"], run: () => agenda.move(1) },
     { name: "Previous event", keys: ["k", "arrowup"], where: ["agenda"], run: () => agenda.move(-1) },
     { name: "Back to the emails", keys: ["escape"], where: ["agenda"], run: () => list.focus(), hidden: true },

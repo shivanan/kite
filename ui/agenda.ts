@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Account } from "./accounts";
 import { clock, dayNumber, isLong, shortMonth, times, today, touches, weekdayName, type Showing } from "./calendar-layout";
+import { DayPlan, planOf, type Plan, type Planned } from "./day-plan";
+import { timeOn } from "./event-times";
 import { el, icon } from "./parts";
 import { say } from "./toast";
 
@@ -28,10 +30,12 @@ export function when(event: Coming, day: string) {
   return last > day && isLong(event) ? `From ${clock(event.start)}` : times(event);
 }
 
-/** What is left of today, beside the inbox. It is only there once a calendar is connected. */
+/** What is left of today and how to plan it, beside the inbox. It is only there once a calendar is connected. */
 export class Agenda {
   readonly element = $("agenda");
   private readonly list = $("agenda-list");
+  private readonly plan = $("agenda-plan");
+  private readonly planner: DayPlan;
   private events: Coming[] = [];
   private connected = false;
   private wanted = localStorage.getItem("agenda") !== "hidden";
@@ -39,9 +43,10 @@ export class Agenda {
   /** What is on screen, so that nothing is drawn again for no reason. */
   private drawn = "";
 
-  constructor(private readonly open: (event: Coming, from: HTMLElement) => unknown, private readonly toCalendar: () => unknown) {
+  constructor(private readonly open: (event: Coming | Planned, from: HTMLElement) => unknown, private readonly toCalendar: () => unknown) {
     // A click leaves the keys with the emails.
-    this.list.addEventListener("mousedown", (e) => e.preventDefault());
+    for (const part of [this.list, this.plan]) part.addEventListener("mousedown", (e) => e.preventDefault());
+    this.planner = new DayPlan(open);
     // Events end, and "In 12 min" goes on.
     setInterval(() => !document.hidden && void this.refresh(), 20_000);
     addEventListener("focus", () => void this.refresh());
@@ -51,9 +56,10 @@ export class Agenda {
   async refresh() {
     const mine = ++this.question;
     let [coming, trouble]: [Coming[] | null, string] = [null, ""];
+    let planned: Planned[] | null = null;
     try {
-      const [events, accounts] = await Promise.all([invoke<Coming[] | null>("coming_up"), invoke<Pick<Account, "status">[]>("calendar_accounts")]);
-      coming = events;
+      const [events, accounts, taking] = await Promise.all([invoke<Coming[] | null>("coming_up"), invoke<Pick<Account, "status">[]>("calendar_accounts"), invoke<Planned[]>("day_plan")]);
+      [coming, planned] = [events, taking];
       if (accounts.some((a) => a.status?.state === "stopped")) trouble = "A calendar needs you to sign in again.";
     } catch (e) {
       // What was there may be old by now.
@@ -62,24 +68,29 @@ export class Agenda {
     if (mine !== this.question) return;
     this.connected = coming !== null;
     this.events = coming ?? [];
-    this.draw(trouble);
+    const now = new Date();
+    // Without knowing what you have, everything would look free.
+    this.draw(trouble, planned && planOf(planned, timeOn(today(now), now.getHours() * 60 + now.getMinutes())));
   }
 
-  private draw(trouble: string) {
+  private draw(trouble: string, plan: Plan | null) {
     this.element.hidden = !this.connected || !this.wanted;
     const day = today();
     const now = new Date();
     const rows = this.events.map((event) => ({ event, when: when(event, day), soon: soon(event, now) }));
-    const next = JSON.stringify([rows, trouble, day]);
+    const next = JSON.stringify([rows, trouble, day, plan]);
     if (next === this.drawn) return;
     this.drawn = next;
     $("agenda-day").textContent = `${weekdayName(day)}, ${shortMonth(day)} ${dayNumber(day)}`;
-    const [focus, opened] = [(document.activeElement as HTMLElement | null)?.dataset.event, this.list.querySelector<HTMLElement>(".is-open")?.dataset.event];
-    const inside = this.list.contains(document.activeElement);
+    // Blocked time is in the list and in the plan.
+    const name = (b?: HTMLElement | null) => b && (b.dataset.plan ? `plan ${b.dataset.plan}` : b.dataset.event);
+    const [focus, opened] = [name(document.activeElement as HTMLElement | null), name(this.element.querySelector<HTMLElement>(".is-open"))];
+    const inside = this.list.contains(document.activeElement) || this.plan.contains(document.activeElement);
     this.list.replaceChildren(...(trouble ? [this.drawTrouble(trouble)] : []), ...rows.map((row) => this.drawRow(row)));
     if (!rows.length && !trouble) this.list.append(el("p", "k-rail-empty", "Nothing else today."));
-    for (const button of this.buttons()) button.classList.toggle("is-open", button.dataset.event === opened);
-    if (inside) (this.buttons().find((b) => b.dataset.event === focus) ?? this.buttons()[0] ?? $("list")).focus({ preventScroll: true });
+    this.plan.replaceChildren(...(plan ? this.planner.draw(plan) : []));
+    for (const button of this.buttons()) button.classList.toggle("is-open", !!opened && name(button) === opened);
+    if (inside) (this.buttons().find((b) => name(b) === focus) ?? this.buttons()[0] ?? $("list")).focus({ preventScroll: true });
   }
 
   private drawTrouble(words: string) {
@@ -126,7 +137,7 @@ export class Agenda {
     else say("There are no more meetings with a link today.");
   }
 
-  private buttons = () => [...this.list.querySelectorAll<HTMLElement>(".agenda-event")];
+  private buttons = () => [...this.element.querySelectorAll<HTMLElement>(".agenda-event, .plan-act")];
 
   /** Whether it can be seen. A narrow window has no room for it. */
   private isThere() {
@@ -146,8 +157,9 @@ export class Agenda {
 
   move(step: number) {
     const all = this.buttons();
-    const row = document.activeElement?.closest(".agenda-row");
-    const at = all.findIndex((b) => b.parentElement === row);
+    const focus = document.activeElement as HTMLElement | null;
+    // Join isn't one of them, so from there it goes on from the event.
+    const at = all.includes(focus!) ? all.indexOf(focus!) : all.findIndex((b) => b.parentElement === focus?.closest(".agenda-row"));
     all[Math.max(0, Math.min(all.length - 1, at + step))]?.focus();
   }
 

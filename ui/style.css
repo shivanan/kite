@@ -364,6 +364,21 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 .agenda-row .k-join { position: absolute; right: var(--space-2); top: 8px; }
 .agenda-row:has(.k-join) .agenda-event { padding-right: 76px; }
 .agenda-event.is-open + .k-join { background: var(--accent); color: var(--on-accent); }
+.agenda-event small.is-bad { color: var(--danger); font-weight: 600; }
+#agenda-plan:not(:empty) { margin-top: var(--space-4); }
+#agenda-plan h2 { position: static; margin: 0; }
+.plan-line { display: flex; justify-content: space-between; padding: 2px var(--space-2); font: var(--type-meta); line-height: 16px; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+.plan-line b { font-weight: 600; color: var(--ink); }
+.plan-note { margin: 0; padding: var(--space-1) var(--space-2); font: var(--type-meta); line-height: 16px; color: var(--ink-muted); }
+.plan-line + .agenda-row { margin-top: var(--space-1); }
+.plan-free { display: flex; align-items: center; justify-content: space-between; padding: 6px var(--space-2) 6px calc(var(--space-2) * 2 + 6px); font-variant-numeric: tabular-nums; }
+.plan-free > div { min-width: 0; display: flex; flex-direction: column; }
+.plan-free b { font: var(--type-snippet); font-weight: 600; }
+.plan-free span { font: var(--type-meta); font-weight: 400; color: var(--label-mint-ink); }
+.plan-act { flex: none; background: var(--accent-soft); color: var(--accent); }
+.plan-act:hover { background: var(--accent); color: var(--on-accent); }
+.agenda-event + .plan-act { position: absolute; right: var(--space-2); top: 8px; }
+.agenda-row:has(.agenda-event + .plan-act) .agenda-event { padding-right: 76px; }
 .cal-note p { margin: 0 0 var(--space-1); }
 
 /* Inbox */

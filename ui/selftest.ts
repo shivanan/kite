@@ -876,6 +876,49 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await type("#", 20, "shift");
     for (let i = 0; i < 20 && todays("All-day call"); i++) await wait(100);
     check("# in the card deletes the event and no email", !todays("All-day call") && popup.hidden && document.querySelectorAll("#list li[data-id]").length === kept, toast());
+
+    // Planning the rest of today
+    const minutes = Math.ceil((new Date().getHours() * 60 + new Date().getMinutes()) / 15) * 15;
+    const clockAt = (after: number) => `${day}T${String(Math.floor((minutes + after) / 60)).padStart(2, "0")}:${String((minutes + after) % 60).padStart(2, "0")}`;
+    if (minutes + 200 >= 1440) notes.push("too late in the day to check planning it");
+    else {
+      const plan = $("agenda-plan");
+      const until = async (done: () => boolean) => {
+        for (let i = 0; i < 30 && !done(); i++) await wait(100);
+        return done();
+      };
+      const add = (title: string, from: number, to: number) => invoke("add_event", { fields: { calendar: mineToo, title, start: clockAt(from), end: clockAt(to) }, notify: false, email: null });
+      const slots = () => [...plan.querySelectorAll<HTMLElement>(".plan-free")];
+      const blocks = () => [...plan.querySelectorAll<HTMLElement>(".agenda-event")];
+      const button = (row?: Element | null) => row?.querySelector<HTMLElement>(".plan-act");
+      await add("Plan first", 30, 45);
+      await add("Plan last", 180, 195);
+      check("the plan has the free time between meetings, with a way to block it", await until(() => slots().at(-1)?.querySelector("span")?.textContent === "2 h 15 min free") && plan.textContent!.includes("First meeting") && plan.textContent!.includes("Last one ends"), plan.innerText);
+      await picture("plan");
+      const before = slots().length;
+      await at(button(slots().at(-1))!);
+      check("the first time, Kite asks which calendar", (await until(() => $<HTMLDialogElement>("menu").open)) && $("menu-list").children.length === 2, $("menu-list").textContent ?? "");
+      await type("\r", 36);
+      check("blocking takes it out of the free time", (await until(() => blocks().length === 1)) && slots().length === before - 1 && !button(blocks()[0].parentElement) && !!todays("Blocked time"), plan.innerText);
+      await add("Surprise", 75, 105);
+      check("a meeting in it shows as a conflict", (await until(() => !!button(blocks()[0]?.parentElement))) && blocks()[0].textContent!.includes("Overlaps Surprise"), plan.innerText);
+      await picture("plan-conflict");
+      await at(button(blocks()[0].parentElement)!);
+      check("Adjust offers ways around it", (await until(() => $<HTMLDialogElement>("menu").open)) && $("menu-list").textContent!.startsWith("Split it") && $("menu-list").textContent!.includes("Remove it"), $("menu-list").textContent ?? "");
+      await picture("plan-adjust");
+      await type("\r", 36);
+      check("splitting it settles the conflict", (await until(() => blocks().length === 2)) && !blocks().some((b) => button(b.parentElement)) && toast().includes("instead"), plan.innerText);
+      await picture("plan-split");
+      await type("z", 6);
+      check("and one Z puts it back", (await until(() => blocks().length === 1)) && blocks()[0].textContent!.includes("Overlaps Surprise"), plan.innerText);
+      check("nothing in the plan is cut off", plan.scrollWidth <= plan.clientWidth && !bordered(document).length, `${plan.scrollWidth} in ${plan.clientWidth}`);
+      await type("A", 0, "shift");
+      for (let i = 0; i < 20 && !plan.contains(document.activeElement); i++) await type("j", 38);
+      check("J reaches the plan too", plan.contains(document.activeElement), document.activeElement?.className ?? "");
+      await type("\u001b", 53);
+      for (let i = 0; i < 4; i++) await type("z", 6);
+      check("undo clears the plan again", await until(() => !blocks().length && !plan.textContent!.includes("Surprise") && !todays("Plan last")), plan.innerText);
+    }
   };
   const first = row();
   await type("e", 14);

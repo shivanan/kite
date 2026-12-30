@@ -123,6 +123,16 @@ pub struct Coming {
     pub service: String,
 }
 
+/// Something that takes up your time today.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Planned {
+    #[serde(flatten)]
+    pub event: Showing,
+    pub tone: String,
+    /// You blocked this time in Kite, so it gives way to meetings.
+    pub block: bool,
+}
+
 /// What opens when you click an event.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -188,6 +198,8 @@ pub(crate) struct Body {
     pub(crate) transparency: String,
     pub(crate) created: String,
     pub(crate) reminders: crate::reminders::Settings,
+    /// Notes that programs leave on an event. People don't see them.
+    pub(crate) extended_properties: Value,
 }
 
 impl When {
@@ -303,6 +315,11 @@ impl Body {
     pub(crate) fn title(&self) -> String {
         let title = self.summary.trim();
         if title.is_empty() { "Busy".into() } else { title.chars().take(300).collect() }
+    }
+
+    /// Time you blocked in Kite, on any of your Macs. With guests it has become a meeting.
+    pub(crate) fn is_block(&self) -> bool {
+        self.extended_properties["private"][event_changes::BLOCK] == "1" && self.attendees.is_empty()
     }
 
     pub(crate) fn answer(&self) -> &'static str {
@@ -456,6 +473,30 @@ impl Row {
     fn takes_time(&self) -> bool {
         self.yours && self.body.transparency != "transparent" && self.body.answer() != "no"
     }
+
+    /// One date of it, as the views draw it.
+    fn showing(&self, Found { span, key, .. }: &Found, now: i64, today: Date) -> Showing {
+        let place = self.body.location.trim();
+        Showing {
+            id: self.id,
+            key: key.clone(),
+            calendars: vec![self.calendar],
+            title: self.body.title(),
+            start: wall(&span.start),
+            end: wall(&span.end),
+            all_day: matches!(span.start, Moment::Day(_)),
+            place: if place.starts_with("http") { String::new() } else { place.lines().next().unwrap_or_default().chars().take(200).collect() },
+            answer: self.body.answer(),
+            repeats: !self.body.recurrence.is_empty() || self.body.recurring_event_id.is_some(),
+            unsure: self.unsure,
+            past: match &span.end {
+                Moment::Day(end) => *end <= today,
+                Moment::At(end, _) => end.timestamp().as_millisecond() <= now,
+            },
+            yours: self.yours && event_changes::owner(&self.body).is_none(),
+            waiting: self.waiting,
+        }
+    }
 }
 
 impl Store {
@@ -571,9 +612,9 @@ impl Store {
         let today = Timestamp::from_millisecond(now).map(|t| t.to_zoned_datetime(here.clone()).date()).unwrap_or(from);
         let mut shown: Vec<Showing> = vec![];
         let mut known: HashMap<(&str, String), usize> = HashMap::new();
-        for Found { row, span, key } in &found {
-            let row = &rows[*row];
-            let (start, end) = (wall(&span.start), wall(&span.end));
+        for f in &found {
+            let row = &rows[f.row];
+            let start = wall(&f.span.start);
             // The same meeting on several of your calendars.
             if !row.body.uid.is_empty() {
                 if let Some(at) = known.get(&(row.body.uid.as_str(), start.clone())) {
@@ -582,28 +623,9 @@ impl Store {
                     }
                     continue;
                 }
-                known.insert((&row.body.uid, start.clone()), shown.len());
+                known.insert((&row.body.uid, start), shown.len());
             }
-            let place = row.body.location.trim();
-            shown.push(Showing {
-                id: row.id,
-                key: key.clone(),
-                calendars: vec![row.calendar],
-                title: row.body.title(),
-                all_day: matches!(span.start, Moment::Day(_)),
-                place: if place.starts_with("http") { String::new() } else { place.lines().next().unwrap_or_default().chars().take(200).collect() },
-                answer: row.body.answer(),
-                repeats: !row.body.recurrence.is_empty() || row.body.recurring_event_id.is_some(),
-                unsure: row.unsure,
-                yours: row.yours && event_changes::owner(&row.body).is_none(),
-                waiting: row.waiting,
-                past: match &span.end {
-                    Moment::Day(end) => *end <= today,
-                    Moment::At(end, _) => end.timestamp().as_millisecond() <= now,
-                },
-                start,
-                end,
-            });
+            shown.push(row.showing(f, now, today));
         }
         // Whole days first, then by time, then the longer one.
         shown.sort_by(|a, b| (&a.start[..10], !a.all_day, &a.start).cmp(&(&b.start[..10], !b.all_day, &b.start)).then_with(|| b.end.cmp(&a.end)).then_with(|| a.title.cmp(&b.title)));
@@ -724,6 +746,30 @@ impl Store {
             coming.push(Coming { event, tone, join, service });
         }
         Ok(Some(coming))
+    }
+
+    /// What takes up your time today, by the same rules as `busy_times`, in order. Whole days aren't in it, because they leave no time to plan around.
+    pub fn day_plan(&self, now: i64) -> Result<Vec<Planned>> {
+        self.day_plan_in(now, &TimeZone::system())
+    }
+
+    fn day_plan_in(&self, now: i64, here: &TimeZone) -> Result<Vec<Planned>> {
+        let today = Timestamp::from_millisecond(now).unwrap_or(Timestamp::UNIX_EPOCH).to_zoned_datetime(here.clone()).date();
+        let calendars = self.calendars()?;
+        let (rows, found) = self.find(today, today, here)?;
+        let mut known = HashSet::new();
+        let mut planned = vec![];
+        for f in &found {
+            let row = &rows[f.row];
+            let whole = matches!(f.span.start, Moment::Day(_));
+            if whole || !row.takes_time() || (!row.body.uid.is_empty() && !known.insert((row.body.uid.as_str(), rough(&f.span.start)))) {
+                continue;
+            }
+            let tone = calendars.iter().find(|c| c.id == row.calendar).map(|c| c.tone.clone()).unwrap_or_default();
+            planned.push(Planned { event: row.showing(f, now, today), tone, block: row.body.is_block() });
+        }
+        planned.sort_by(|a, b| (&a.event.start, &a.event.end).cmp(&(&b.event.start, &b.event.end)));
+        Ok(planned)
     }
 
     /// Everything about one date of an event. `None` if it is gone.
@@ -913,6 +959,29 @@ mod tests {
         let left: Vec<_> = store.coming_up_in(NOW, &here).unwrap().unwrap().into_iter().map(|c| (c.event.title, c.join, c.service, c.tone.is_empty())).collect();
         let row = |title: &str, join: Option<&str>, service: &str| (title.to_string(), join.map(String::from), service.to_string(), false);
         assert_eq!(left, [row("trip", None, ""), row("running", Some("https://zoom.us/j/123456789"), "Zoom meeting"), row("later", Some("https://meet.google.com/abc-defg-hij"), "Google Meet")]);
+    }
+
+    #[test]
+    fn a_plan_has_what_takes_time_today_and_knows_your_blocks() {
+        let here = TimeZone::get("Asia/Singapore").unwrap();
+        let (_dir, store) = store();
+        let day = |id: &str, from: u32, to: u32, more| timed(id, &format!("2026-12-29T{from:02}:00:00+08:00"), &format!("2026-12-29T{to:02}:00:00+08:00"), "Asia/Singapore", more);
+        let mark = json!({"private": {"kiteBlock": "1"}});
+        store.save_events(1, &[
+            day("later", 15, 16, json!({})),
+            day("over", 9, 10, json!({})),
+            day("block", 12, 13, json!({"extendedProperties": mark})),
+            day("with guests", 13, 14, json!({"extendedProperties": mark, "attendees": [{"email": "ann@x.test"}]})),
+            day("somebody's", 14, 15, json!({"extendedProperties": {"private": {"other": "1"}, "shared": {"kiteBlock": "1"}}})),
+            day("declined", 17, 18, json!({"attendees": [{"email": "me@x.test", "self": true, "responseStatus": "declined"}]})),
+            json!({"id": "leave", "summary": "leave", "start": {"date": "2026-12-29"}, "end": {"date": "2026-12-30"}}),
+        ]).unwrap();
+        store.save_events(2, &[day("holiday", 8, 20, json!({}))]).unwrap();
+        // On two calendars of yours, and once in the plan.
+        store.save_events(3, &[day("later", 15, 16, json!({}))]).unwrap();
+        let plan: Vec<_> = store.day_plan_in(NOW, &here).unwrap().into_iter().map(|p| (p.event.title, p.event.past, p.block)).collect();
+        let row = |title: &str, past, block| (title.to_string(), past, block);
+        assert_eq!(plan, [row("over", true, false), row("block", false, true), row("with guests", false, false), row("somebody's", false, false), row("later", false, false)]);
     }
 
     #[test]
