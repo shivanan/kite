@@ -170,7 +170,7 @@ impl Server {
                 }
                 stamp(&mut event, version);
                 calendar.put(id, event.clone());
-                // A series that now ends earlier loses its changed dates after that. `calendar_check` is what shows that Google does this.
+                // A series that now ends earlier loses its changed dates after that, as `calendar_check` showed on the real one.
                 if let Some(until) = body["recurrence"][0].as_str().and_then(|r| r.split("UNTIL=").nth(1)).map(|u| u[..8].to_string()) {
                     let after = |k: &&String| k.strip_prefix(&format!("{id}_")).is_some_and(|at| at[..8] > *until);
                     let late: Vec<String> = calendar.events.keys().filter(after).cloned().collect();

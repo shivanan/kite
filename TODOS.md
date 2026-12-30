@@ -16,8 +16,7 @@ Redesign (see [the spec](docs/design/HANDOFF.md)):
 - Drive links are named after their text in the email, since Kite can't ask Drive.
 
 Calendar:
-- Reading and changing have only been tested against a made-up Google Calendar. Run `calendar_check` (see the README) for the real one.
-- To prove on a "Kite test" calendar, because Google doesn't document it: the answer to adding an ID twice (Kite expects 409), what happens to changed dates after a series is cut short, and whether video links survive "this and following".
+- `calendar_check` (see the README) passed on the real Google Calendar on 30 December 2026. Run it again after changing how events are sent. It has no guests, so emails to guests and answers to real invitations are still untested.
 - Kite can't move every date of an event that repeats on several set days, or has extra or left-out dates, to another day. It says so.
 - Editing the notes of an event with formatting saves them as plain text.
 - Reminders have never been seen as real Mac notifications, nor has their Join button. Check with the installed app once a calendar is connected.
