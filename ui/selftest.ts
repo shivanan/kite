@@ -777,6 +777,10 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     $("rail-show").click();
     docs().click();
     check("filters narrow the rail", files().length === 6 && docs().ariaSelected === "true", `${files().length}`);
+    const selects = (e: Element) => e.ownerDocument.defaultView!.getComputedStyle(e).getPropertyValue("-webkit-user-select");
+    const readable = [$("subject"), $("search"), doc().querySelector(".kite-mail")!, doc().querySelector(".kite-mail p")!, doc().querySelector(".kite-head dd")!].map(selects);
+    const labels = [...["place-name", "back-name", "about-counts", "about-account", "rail-list", "strip-count", "position", "sync-words"].map($), ...[".k-card-head", ".k-file-pill", ".kite-head dt", ".kite-quote > summary"].map((s) => doc().querySelector(s)!)].map(selects);
+    check("the words of emails can be selected, and Kite's own labels can't", readable.every((v) => v === "text") && labels.every((v) => v === "none"), `${readable}; ${labels}`);
     const above = [...doc().querySelectorAll(".k-card-files")].map((f) => f.getBoundingClientRect().bottom <= f.parentElement!.querySelector(".k-card-body")!.getBoundingClientRect().top);
     check("an email's attachments are above its text", above.length === 5 && above.every(Boolean), above.join());
     await scroll(reader.contentWindow!.scrollY + doc().querySelectorAll(".k-file-pill")[1].getBoundingClientRect().top - 300);

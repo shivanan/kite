@@ -1,5 +1,8 @@
 /* The page holding a conversation's emails. Sizes come from the design system's MessageCard. */
-body { margin: 0; font: var(--type-body); background: var(--surface); color: var(--ink); overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; }
+body { margin: 0; font: var(--type-body); background: var(--surface); color: var(--ink); overflow-wrap: anywhere; -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; }
+/* Only the words of emails can be selected, not what Kite puts around them. */
+:is(.kite-mail, .kite-head dd, .kite-source, .kite-print) { -webkit-user-select: text; user-select: text; }
+.kite-quote > summary { -webkit-user-select: none; user-select: none; }
 
 /* macOS draws a line beside its scrollbars. */
 ::-webkit-scrollbar { width: 12px; height: 12px; }
