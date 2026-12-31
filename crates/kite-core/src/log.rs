@@ -17,7 +17,7 @@ const KEEP: i64 = 5000;
 pub struct Entry {
     pub at: i64,
     pub account: Option<String>,
-    /// "user", "undo", or the part of Kite that did it.
+    /// "user", "undo", "assistant", or the part of Kite that did it.
     pub who: String,
     pub what: String,
     /// How many conversations, and the subject if it was one that is still here.

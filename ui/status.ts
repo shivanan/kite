@@ -104,7 +104,7 @@ function detail({ counts: c, calendar, eventChanges }: Health) {
 
 function activity(e: Entry) {
   const row = part("li", "");
-  const who = { user: "", undo: "Undo: " }[e.who] ?? "Kite: ";
+  const who = { user: "", undo: "Undo: ", assistant: "Assistant: " }[e.who] ?? "Kite: ";
   const about = e.subject ? `: ${e.subject}` : e.count > 1 ? `: ${e.count} conversations` : "";
   row.append(part("time", time(e.at)), part("span", `${who}${e.what}${about}`), part("small", [e.waiting && "waiting for Gmail", e.account].filter(Boolean).join(" · ")));
   if (e.problem) row.append(part("em", e.problem));

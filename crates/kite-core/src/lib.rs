@@ -2,6 +2,7 @@
 
 pub mod actions;
 pub mod agenda;
+pub mod assistants;
 pub mod attachments;
 pub mod backup;
 pub mod calendar;
@@ -25,6 +26,7 @@ pub mod log;
 pub mod logins;
 pub mod mail;
 mod marks;
+pub mod mcp;
 pub mod oauth;
 pub mod quotes;
 pub mod reminders;

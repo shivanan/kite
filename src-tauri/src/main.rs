@@ -3,6 +3,7 @@
 mod act;
 mod agenda;
 mod app;
+mod assistants;
 #[cfg(all(debug_assertions, target_os = "macos"))]
 mod backstage;
 mod codes;
@@ -97,6 +98,10 @@ fn set_up() -> Setup {
 }
 
 fn main() {
+    // An assistant started this copy, to talk to the one with the window.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return assistants::go_between();
+    }
     let (app, sample_folder) = match set_up() {
         Ok(ready) => ready,
         Err(e) => {
@@ -202,6 +207,7 @@ fn main() {
                 notify::start(app.handle().clone());
             }
             codes::watch(app.handle().clone());
+            assistants::listen(app.handle().clone());
             if !app.state::<App>().sample {
                 app::start_all(app.handle().clone());
                 health::tend(app.handle().clone());
