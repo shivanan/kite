@@ -67,6 +67,8 @@ const card = $("cal-card");
 const VIEWS: View[] = ["day", "week", "month", "year"];
 /** Height of an hour, and of a line in the month, in points. Also in the style sheet. */
 const HOUR = 48;
+/** Room at the bottom for a message, see `.k-toast`. */
+const MESSAGES = 68;
 const LINE = 20;
 
 /** Your calendars, over the mail, which stays just as it was underneath. */
@@ -571,7 +573,7 @@ export class CalendarScreen {
     this.beside(card, from.getBoundingClientRect());
   }
 
-  /** Puts a panel beside something, wherever there is room. */
+  /** Puts a panel beside something, wherever there is room. Messages show at the bottom, so it stays above them. */
   private beside(panel: HTMLElement, box: DOMRect) {
     const [own, all] = [panel.getBoundingClientRect(), { right: innerWidth, bottom: innerHeight }];
     const zoom = own.width / panel.offsetWidth || 1;
@@ -579,7 +581,7 @@ export class CalendarScreen {
     const left = right ? box.right + 8 : box.left - 8 - own.width >= 8 ? box.left - 8 - own.width : Math.min(Math.max(8, box.left), all.right - own.width - 8);
     const below = right || box.left - 8 - own.width >= 8 ? box.top : box.bottom + 4;
     panel.style.left = `${left / zoom}px`;
-    panel.style.top = `${Math.max(8, Math.min(below, all.bottom - own.height - 8)) / zoom}px`;
+    panel.style.top = `${Math.max(8, Math.min(below, all.bottom - own.height - MESSAGES * zoom)) / zoom}px`;
   }
 
   /**

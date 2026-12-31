@@ -429,6 +429,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await type("\r", 36);
     await wait(300);
     check("and puts it in the form before anything is saved", !form.hidden && value("event-title") === "Tea with Ben" && value("event-from") === "16:00" && value("event-to") === "16:45" && value("event-place") === "Nobu" && !called("Tea with Ben"), `${value("event-title")} ${value("event-from")} ${value("event-place")}`);
+    const [message, buttons] = [$("toast"), $("event-cancel")].map((e) => e.getBoundingClientRect());
+    check("a message doesn't cover the form's buttons", !$("toast").hidden && buttons.bottom <= message.top, `${buttons.bottom} ${message.top}`);
     await click($("event-cancel"));
     await wait(100);
     check("leaving asks first", $<HTMLDialogElement>("menu").open);
@@ -931,8 +933,11 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     for (let i = 0; i < 20 && todays("All-day call"); i++) await wait(100);
     check("# in the card deletes the event and no email", !todays("All-day call") && popup.hidden && document.querySelectorAll("#list li[data-id]").length === kept, toast());
 
-    // Planning the rest of today
-    const minutes = Math.ceil((new Date().getHours() * 60 + new Date().getMinutes()) / 15) * 15;
+    // Planning the rest of today, once the other meetings are over. Those in the evening would leave no time for it.
+    for (const e of await invoke<{ id: number; key: string; title: string }[]>("agenda", { from: day, to: day }))
+      if (["Dinner with Farid", "Night train"].includes(e.title)) await invoke("delete_event", { id: e.id, key: e.key, which: "one", notify: false });
+    const ends = (await invoke<{ start: string; end: string }[]>("busy_times", { from: day, to: day })).filter((t) => t.start.length > 10).map((t) => (t.end.slice(0, 10) > day ? 1440 : Number(t.end.slice(11, 13)) * 60 + Number(t.end.slice(14, 16))));
+    const minutes = Math.ceil(Math.max(new Date().getHours() * 60 + new Date().getMinutes(), ...ends) / 15) * 15;
     const clockAt = (after: number) => `${day}T${String(Math.floor((minutes + after) / 60)).padStart(2, "0")}:${String((minutes + after) % 60).padStart(2, "0")}`;
     if (minutes + 200 >= 1440) notes.push("too late in the day to check planning it");
     else {
