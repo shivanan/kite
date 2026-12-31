@@ -5,3 +5,5 @@ src-tauri/gen/
 .DS_Store
 client_secret*.json
 *.sqlite*
+# Design mock-ups, kept outside the repository.
+docs/design/screens/

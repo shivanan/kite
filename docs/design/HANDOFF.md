@@ -15,7 +15,7 @@ This folder is the source of truth for Kite's new UI. Build the macOS app to mat
 | `assets/AppIcon.appiconset/` | The macOS app icon, all sizes 16–1024 with `Contents.json` | Drop into the app's asset catalog as `AppIcon` |
 | `assets/kite-icon-*-1024.png` | The icon in three colourways (teal is the primary) | Marketing, website, alternative icons |
 | `assets/AppIcon-NoTail.appiconset/`, `assets/kite-icon-notail-*-1024.png` | The same icon without the tail, kite enlarged and centred | Use instead of `AppIcon` if the tailless version is chosen |
-| `screens/Inbox.dc.html`, `screens/Conversation.dc.html`, `screens/Calendar.dc.html`, `screens/CodeEmail.dc.html`, `screens/CodeNotification.dc.html` | The screens as built mock-ups | Read for exact layout and composition. Sample data in them is placeholder |
+| `screens/Inbox.dc.html`, `screens/Conversation.dc.html`, `screens/Calendar.dc.html`, `screens/CodeEmail.dc.html`, `screens/CodeNotification.dc.html` | The screens as built mock-ups. Not in the repository | Read for exact layout and composition. Sample data in them is placeholder |
 
 Live versions (need a claude.ai login with access): design system https://claude.ai/artifact/M5pYtbSsyQwLK8X4w4WBN7 · screens https://claude.ai/artifact/Vjtf2pPb5UzmEDrEPtPaCx
 
