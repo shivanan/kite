@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { addressOf, nameOf, splitPeople } from "./people";
+import { tour } from "./tour";
 
 /** Where each letter is on the keyboard, as macOS numbers them. */
 const CODES: Record<string, number> = {
@@ -19,6 +20,7 @@ const painted = () => new Promise((r) => requestAnimationFrame(() => setTimeout(
 export async function run(reader: HTMLIFrameElement, selected: () => number, refresh: () => Promise<void>) {
   const port = await invoke<number | null>("selftest_start");
   if (port === null) return;
+  if (await invoke<boolean>("selftest_tour")) return tour();
   const results: [string, boolean][] = [];
   const notes: string[] = [];
   let stage = "starting";

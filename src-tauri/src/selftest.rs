@@ -276,6 +276,21 @@ pub async fn selftest_look(app: AppHandle) -> bool {
     answer.recv().unwrap()
 }
 
+/// Whether to take the website's pictures instead of testing. See `scripts/site-pictures.sh`.
+pub fn on_tour() -> bool {
+    std::env::var_os("KITE_TOUR").is_some()
+}
+
+#[tauri::command]
+pub fn selftest_tour(app: AppHandle) -> bool {
+    if on_tour() {
+        assert!(enabled());
+        kite_core::demo::tour(&app.state::<crate::app::App>().store, crate::act::now()).unwrap();
+        tauri::Emitter::emit(&app, "mail-changed", ()).unwrap();
+    }
+    on_tour()
+}
+
 /// As if GitHub had said that this is the newest version.
 #[tauri::command]
 pub fn selftest_update(handle: tauri::AppHandle, app: tauri::State<crate::app::App>, version: String) {

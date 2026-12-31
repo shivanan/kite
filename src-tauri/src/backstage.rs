@@ -8,7 +8,7 @@ use block2::{Block, RcBlock};
 use objc2::ffi::NSInteger;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
-use objc2::{msg_send, sel, MainThreadMarker};
+use objc2::{class, msg_send, sel, MainThreadMarker};
 use objc2_app_kit::{NSApplication, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventType, NSImage, NSWindow};
 use objc2_foundation::NSDictionary;
 use std::ffi::CStr;
@@ -211,7 +211,16 @@ pub fn picture(window: &tauri::WebviewWindow, path: std::path::PathBuf) {
         // SAFETY: a documented method of WKWebView, called on the main thread.
         unsafe {
             let view = &*(view.inner() as *const AnyObject);
-            let _: () = msg_send![view, takeSnapshotWithConfiguration: null_mut::<AnyObject>(), completionHandler: &*save];
+            let how = if crate::selftest::on_tour() {
+                // Twice as sharp, for the website. Usually the size on screen.
+                let how: *mut AnyObject = msg_send![class!(WKSnapshotConfiguration), new];
+                let width: *mut AnyObject = msg_send![class!(NSNumber), numberWithDouble: 2880.0_f64];
+                let _: () = msg_send![how, setSnapshotWidth: width];
+                how
+            } else {
+                null_mut::<AnyObject>()
+            };
+            let _: () = msg_send![view, takeSnapshotWithConfiguration: how, completionHandler: &*save];
         }
     });
     if asked.is_err() || done.recv_timeout(std::time::Duration::from_secs(5)) != Ok(true) {

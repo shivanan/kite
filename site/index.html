@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kite: a fast Mac app for Gmail</title>
+<meta name="description" content="Kite is a free Mac app for Gmail and Google Calendar. Everyday actions have a key, and your mail is kept on your Mac.">
+<meta property="og:title" content="Kite: a fast Mac app for Gmail">
+<meta property="og:description" content="Everyday actions have a key, and your mail is kept on your Mac. Free.">
+<meta property="og:image" content="https://shivanan.github.io/kite/pictures/inbox.webp">
+<meta property="og:type" content="website">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.png">
+<style>
+  /* Colours are Kite's own, from docs/design/design-system/tokens.json. */
+  :root {
+    --paper: #fbfaf7; --raised: #ffffff; --sunken: #f4f2ee; --lilac: #f2effa;
+    --ink: #24212c; --muted: #5d5869; --accent: #11766f; --accent-strong: #0c5e58; --soft: #d6f1ec; --on-accent: #ffffff;
+    --string: #b9dcd6; --shadow: 0 24px 60px rgba(36, 33, 44, .16), 0 2px 6px rgba(36, 33, 44, .08);
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #18171c; --raised: #222127; --sunken: #131216; --lilac: #1e1c25;
+      --ink: #f2f0f6; --muted: #b1adbd; --accent: #6fd6cb; --accent-strong: #8fe3da; --soft: #173c38; --on-accent: #062a27;
+      --string: #2d5b55; --shadow: 0 24px 60px rgba(0, 0, 0, .55);
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 400 17px/1.55 var(--sans); -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); }
+  a:hover { color: var(--accent-strong); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+  .wrap { width: min(1120px, 100% - 48px); margin-inline: auto; }
+  h1, h2, h3, p, ul, ol { margin: 0; }
+  h1 { font-size: clamp(40px, 6.4vw, 72px); line-height: 1.02; letter-spacing: -.035em; font-weight: 700; text-wrap: balance; }
+  h2 { font-size: clamp(28px, 3.6vw, 40px); line-height: 1.12; letter-spacing: -.025em; font-weight: 700; text-wrap: balance; }
+  h3 { font-size: 17px; line-height: 1.35; font-weight: 650; }
+  .muted { color: var(--muted); }
+  kbd { display: inline-block; min-width: 26px; padding: 3px 7px; border-radius: 6px; background: var(--sunken); font: 500 13px/20px var(--mono); text-align: center; }
+
+  nav { display: flex; align-items: center; gap: 28px; padding: 20px 0; font-size: 15px; }
+  nav a { color: var(--muted); text-decoration: none; }
+  nav a:hover { color: var(--ink); }
+  nav .home { display: flex; align-items: center; gap: 8px; margin-right: auto; color: var(--ink); font-weight: 700; font-size: 19px; letter-spacing: -.02em; }
+  nav img { display: block; width: 34px; height: 34px; }
+
+  .hero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; align-items: center; padding: 56px 0 72px; }
+  .hero p { max-width: 34em; margin-top: 22px; font-size: 20px; line-height: 1.5; color: var(--muted); }
+  .get { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 32px; }
+  .button { display: inline-block; padding: 13px 22px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 650; text-decoration: none; }
+  .button:hover { background: var(--accent-strong); color: var(--on-accent); }
+  .hero small { display: block; margin-top: 14px; font-size: 14px; color: var(--muted); }
+  .kite { position: relative; z-index: 0; width: 100%; height: auto; overflow: visible; }
+  .kite .flying { transform-origin: 150px 330px; animation: sway 9s ease-in-out infinite alternate; }
+  @keyframes sway { from { transform: rotate(-2.5deg); } to { transform: rotate(3deg); } }
+  @media (prefers-reduced-motion: reduce) { .kite .flying { animation: none; } html { scroll-behavior: auto; } }
+
+  /* A window, as on a Mac. The pictures leave room for the three buttons. */
+  .window { position: relative; z-index: 1; display: block; border-radius: 14px; overflow: hidden; background: var(--raised); box-shadow: var(--shadow); }
+  .window img { display: block; width: 100%; height: auto; }
+  .window.whole::before { content: ""; position: absolute; left: 1.15%; top: 1.7%; width: .84%; aspect-ratio: 1; border-radius: 50%; background: #ff5f57; box-shadow: calc(min(1120px, 100vw - 48px) * .0139) 0 #febc2e, calc(min(1120px, 100vw - 48px) * .0278) 0 #28c840; }
+
+  .feature { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 64px; align-items: center; padding: 72px 0; }
+    .shown { padding: 56px 0; }
+  .shown .window { margin-top: 36px; }
+  .feature p { margin-top: 16px; color: var(--muted); }
+  .crop { aspect-ratio: 5 / 4; }
+  .crop img { position: absolute; width: auto; max-width: none; height: 100%; }
+  .crop.menu img { height: 175%; left: -62%; }
+  .keys { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; align-items: center; margin-top: 24px; padding: 0; list-style: none; }
+  .keys li { display: contents; }
+  .keys span:first-child { display: flex; gap: 4px; }
+
+  .band { background: var(--lilac); }
+  .small { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 40px; margin-top: 40px; }
+  .small p { margin-top: 4px; font-size: 16px; line-height: 1.5; color: var(--muted); }
+  section { scroll-margin-top: 24px; }
+  .pad { padding: 88px 0; }
+  .lead { max-width: 40em; margin-top: 16px; color: var(--muted); }
+
+  .private { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 64px; }
+  .private ul { display: grid; gap: 22px; padding: 0; list-style: none; }
+  .private li p { color: var(--muted); }
+
+  .table { margin-top: 36px; overflow-x: auto; }
+  table { width: 100%; border-spacing: 0; font-size: 16px; line-height: 1.45; }
+  caption { text-align: left; color: var(--muted); font-size: 14px; padding-bottom: 12px; }
+  th, td { padding: 13px 18px; text-align: left; vertical-align: top; }
+  tbody th { width: 26%; font-weight: 600; }
+  td { width: 37%; }
+  thead th { font-size: 18px; font-weight: 700; }
+  tbody tr:nth-child(odd) > * { background: var(--sunken); }
+  tbody tr:nth-child(odd) > :first-child { border-radius: 10px 0 0 10px; }
+  tbody tr:nth-child(odd) > :last-child { border-radius: 0 10px 10px 0; }
+  .choose { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 36px; }
+  .choose > div { padding: 24px 26px; border-radius: 14px; background: var(--sunken); }
+  .choose .ours { background: var(--soft); }
+  .choose p { margin-top: 6px; }
+  .notes { margin-top: 24px; font-size: 14px; color: var(--muted); }
+
+  .steps { display: grid; gap: 28px; max-width: 46em; margin-top: 36px; padding: 0; list-style: none; counter-reset: step; }
+  .steps > li { display: grid; grid-template-columns: 40px 1fr; gap: 16px; counter-increment: step; }
+  .steps > li::before { content: counter(step); display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--soft); color: var(--accent); font-weight: 700; }
+  .steps p, .steps ol { color: var(--muted); }
+  .steps ol { margin-top: 8px; padding-left: 20px; }
+  .steps h3 { padding-top: 6px; }
+
+  footer { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 36px 0 56px; font-size: 14px; color: var(--muted); }
+  footer p { flex: 1 1 26em; }
+
+  @media (max-width: 860px) {
+    .hero { grid-template-columns: 1fr; padding: 32px 0 48px; gap: 0; }
+    .kite { position: absolute; right: -8px; top: -6px; width: 96px; }
+    .hero h1 { padding-right: 76px; }
+    .feature, .private { grid-template-columns: 1fr; gap: 32px; padding: 48px 0; }
+    .private { padding: 0; }
+    .small { grid-template-columns: 1fr 1fr; gap: 28px; }
+    .pad { padding: 64px 0; }
+    .choose { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    body { font-size: 16px; }
+    .hero p { font-size: 18px; }
+    nav { gap: 18px; }
+    nav .hide { display: none; }
+    .small { grid-template-columns: 1fr; }
+    table { font-size: 14px; }
+    th, td { padding: 11px 10px; }
+  }
+</style>
+</head>
+<body>
+<header class="wrap">
+  <nav aria-label="Main">
+    <a class="home" href="#top" id="top"><img src="icon.png" alt="">Kite</a>
+    <a class="hide" href="#features">Features</a>
+    <a href="#compare">Compare</a>
+    <a href="#start">Set up</a>
+    <a class="hide" href="https://github.com/shivanan/kite">GitHub</a>
+  </nav>
+  <div class="hero">
+    <div>
+      <h1>Gmail that keeps up with your hands.</h1>
+      <p>Kite is a Mac app for Gmail and Google Calendar. Everyday actions have a key, your mail is kept on your Mac, and all your accounts share one inbox.</p>
+      <div class="get">
+        <a class="button" href="https://github.com/shivanan/kite/releases/latest">Download for Mac</a>
+        <a href="#start">What you need first</a>
+      </div>
+      <small>Free. For macOS 14.4 or later, on Apple and Intel Macs.</small>
+    </div>
+    <svg class="kite" viewBox="0 0 320 420" aria-hidden="true">
+      <path d="M128 318 C122 356 158 372 146 408 S96 470 120 540" fill="none" stroke="var(--string)" stroke-width="5" stroke-linecap="round"/>
+      <g class="flying" stroke-linejoin="round" stroke-width="16">
+        <path d="M186 28 L282 142 L158 180 L52 106 Z" fill="#f5c451" stroke="#f5c451"/>
+        <path d="M40 128 L148 200 L128 312 Z" fill="#f4a9c1" stroke="#f4a9c1"/>
+        <path d="M288 166 L158 204 L134 312 Z" fill="#c9b8ff" stroke="#c9b8ff"/>
+      </g>
+      <g stroke-linejoin="round" stroke-width="5">
+        <path d="M118 344 L120 364 L156 347 L154 368 Z" fill="#f5c451" stroke="#f5c451"/>
+        <path d="M126 392 L124 413 L164 396 L160 417 Z" fill="#f4a9c1" stroke="#f4a9c1"/>
+      </g>
+    </svg>
+  </div>
+  <div class="window whole">
+    <picture><source srcset="pictures/inbox-dark.webp" media="(prefers-color-scheme: dark)"><img src="pictures/inbox.webp" width="2880" height="1800" alt="Kite's inbox: conversations from two accounts with their attachments, and today's meetings and free time on the right."></picture>
+  </div>
+</header>
+
+<main>
+  <section id="features" class="wrap" style="padding-top: 56px">
+    <div class="feature">
+      <div>
+        <h2>Leave the mouse alone</h2>
+        <p>One key does each everyday job, and <kbd>⌘</kbd> <kbd>K</kbd> finds the rest by name. If you know Gmail's or Superhuman's keys, you know most of Kite's.</p>
+        <ul class="keys">
+          <li><span><kbd>E</kbd></span><span>Done, on to the next one</span></li>
+          <li><span><kbd>B</kbd></span><span>Snooze until a better time</span></li>
+          <li><span><kbd>/</kbd></span><span>Search all your mail</span></li>
+          <li><span><kbd>Z</kbd></span><span>Undo, even an email you sent up to 10 seconds ago</span></li>
+        </ul>
+      </div>
+      <div class="window crop menu">
+        <picture><source srcset="pictures/commands-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/commands.webp" width="2880" height="1800" alt="The command menu with “snooze” typed in, showing the matching commands and their keys."></picture>
+      </div>
+    </div>
+
+    <div class="shown">
+      <div>
+        <h2>Find the file, not the email it came in</h2>
+        <p class="lead">Every attachment and shared link in a conversation is listed beside it, newest first. A corrected invoice with the same name is marked v2, so you open the right one. Signature logos stay out of the way.</p>
+        <p class="lead">Press <kbd>Space</kbd> to look at a file without opening it.</p>
+      </div>
+      <div class="window">
+        <picture><source srcset="pictures/conversation-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/conversation.webp" width="2880" height="1800" alt="A conversation of seven emails with its seven attachments and a shared Google Drive file listed on the right."></picture>
+      </div>
+    </div>
+
+    <div class="shown">
+      <div>
+        <h2>“Tomorrow at 3?” Look right, and answer</h2>
+        <p class="lead">When an email mentions a time, that day of your calendar opens beside it and says what you already have on. Click a free half hour to make the event, with a Google Meet link if you want one, without leaving the email.</p>
+      </div>
+      <div class="window">
+        <picture><source srcset="pictures/meeting-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/meeting.webp" width="2880" height="1800" alt="An email asking to meet tomorrow at 3pm, with that day's calendar beside it and a warning that there is already a meeting then."></picture>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" style="padding: 56px 0 96px">
+    <h2>Your calendars, a key press away</h2>
+    <p class="lead">See a day, week, month or year from every account. Drag to add or move an event, or type “Lunch with Ann Friday 1pm”. Beside the inbox, Kite shows the free time left between today's meetings, and one click blocks it.</p>
+    <div class="window whole" style="margin-top: 36px">
+      <picture><source srcset="pictures/calendar-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/calendar.webp" width="2880" height="1800" alt="A week in Kite's calendar, with events from two accounts."></picture>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap pad">
+      <h2>And the rest of a working day</h2>
+      <div class="small">
+        <div><h3>One inbox, split your way</h3><p>Primary and Other to start with. Add Gmail's own tabs, or a part of your own such as everything from your company.</p></div>
+        <div><h3>Snooze and send later</h3><p>Snoozed mail comes back on time, on all your Macs. Kite has to be running, with its window open or closed.</p></div>
+        <div><h3>Reminders</h3><p>Hear about it when nobody has replied to something you sent.</p></div>
+        <div><h3>Works offline</h3><p>Read, search and sort your recent mail without a connection. Gmail catches up when you're back.</p></div>
+        <div><h3>One-time codes</h3><p>Sign-in codes appear above the inbox. Copy the newest one from any app with a shortcut.</p></div>
+        <div><h3>Snippets</h3><p>Save what you often write, with blanks that fill in the person's name.</p></div>
+        <div><h3>Free times</h3><p>Drag over your week and the times you can offer go into the email as text.</p></div>
+        <div><h3>Pictures stay off</h3><p>Pictures loaded from the web, which can tell senders you opened their email, wait until you allow them.</p></div>
+        <div><h3>Light and dark</h3><p>Follows your Mac, or stays the way you like it.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap pad private">
+    <div>
+      <h2>Your mail goes from Google to your Mac</h2>
+      <p class="lead">There is no Kite server in between, and no Kite account to make.</p>
+    </div>
+    <ul>
+      <li><h3>Kept on your Mac</h3><p>Your inbox and the last year are in a file on your disk. Older mail comes from Gmail when you ask for it.</p></li>
+      <li><h3>Logins in the macOS Keychain</h3><p>You sign in on Google's own page. Kite never sees your password.</p></li>
+      <li><h3>No tracking</h3><p>Kite collects nothing about you. Once a day it asks GitHub whether there is a newer version, and you can turn that off.</p></li>
+      <li><h3>Code you can read</h3><p>All of it is <a href="https://github.com/shivanan/kite">on GitHub</a>.</p></li>
+    </ul>
+  </section>
+
+  <section id="compare" class="wrap" style="padding-bottom: 88px">
+    <h2>Kite and Superhuman Mail</h2>
+    <p class="lead">Kite borrows Superhuman's best idea: email should be driven from the keyboard. Superhuman does more, on more devices, for a monthly price. Kite is free and stays on your Mac.</p>
+    <div class="table">
+      <table>
+        <caption>Checked on 31 December 2026.</caption>
+        <thead><tr><td></td><th scope="col">Kite</th><th scope="col">Superhuman Mail</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Price</th><td>Free</td><td>From $25 a month per person, billed yearly <a href="https://superhuman.com/plans/mail" aria-label="Superhuman's prices">[1]</a></td></tr>
+          <tr><th scope="row">Works on</th><td>Mac</td><td>Mac, Windows, web, iPhone and Android <a href="https://blog.superhuman.com/superhuman-now-works-wherever-you-do/" aria-label="Superhuman's platforms">[2]</a></td></tr>
+          <tr><th scope="row">Email accounts</th><td>Gmail and Google Workspace</td><td>Gmail and Outlook <a href="https://blog.superhuman.com/superhuman-now-works-wherever-you-do/" aria-label="Superhuman's accounts">[2]</a></td></tr>
+          <tr><th scope="row">All accounts in one inbox</th><td>Yes</td><td>No, one account at a time <a href="https://help.superhuman.com/hc/en-us/articles/38456456380051-Unified-Inbox" aria-label="Superhuman's help page on a unified inbox">[3]</a></td></tr>
+          <tr><th scope="row">Split inbox, snooze, send later, reminders, snippets, undo send</th><td>Yes</td><td>Yes</td></tr>
+          <tr><th scope="row">Calendar</th><td>Yes, with free times you paste into an email</td><td>Yes, with booking links for others to choose a time</td></tr>
+          <tr><th scope="row">AI writing and sorting</th><td>No</td><td>Yes, some of it only in the Business plan</td></tr>
+          <tr><th scope="row">Shared conversations and comments</th><td>No</td><td>Yes</td></tr>
+          <tr><th scope="row">See when people read your email</th><td>No</td><td>Yes</td></tr>
+          <tr><th scope="row">Setting up</th><td>You make a free Google Cloud client file first</td><td>Sign in with your email account</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="choose">
+      <div class="ours"><h3>Choose Kite if</h3><p>you live in Gmail on a Mac, want your mail kept there, and don't mind a one-time setup.</p></div>
+      <div><h3>Choose Superhuman if</h3><p>you need your phone, Windows or Outlook, want AI to help you write, or answer email as a team.</p></div>
+    </div>
+    <p class="notes">Superhuman's features are from <a href="https://superhuman.com/products/mail">its product page</a> and <a href="https://superhuman.com/plans/mail">plans</a>. Kite isn't connected with Superhuman or Google. Something out of date? <a href="https://github.com/shivanan/kite/issues">Tell us</a>.</p>
+  </section>
+
+  <section id="start" class="band">
+    <div class="wrap pad">
+      <h2>Setting up</h2>
+      <p class="lead">Kite has no shared Google registration, so you make your own. It is free, you do it once, and it means nobody else is involved in your login.</p>
+      <ol class="steps">
+        <li><div><h3>Download Kite</h3><p>Open <a href="https://github.com/shivanan/kite/releases/latest">the newest release</a> and drag Kite to Applications.</p></div></li>
+        <li><div><h3>Make a client file in Google Cloud</h3>
+          <ol>
+            <li>Create a project in <a href="https://console.cloud.google.com">Google Cloud</a>, and enable the Gmail API and the Google Calendar API.</li>
+            <li>Set up the Google Auth Platform with the audience External, and publish it to “In production”. In “Testing”, you would have to sign in again every week.</li>
+            <li>Create an OAuth client of the type Desktop app, and download its JSON file. Treat it like a password.</li>
+          </ol></div></li>
+        <li><div><h3>Sign in</h3><p>Choose <b>Continue with Google</b> in Kite and pick the file. Google warns that the app is unverified, which is expected: the app is yours. With a work account, your admin may have to allow it.</p></div></li>
+      </ol>
+      <p style="margin-top: 40px"><a class="button" href="https://github.com/shivanan/kite/releases/latest">Download for Mac</a></p>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>The people and emails in the pictures are made up.</p>
+  <a href="https://github.com/shivanan/kite">GitHub</a>
+  <a href="https://github.com/shivanan/kite/releases">Releases</a>
+  <a href="https://github.com/shivanan/kite/blob/main/docs/SHORTCUTS.md">All shortcuts</a>
+</footer>
+</body>
+</html>

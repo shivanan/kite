@@ -134,6 +134,7 @@ fn main() {
         selftest::selftest_theme,
         selftest::selftest_status,
         selftest::selftest_older,
+        selftest::selftest_tour,
         selftest::selftest_update,
         selftest::selftest_pictures,
         selftest::selftest_preview,

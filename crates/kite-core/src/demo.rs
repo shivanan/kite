@@ -97,6 +97,10 @@ fn mail(i: usize, me: &str) -> Mail {
 /// Adds three conversations to the first account: one with everything the conversation view can show, a very long one,
 /// and one with an invitation, meetings and shared files.
 pub fn showcase(store: &Store, now: i64) -> Result<()> {
+    store.save(store.accounts()?[0].id, &conversations(now))
+}
+
+fn conversations(now: i64) -> Vec<Mail> {
     const HOUR: i64 = 3_600_000;
     let me = "Alex Morgan <you@home.example>";
     let picture = |id: String, content_id: &str| File { attachment_id: id, name: "image001.png".into(), mime: "image/png".into(), size: 4_100, content_id: Some(content_id.into()), ..File::default() };
@@ -184,8 +188,52 @@ pub fn showcase(store: &Store, now: i64) -> Result<()> {
         });
         history = format!("<p><b>From:</b> {name}</p>{words}{}", quoted(&history));
     }
-    let account = store.accounts()?[0].id;
-    store.save(account, &mails)
+    mails
+}
+
+/// An ordinary morning, for the pictures on the website. Everyone and everything in it is made up.
+pub fn tour(store: &Store, now: i64) -> Result<()> {
+    // Minutes ago, account, sender, subject, text, unread, Gmail's category, label.
+    let emails: [(i64, usize, &str, &str, &str, bool, &str, bool); 14] = [
+        (12, 1, "Chloe Martin", "Launch checklist", "Two things left before Thursday: the release notes and a last look at the welcome page. Can you take the notes?", true, "PERSONAL", false),
+        (47, 0, "Ines Moreau", "Dinner on Saturday?", "We found the place with the lemon trees again. Table for six at 7:30, if you two are still free.", true, "PERSONAL", false),
+        (95, 1, "Ben Okafor", "Re: Pricing page, second draft", "Much clearer now. I would move the yearly price up and drop the last paragraph.", false, "PERSONAL", false),
+        (150, 1, "Farid Khan", "Notes from the customer calls", "Five calls, one clear theme: people want to get through their morning email before the first meeting.", false, "PERSONAL", false),
+        (290, 0, "Oak Street Dental", "Your appointment is confirmed", "See you soon. Please arrive ten minutes early, and bring your insurance card if it has changed.", false, "PERSONAL", false),
+        (1500, 0, "Hugo Costa", "Photos from the hike", "The one at the ridge is my favourite. Full size versions are in the album.", false, "PERSONAL", false),
+        (1620, 1, "Emma Berg", "Offer letter for the design role", "Here is the version with the new start date. If it looks right to you, I will send it this afternoon.", false, "PERSONAL", false),
+        (1710, 1, "Grace Liu", "Re: Budget for next quarter", "Approved. Please keep the travel line as it is, and send me the final sheet by Friday.", false, "PERSONAL", false),
+        (1900, 0, "Fern & Field Books", "Receipt for your order", "Thank you. Your two books leave our shop tomorrow morning.", false, "PERSONAL", true),
+        (3100, 1, "Kara Novak", "Welcome page copy", "I cut it by half. Read it once out loud and tell me where you stumble.", false, "PERSONAL", false),
+        (3300, 0, "Leo Rossi", "Spare key", "Left it with the neighbour on the second floor. Thanks again for watering the plants!", false, "PERSONAL", false),
+        (30, 0, "Trailhead Weekly", "Seven quiet walks for January", "Short days, long views: our favourite loops under ten kilometres.", true, "PROMOTIONS", false),
+        (200, 1, "Paper & Pine", "The winter sale starts today", "Notebooks, pens and calendars, up to 30% off until Sunday.", true, "PROMOTIONS", false),
+        (400, 1, "Buildboard", "Your weekly summary", "14 tasks finished, 3 waiting for review.", false, "UPDATES", false),
+    ];
+    // Not the very long one, which is only there to be long.
+    let mut mails = [conversations(now).into_iter().filter(|m| m.thread_id != "long").collect::<Vec<_>>(), vec![]];
+    for mail in &mut mails[0] {
+        // Placeholders that are only there for the tests.
+        mail.html = mail.html.take().map(|h| h.replace("<p><img src=\"cid:sig\" width=\"120\"></p>", ""));
+        mail.files.retain(|f| f.name != "2000018844.jpg");
+        for file in mail.files.iter_mut().filter(|f| f.name.starts_with("3f1d2a68")) {
+            (file.name, file.mime) = ("Floor plan, signed.pdf".into(), "application/pdf".into());
+        }
+    }
+    for (i, (minutes, account, name, subject, words, unread, category, receipt)) in emails.into_iter().enumerate() {
+        let mut labels = vec!["INBOX".to_string(), format!("CATEGORY_{category}")];
+        labels.extend(unread.then(|| "UNREAD".into()));
+        labels.extend(receipt.then(|| "Label_1".into()));
+        mails[account].push(Mail {
+            gmail_id: format!("tour{i}"), thread_id: format!("tour{i}"), date: now - minutes * 60_000, labels, from_name: name.into(),
+            from_addr: format!("{}@team.example", name.split(' ').next().unwrap_or(name).to_lowercase()), to: ["you@home.example", "you@work.example"][account].into(), subject: subject.into(),
+            snippet: words.into(), text: words.into(), html: Some(format!("<p>Hi Alex,</p><p>{words}</p><p>{}</p>", name.split(' ').next().unwrap_or(name))), ..Mail::default()
+        });
+    }
+    for (account, mails) in store.accounts()?.iter().zip(&mails) {
+        store.save(account.id, mails)?;
+    }
+    meeting(store, now)
 }
 
 /// Somebody asks to meet tomorrow.
