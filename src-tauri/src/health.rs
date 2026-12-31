@@ -94,6 +94,11 @@ pub async fn remove_account(handle: AppHandle, app: State<'_, App>, id: i64) -> 
     let removed = tauri::async_runtime::spawn_blocking(move || {
         store.remove_account(id).map_err(text)?;
         let _ = store.log(None, "user", "Removed an account", None);
+        // Should it come back one day, you decide again.
+        if let Ok(mut access) = store.assistants() {
+            access.accounts.retain(|a| *a != account.email);
+            let _ = store.set_assistants(&access);
+        }
         let login = if sample { Ok(()) } else { logins::forget(&account.email) };
         // The mail is gone from Kite either way. This also wipes it from the file.
         if let Err(e) = store.compact() {

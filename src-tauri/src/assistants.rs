@@ -1,15 +1,17 @@
-//! Answers assistants, and runs `kite mcp`, which they start to get here. See `kite_core::assistants` for what they may do.
+//! Answers assistants, has the settings for them, and runs `kite mcp`, which they start to get here. See `kite_core::assistants` for what they may do.
 
 use crate::act::now;
-use crate::app::{search_gmail, App};
-use kite_core::assistants::{self as rules, text, Answer, Given};
+use crate::app::{self, search_gmail, App};
+use kite_core::assistants::{self as rules, text, Access, Answer, Given};
+use kite_core::log::Entry;
 use kite_core::mcp::{self, Call, Reply};
 use kite_core::logins;
 use kite_core::store::Account;
+use serde::Serialize;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -125,4 +127,33 @@ async fn search(handle: &AppHandle, allowed: &[Account], given: &Given<'_>) -> A
     more |= rows.len() > limit;
     rows.truncate(limit);
     rules::found(&app.store, allowed, &rows, more)
+}
+
+#[derive(Serialize)]
+pub struct Settings {
+    access: Access,
+    /// Every account there is, to choose from.
+    accounts: Vec<String>,
+    /// This copy of Kite, which assistants have to start.
+    program: String,
+    /// What they asked for, newest first.
+    recent: Vec<Entry>,
+}
+
+#[tauri::command(async)]
+pub fn assistants(app: State<App>) -> app::Answer<Settings> {
+    let mut recent = app.store.activity(1000).map_err(text)?;
+    recent.retain(|e| e.who == "assistant");
+    recent.truncate(50);
+    Ok(Settings {
+        access: app.store.assistants().map_err(text)?,
+        accounts: app.store.accounts().map_err(text)?.into_iter().map(|a| a.email).collect(),
+        program: std::env::current_exe().map_err(text)?.to_string_lossy().into(),
+        recent,
+    })
+}
+
+#[tauri::command(async)]
+pub fn set_assistants(app: State<App>, access: Access) -> app::Answer<()> {
+    app.store.set_assistants(&access).map_err(text)
 }

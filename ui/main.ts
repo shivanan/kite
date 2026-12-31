@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
 import { setUpAccounts, type Account } from "./accounts";
 import { Agenda } from "./agenda";
+import { showAssistants } from "./assistants";
 import { chooseGmailTabs } from "./gmail-tabs";
 import { chooseWhere } from "./day-plan";
 import { CalendarScreen } from "./calendar";
@@ -1354,6 +1355,7 @@ const commands: Command[] = [
     { name: "Add account", keys: [], where: anywhere, run: () => $("add").click() },
     { name: "Status and activity", keys: [], where: anywhere, run: openStatus },
     { name: "Remove an account", keys: [], where: anywhere, run: openStatus },
+    { name: "Use Kite from Claude or ChatGPT", also: ["Assistants", "MCP server", "AI", "Codex"], keys: [], where: anywhere, run: () => attempt(showAssistants) },
     { name: "Check for updates", keys: [], where: anywhere, run: () => attempt(checkForUpdates) },
   ]),
   ...group("Calendar", calendar.commands()),

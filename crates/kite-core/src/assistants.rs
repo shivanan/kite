@@ -139,7 +139,7 @@ impl Store {
     pub fn allowed(&self, tool: &str) -> Answer<Vec<Account>> {
         let tool = TOOLS.iter().find(|t| t.name == tool).ok_or("Kite has no such tool.")?;
         let access = self.assistants().map_err(text)?;
-        let how = "in Kite, by clicking the sync status at the bottom left";
+        let how = "in Kite, by pressing Cmd+K and choosing \"Use Kite from Claude or ChatGPT\"";
         if !access.on {
             return Err(format!("The user hasn't let assistants use Kite. They can turn it on {how}."));
         }

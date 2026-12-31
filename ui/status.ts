@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Account } from "./accounts";
+import { showAssistants } from "./assistants";
 import { confirm } from "./menu";
 import type { Updates } from "./updates";
 
@@ -13,7 +14,7 @@ interface Health {
   counts: { messages: number; downloading: number; older: number; failed: number; changes: number; drafts: number; scheduled: number; snoozed: number };
 }
 
-interface Entry {
+export interface Entry {
   at: number;
   account: string | null;
   who: string;
@@ -102,9 +103,8 @@ function detail({ counts: c, calendar, eventChanges }: Health) {
   ].filter(Boolean).join(" · ");
 }
 
-function activity(e: Entry) {
+export function activity(e: Entry, who = { user: "", undo: "Undo: ", assistant: "Assistant: " }[e.who] ?? "Kite: ") {
   const row = part("li", "");
-  const who = { user: "", undo: "Undo: ", assistant: "Assistant: " }[e.who] ?? "Kite: ";
   const about = e.subject ? `: ${e.subject}` : e.count > 1 ? `: ${e.count} conversations` : "";
   row.append(part("time", time(e.at)), part("span", `${who}${e.what}${about}`), part("small", [e.waiting && "waiting for Gmail", e.account].filter(Boolean).join(" · ")));
   if (e.problem) row.append(part("em", e.problem));
@@ -181,7 +181,7 @@ export async function showStatus(beforeRemoving: () => Promise<unknown>, removed
       `mail file ${size(all.size)}`, `${size(all.free)} free on this disk`, `Kite ${all.updates.current}`,
     ].join(" · ");
     $("health-file").title = all.folder;
-    $("health-activity").replaceChildren(...(all.activity.length ? all.activity.map(activity) : [part("li", "Nothing yet.")]));
+    $("health-activity").replaceChildren(...(all.activity.length ? all.activity.map((e) => activity(e)) : [part("li", "Nothing yet.")]));
   }
 
   message.textContent = "";
@@ -192,6 +192,10 @@ export async function showStatus(beforeRemoving: () => Promise<unknown>, removed
   $("health-check").onclick = () => void attempt("", () => invoke("check_now"));
   $("health-backup").onclick = () => void attempt("Backing up…", () => invoke("back_up"));
   $("health-retry").onclick = () => void attempt("", () => invoke("retry_downloads"));
+  $("health-assistants").onclick = () => {
+    dialog.close();
+    void showAssistants();
+  };
   $("health-close").onclick = () => dialog.close();
   const timer = window.setInterval(() => void draw().catch(() => {}), 2000);
   dialog.onclose = () => {

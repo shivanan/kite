@@ -276,11 +276,29 @@
       <p id="health-file"></p>
       <button id="health-check">Check for mail now</button>
       <button id="health-backup">Back up now</button>
+      <button id="health-assistants">Claude and ChatGPT…</button>
       <button id="health-retry" hidden>Try failed downloads again</button>
       <p id="health-message" role="status"></p>
       <h1>Activity</h1>
       <ul id="health-activity" tabindex="0" aria-label="Activity"></ul>
       <button id="health-close">Close</button>
+    </dialog>
+    <dialog id="assistants" aria-labelledby="assistants-title">
+      <h1 id="assistants-title">Claude and ChatGPT</h1>
+      <p>They can look things up in your mail and calendar for you. What they read goes to the company that runs them, Anthropic or OpenAI. They can never send email.</p>
+      <p><label><input id="assistants-on" type="checkbox" />Let assistants use Kite</label></p>
+      <fieldset id="assistants-more">
+        <legend>In these accounts</legend>
+        <div id="assistants-accounts"></div>
+        <p><label><input id="assistants-changes" type="checkbox" />Let them make changes</label> <span>Write drafts for you to send, archive, label and snooze mail, and add or change events without guests.</span></p>
+        <h2>Connect one</h2>
+        <div id="assistants-setup"></div>
+        <p id="assistants-how" role="status"></p>
+      </fieldset>
+      <p id="assistants-problem" role="alert"></p>
+      <h2>What they asked for</h2>
+      <ul id="assistants-recent" tabindex="0" aria-label="What they asked for"></ul>
+      <button type="button" id="assistants-close">Close</button>
     </dialog>
     <dialog id="setup">
       <h1>Add a Gmail account</h1>

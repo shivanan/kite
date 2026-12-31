@@ -701,6 +701,22 @@ dialog button, dialog input { margin: 4px 0; }
 #include-yes:disabled { opacity: .5; }
 
 #confirm-text { white-space: pre-line; margin-top: 0; overflow-wrap: anywhere; }
+#assistants { width: 560px; max-width: none; }
+#assistants h2 { margin: var(--space-4) 0 var(--space-1); font: inherit; font-weight: 600; }
+#assistants p { margin: var(--space-2) 0; color: var(--ink-muted); }
+#assistants p:empty { display: none; }
+#assistants fieldset { margin: 0; padding: 0; border: 0; }
+#assistants fieldset:disabled { opacity: 0.5; }
+#assistants legend { padding: 0; font-weight: 600; }
+#assistants label { display: flex; align-items: center; gap: var(--space-2); padding: 3px 0; color: var(--ink); }
+#assistants label input { flex: none; width: 14px; height: 14px; margin: 0; padding: 0; accent-color: var(--accent); }
+#assistants label + span { display: block; padding-left: calc(14px + var(--space-2)); }
+#assistants-setup { display: flex; gap: var(--space-2); }
+#assistants-problem { color: var(--danger); }
+#assistants-recent { height: 120px; overflow: auto; list-style: none; margin: 0; padding: 0; }
+#assistants-recent li { display: grid; grid-template-columns: 100px 1fr auto; gap: 0 10px; padding: 4px 0; }
+#assistants-recent :is(time, small) { color: var(--ink-muted); }
+#assistants-recent span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #health { width: 620px; max-width: none; }
 #health ul { list-style: none; margin: 0; padding: 0; }
 #health p, #health small, #health time { color: var(--ink-muted); }
