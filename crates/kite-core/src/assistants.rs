@@ -5,6 +5,7 @@
 
 use crate::actions::{Action, Target};
 use crate::compose::{self, Content};
+use crate::event_changes::{EventChange, Fields, Which};
 use crate::mail::Mail;
 use crate::store::{Account, Store, Thread, ThreadRow};
 use crate::{attachments, codes, quotes, Result};
@@ -138,7 +139,28 @@ const TOOLS: &[Tool] = &[
         about: "Takes conversations out of the inbox and brings them back at a time.",
         takes: || (json!({"conversations": conversations(), "until": {"type": "string", "description": "On the user's clock, such as 2026-12-31T09:00."}}), &["conversations", "until"]),
     },
+    Tool {
+        name: "add_event", title: "Add an event", changes: true,
+        about: "Adds an event to one of the user's calendars. It can't invite anybody: the user can add guests in Kite.",
+        takes: || (json!({
+            "calendar": {"type": "integer", "description": "One that list_accounts says can be changed."},
+            "title": {"type": "string"}, "start": a_time(), "end": a_time(), "place": {"type": "string"}, "notes": {"type": "string"},
+            "google_meet": {"type": "boolean", "description": "Give it a video link."},
+        }), &["calendar", "title", "start", "end"]),
+    },
+    Tool {
+        name: "change_event", title: "Change an event", changes: true,
+        about: "Changes an event of the user's own that has no guests. Of a repeating event, only that date changes. Whatever is left out stays as it is.",
+        takes: || (json!({
+            "event": {"type": "string", "description": "As see_calendar gives it."},
+            "title": {"type": "string"}, "start": a_time(), "end": a_time(), "place": {"type": "string"}, "notes": {"type": "string"},
+        }), &["event"]),
+    },
 ];
+
+fn a_time() -> Value {
+    json!({"type": "string", "description": "On the user's clock, such as 2026-12-31T09:00, or 2026-12-31 for whole days. The end of whole days is the first day after them."})
+}
 
 fn conversations() -> Value {
     json!({"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MOST_ROWS, "description": "As search_mail gives them. Emails that arrived since are left alone."})
@@ -525,6 +547,41 @@ fn plain_time(written: &str) -> Option<&str> {
     })).then_some(short)
 }
 
+/// What an assistant may set on an event. Never guests, because Google would show it to them.
+fn event_fields(given: &Given) -> Answer<Fields> {
+    let time = |name: &str| match given.text(name)? {
+        Some(t) => plain_time(t).map(|t| Some(t.replace(' ', "T"))).ok_or_else(|| format!("`{name}` has to be on the user's clock, such as 2026-12-31T09:00, or a day such as 2026-12-31.")),
+        None => Ok(None),
+    };
+    // Empty text clears a field.
+    let words = |name: &str| given.0[name].as_str().map(str::to_string);
+    let fields = Fields { title: words("title"), start: time("start")?, end: time("end")?, place: words("place"), notes: words("notes"), ..Fields::default() };
+    if fields.start.is_some() != fields.end.is_some() {
+        return Err("Give both `start` and `end`.".into());
+    }
+    Ok(fields)
+}
+
+pub fn add_event(store: &Store, allowed: &[Account], given: &Given, now: i64) -> Answer<Vec<EventChange>> {
+    let calendar = given.number("calendar")?.ok_or("`calendar` is missing.")? as i64;
+    let known = store.calendars().map_err(text)?;
+    if !known.iter().any(|c| c.id == calendar && c.yours && allowed.iter().any(|a| a.id == c.account_id)) {
+        return Err("Assistants can't change that calendar. list_accounts has those they can.".into());
+    }
+    given.needed("title")?;
+    let fields = Fields { calendar: Some(calendar), meet: given.yes("google_meet").then_some(true), ..event_fields(given)? };
+    store.add_event_by("assistant", &fields, false, now).map_err(text)
+}
+
+pub fn change_event(store: &Store, allowed: &[Account], given: &Given, now: i64) -> Answer<Vec<EventChange>> {
+    let (id, key) = event(store, allowed, given.needed("event")?)?;
+    let details = store.event_details(id, &key, now).map_err(text)?.ok_or("That event is gone.")?;
+    if !details.event.guests.is_empty() {
+        return Err("That event has guests, who would see the change. Only the user can change it, in Kite.".into());
+    }
+    store.change_event_by("assistant", id, &key, Which::One, &event_fields(given)?, false, now).map_err(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -772,6 +829,30 @@ mod tests {
         for bad in ["2026-12-31T09:00Z", "2026-12-31T09:00+05:30", "2026-12-31T09:00:00-08:00", "2026-12-31", "tomorrow", "2026-13-31T09:00", ""] {
             assert!(moment(&Given(&json!({"until": bad})), "until").is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn events_are_added_and_changed_without_guests() {
+        let (_dir, store) = sample();
+        let home = store.allowed("see_calendar").unwrap();
+        let calendars = store.calendars().unwrap();
+        let id = |name: &str| calendars.iter().find(|c| c.name == name).unwrap().id;
+        let new = |calendar: i64, start: &str, end: &str| add_event(&store, &home, &Given(&json!({"calendar": calendar, "title": "Dry cleaning", "start": start, "end": end, "guests": ["eve@x.test"]})), NOW);
+        let added = new(id("Family"), "2027-01-02T09:00", "2027-01-02T09:30").unwrap();
+        assert!(added.len() == 1 && !added[0].notify && !format!("{:?}", added[0].edit).contains("eve@x.test"), "{added:?}");
+        assert_eq!(store.activity(1).unwrap()[0].who, "assistant");
+        for (calendar, start, end) in [(id("Holidays"), "2027-01-02", "2027-01-03"), (id("Product team"), "2027-01-02", "2027-01-03"), (999, "2027-01-02", "2027-01-03"),
+            (id("Family"), "2027-01-02T09:00Z", "2027-01-02T10:00Z"), (id("Family"), "2027-01-02T10:00", "2027-01-02T09:00")] {
+            assert!(new(calendar, start, end).is_err(), "{calendar} {start}");
+        }
+
+        let seen = see_calendar(&store, &home, &Given(&json!({"from": "2026-12-28", "to": "2027-01-05"})), NOW).unwrap();
+        let named = |title: &str| seen["events"].as_array().unwrap().iter().find(|e| e["title"] == title).unwrap()["event"].clone();
+        let change = |given: Value| change_event(&store, &home, &Given(&given), NOW);
+        assert_eq!(change(json!({"event": named("Dry cleaning"), "place": "Main Street"})).unwrap().len(), 1);
+        assert!(change(json!({"event": named("Dry cleaning"), "place": "Main Street"})).unwrap().is_empty(), "nothing new");
+        assert!(change(json!({"event": named("Dry cleaning"), "start": "2027-01-02T11:00"})).unwrap_err().contains("both"));
+        assert!(change(json!({"event": named("Site visit: level 2 handover"), "title": "Mine now"})).unwrap_err().contains("guests"));
     }
 
     #[test]

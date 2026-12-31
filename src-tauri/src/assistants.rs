@@ -5,6 +5,7 @@ use crate::app::{self, search_gmail, App};
 use kite_core::assistants::{self as rules, text, Access, Answer, Given};
 use kite_core::actions::{Action, Target};
 use kite_core::compose::{Content, Kind};
+use kite_core::event_changes::EventChange;
 use kite_core::log::Entry;
 use kite_core::mcp::{self, Call, Reply};
 use kite_core::logins;
@@ -105,6 +106,8 @@ async fn run(handle: &AppHandle, call: &Call) -> Answer {
         }
         // These reach the activity list by themselves.
         "archive" | "label" => return sort(handle, &allowed, call),
+        "add_event" => return plan(handle, call, "added an event", rules::add_event(store, &allowed, &given, now())?),
+        "change_event" => return plan(handle, call, "changed an event", rules::change_event(store, &allowed, &given, now())?),
         "snooze" => return snooze(handle, &allowed, call).await,
         _ => return Err("Kite has no such tool.".into()),
     };
@@ -167,6 +170,16 @@ fn finish(handle: &AppHandle, call: &Call, undo: Undo) -> Answer {
     let _ = handle.emit("mail-changed", ());
     let _ = handle.emit("notice", format!("{what}. Z undoes it."));
     Ok(json!({"done": true, "note": "The user can undo it in Kite with Z."}))
+}
+
+/// The same for a change to your calendar.
+fn plan(handle: &AppHandle, call: &Call, done: &str, changes: Vec<EventChange>) -> Answer {
+    let what = format!("{} {done}", call.client);
+    if !crate::agenda::changed(handle, &handle.state::<App>(), changes, &what) {
+        return Ok(json!({"done": false, "why": "It was so already."}));
+    }
+    let _ = handle.emit("notice", format!("{what}. Z undoes it."));
+    Ok(json!({"done": true, "note": "Nobody was invited or told. The user can undo it in Kite with Z."}))
 }
 
 fn keep_draft(handle: &AppHandle, call: &Call, account: i64, content: Content) -> Answer {

@@ -97,7 +97,7 @@ pub fn event_form(app: State<App>, id: i64, key: String) -> Answer<Form> {
 }
 
 /// Returns whether anything was different.
-fn changed(handle: &AppHandle, app: &App, changes: Vec<EventChange>, what: &str) -> bool {
+pub fn changed(handle: &AppHandle, app: &App, changes: Vec<EventChange>, what: &str) -> bool {
     if changes.is_empty() {
         return false;
     }

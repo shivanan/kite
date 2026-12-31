@@ -1103,10 +1103,15 @@ impl Store {
     }
 
     pub fn add_event(&self, fields: &Fields, notify: bool, now: i64) -> Result<Vec<EventChange>> {
-        self.add_event_in(fields, notify, now, &TimeZone::system())
+        self.add_event_by("user", fields, notify, now)
     }
 
-    fn add_event_in(&self, fields: &Fields, notify: bool, now: i64, here: &TimeZone) -> Result<Vec<EventChange>> {
+    /// `who` is for the activity list.
+    pub fn add_event_by(&self, who: &str, fields: &Fields, notify: bool, now: i64) -> Result<Vec<EventChange>> {
+        self.add_event_for(who, fields, notify, now, &TimeZone::system())
+    }
+
+    fn add_event_for(&self, who: &str, fields: &Fields, notify: bool, now: i64, here: &TimeZone) -> Result<Vec<EventChange>> {
         self.write(|tx| {
             let calendar = fields.calendar.ok_or(Error::Unusable("Choose a calendar first."))?;
             let place = writable(tx, calendar)?;
@@ -1123,7 +1128,7 @@ impl Store {
             let mut body = change.apply(&body);
             let id = new_id();
             body["id"] = id.as_str().into();
-            note(tx, Some(place.account), "user", "Added an event", None, None)?;
+            note(tx, Some(place.account), who, "Added an event", None, None)?;
             Ok(vec![queue(tx, None, New { account: place.account, calendar, event: &id, edit: Edit::Add { body }, seen: &Value::Null }, notify, now + UNDO)?])
         })
     }
@@ -1181,11 +1186,22 @@ impl Store {
 
     /// Returns what goes to Google, for undo. Empty if nothing was different.
     pub fn change_event(&self, id: i64, date: &str, which: Which, fields: &Fields, notify: bool, now: i64) -> Result<Vec<EventChange>> {
-        self.change_event_in(id, date, which, fields, notify, now, &TimeZone::system())
+        self.change_event_by("user", id, date, which, fields, notify, now)
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn change_event_by(&self, who: &str, id: i64, date: &str, which: Which, fields: &Fields, notify: bool, now: i64) -> Result<Vec<EventChange>> {
+        self.change_event_for(who, id, date, which, fields, notify, now, &TimeZone::system())
+    }
+
+    #[cfg(test)]
+    #[allow(clippy::too_many_arguments)]
     fn change_event_in(&self, id: i64, date: &str, which: Which, fields: &Fields, notify: bool, now: i64, here: &TimeZone) -> Result<Vec<EventChange>> {
+        self.change_event_for("user", id, date, which, fields, notify, now, here)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn change_event_for(&self, who: &str, id: i64, date: &str, which: Which, fields: &Fields, notify: bool, now: i64, here: &TimeZone) -> Result<Vec<EventChange>> {
         self.write(|tx| {
             let t = target(tx, id, date)?;
             if owner(&t.body).is_some() {
@@ -1224,7 +1240,7 @@ impl Store {
                     crate::event_emails::copy_email(tx, t.account, series["id"].as_str().unwrap_or_default(), &new_id)?;
                     let cut = Change { set: Map::from_iter([("recurrence".to_string(), before.into())]), cut: Some(place(&t.original)), twin: Some(new_id.clone()), ..Change::default() };
                     done.push(add(Edit::Change(cut), series["id"].as_str().unwrap_or_default(), series, Some(done[0].op))?);
-                    note(tx, Some(t.account), "user", "Changed an event", None, None)?;
+                    note(tx, Some(t.account), who, "Changed an event", None, None)?;
                     return Ok(done);
                 }
                 _ => {
@@ -1260,7 +1276,7 @@ impl Store {
                 done.push(queue(tx, op, New { account: t.account, calendar, event: &event, edit: Edit::Change(change), seen: &seen }, notify, due)?);
             }
             if !done.is_empty() {
-                note(tx, Some(t.account), "user", "Changed an event", None, None)?;
+                note(tx, Some(t.account), who, "Changed an event", None, None)?;
             }
             Ok(done)
         })
