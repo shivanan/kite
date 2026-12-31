@@ -199,7 +199,7 @@ fn card(i: usize, m: &StoredMail, view: &View, images: &[(String, String)]) -> S
         "<details class=\"k-card\" open><summary class=\"k-card-head\"><span class=\"k-avatar k-tone-{}\" aria-hidden=\"true\">{}</span>\
          <a class=\"k-card-who\" target=\"_top\" draggable=\"false\" href=\"{}details/{i}\" title=\"Show or hide details\"><b title=\"{}\">{}</b><span class=\"k-card-to\">to {}</span></a>\
          <span class=\"k-card-snip\">{}</span>{count}<span class=\"k-card-hits\"></span><time title=\"{}\">{}</time></summary>\
-         <dl class=\"kite-head\">{}</dl><div class=\"k-card-body\">{}</div>{pills}</details>",
+         <dl class=\"kite-head\">{}</dl>{pills}<div class=\"k-card-body\">{}</div></details>",
         people::sender_tone(mail, view.me), text(&people::initials(&mail.from_name)), view.actions, text(&mail.from_addr), text(&mail.from_name),
         text(&people::recipients(&mail.to, view.me)), text(&mail.snippet), dates::full(mail.date), dates::day_and_time(mail.date, view.now),
         details(mail, None), shown)

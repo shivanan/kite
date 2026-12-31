@@ -774,10 +774,12 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     $("rail-show").click();
     docs().click();
     check("filters narrow the rail", files().length === 6 && docs().ariaSelected === "true", `${files().length}`);
-    await scroll(reader.contentWindow!.scrollY + doc().querySelector(".k-card-files")!.getBoundingClientRect().top - 300);
+    const above = [...doc().querySelectorAll(".k-card-files")].map((f) => f.getBoundingClientRect().bottom <= f.parentElement!.querySelector(".k-card-body")!.getBoundingClientRect().top);
+    check("an email's attachments are above its text", above.length === 5 && above.every(Boolean), above.join());
+    await scroll(reader.contentWindow!.scrollY + doc().querySelectorAll(".k-file-pill")[1].getBoundingClientRect().top - 300);
     await at(doc().querySelectorAll(".k-file-pill")[1], true);
     await wait(600);
-    check("clicking a file under an email opens Quick Look", await invoke<boolean>("selftest_look"));
+    check("clicking a file in an email opens Quick Look", await invoke<boolean>("selftest_look"));
     await wait(300);
     reader.focus();
     await scroll(0);
