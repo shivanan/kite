@@ -160,6 +160,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   const row = () => list.querySelector<HTMLElement>('li[aria-selected="true"]')?.dataset.id;
   const title = () => $("place-name").textContent;
   let paused: Promise<unknown> = Promise.resolve();
+  /** The sample conversations made for this test. */
+  let library: number[] = [];
   const typeInMenu = async (words: string) => {
     $<HTMLInputElement>("menu-search").value = words;
     $("menu-search").dispatchEvent(new Event("input"));
@@ -552,7 +554,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   };
   /** The design's own conversation, and one with 60 emails. */
   const conversationView = async () => {
-    const [showcase, long, visit] = await invoke<number[]>("selftest_showcase");
+    const [showcase, long, visit] = (library = await invoke<number[]>("selftest_showcase"));
     await refresh();
     const openIt = async (id: number) => {
       shows(String(id))!.click();
@@ -1482,6 +1484,34 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
 
   await inboxView();
   await conversationView();
+
+  // Files from the conversation: an answer to the email with the invoice, which has three.
+  const start = async (kind: string) => {
+    const { messages } = await invoke<{ messages: { id: number }[] }>("thread", { id: library[0] });
+    const { id } = await invoke<{ id: number }>("answer_draft", { thread: library[0], message: messages[4].id, kind });
+    await invoke("write", { id, target: null, note: null, fresh: true });
+    await wait(500);
+  };
+  const attached = () => inPage<string[]>(`return [...$("draft-files").children].map((b) => b.textContent.split(" (")[0]);`);
+  await start("replyAll");
+  const unasked = await attached();
+  await pen("k", 40, "cmd");
+  await chooseCommand("include original");
+  mail = await see();
+  const originals = ["Invoice HL-2041.pdf", "Payment slip - HL-2041-A.pdf", "2000018844.jpg"];
+  check("the email's own attachments can go along with the answer", !unasked?.length && (await attached()).join() === originals.join() && mail.message === "3 attachments included." && mail.focus === "editor", `${unasked}; ${await attached()}; ${mail.message}; ${mail.focus}`);
+  await pictureOf("compose-included");
+  await pen("k", 40, "cmd");
+  check("and aren't offered again", !(await see()).commands.includes("Include original attachments"), (await see()).commands.join("; "));
+  await pen("\u001b", 53);
+  await pen("<", 43, "cmd+shift");
+  await allClosed();
+  await start("forward");
+  await pen("k", 40, "cmd");
+  check("a forward has them from the start", (await attached()).length === 3 && !(await see()).commands.includes("Include original attachments"), `${await attached()}`);
+  await pen("\u001b", 53);
+  await pen("<", 43, "cmd+shift");
+  await allClosed();
 
   await type("k", 40, "cmd");
   await choose("status and act");

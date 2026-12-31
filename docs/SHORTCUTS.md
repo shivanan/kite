@@ -78,6 +78,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Edit subject | Cmd+Shift+S | works |
 | Superhuman AI | Cmd+J | not in version 1 |
 | Attach | Cmd+Shift+U | works |
+| Include original attachments | none | in the command menu of an answer (Kite) |
 | Discard draft | Cmd+Shift+, | works |
 | Instant intro (sender to Bcc) | Cmd+Shift+I | works |
 | Remind me | Cmd+Shift+H | works |

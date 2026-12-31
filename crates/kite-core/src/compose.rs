@@ -38,6 +38,8 @@ pub struct Content {
     /// Gmail's conversation and the local message being answered.
     pub thread: Option<String>,
     pub answers: Option<i64>,
+    /// The local message this began from. Unlike `answers`, forwards have it too.
+    pub about: Option<i64>,
     /// Bring the conversation back at this time if nobody has answered.
     pub remind: Option<i64>,
 }
@@ -199,6 +201,7 @@ pub fn answer(kind: Kind, original: &StoredMail, headers: Option<&Headers>, send
         // Gmail starts a new conversation for forwards.
         thread: (kind != Kind::Forward).then(|| mail.thread_id.clone()),
         answers: (kind != Kind::Forward).then_some(original.id),
+        about: Some(original.id),
         ..Content::default()
     }
 }
@@ -560,7 +563,7 @@ mod tests {
         let o = original("ann@x.test", "me@x.test");
         let forward = answer(Kind::Forward, &o, None, &senders());
         assert_eq!((forward.files.len(), forward.to.as_str(), forward.thread.as_deref()), (2, "", None));
-        assert_eq!(forward.subject, "Fwd: Plan");
+        assert_eq!((forward.subject.as_str(), forward.answers, forward.about), ("Fwd: Plan", None, Some(7)));
         let reply = answer(Kind::Reply, &o, None, &senders());
         assert_eq!(reply.files.len(), 1);
         assert_eq!(reply.thread.as_deref(), Some("t1"));

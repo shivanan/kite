@@ -1,5 +1,7 @@
 //! Which files in a conversation are real attachments, and which are only part of how an email looks.
 
+use crate::compose::{Attached, Source};
+use crate::dates;
 use crate::links::{meetings, shared_files, Link};
 use crate::mail::{File, Mail};
 use crate::store::StoredMail;
@@ -58,6 +60,46 @@ pub fn list(messages: &[StoredMail]) -> Vec<Listed> {
             }
         }
     }
+    all
+}
+
+/// A file of a conversation that an answer can carry too.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Includable {
+    /// The email it came in.
+    pub message: i64,
+    pub sender: String,
+    pub day: String,
+    pub kind: &'static str,
+    /// As in `Listed`.
+    pub version: usize,
+    /// A later email has the same file.
+    pub repeated: bool,
+    pub file: Attached,
+}
+
+/// Every real file of a conversation, oldest first. Links and signature images are left out.
+pub fn includable(messages: &[StoredMail], now: i64) -> Vec<Includable> {
+    let mut seen = HashSet::new();
+    let listed = list(messages);
+    let mut all: Vec<_> = listed.iter().rev().filter(|l| !l.hidden).filter_map(|l| {
+        let m = &messages[l.message];
+        let file = &m.mail.files[m.file_ids.iter().position(|id| Some(*id) == l.id)?];
+        Some(Includable {
+            message: m.id,
+            sender: m.mail.from_name.clone(),
+            day: dates::day(m.mail.date, now),
+            kind: l.kind,
+            version: l.version,
+            repeated: !seen.insert((l.name.to_lowercase(), l.version)),
+            file: Attached {
+                name: file.name.clone(), mime: file.mime.clone(), size: file.size, content_id: None,
+                source: Source::Gmail { message: m.mail.gmail_id.clone(), attachment: file.attachment_id.clone() },
+            },
+        })
+    }).collect();
+    all.reverse();
     all
 }
 
@@ -206,6 +248,20 @@ mod tests {
         ];
         let shown: Vec<_> = list(&[email(1, "<img src=\"cid:logo@x\">", files)]).into_iter().filter(|f| !f.hidden).map(|f| f.name).collect();
         assert_eq!(shown, ["site.png", "image.png", "scan.png", "contract.pdf"]);
+    }
+
+    #[test]
+    fn answers_can_carry_each_real_file_of_the_conversation() {
+        let budget = |size| file("Budget.xlsx", "", size);
+        let messages = [
+            email(1, "<a href=\"https://docs.google.com/document/d/abc/edit\">Plan</a>", vec![budget(10), file("image001.png", "image/png", 4_000)]),
+            email(2, "", vec![budget(20), file("map.pdf", "", 5)]),
+            email(3, "", vec![budget(20)]),
+        ];
+        let found = includable(&messages, 0);
+        let about: Vec<_> = found.iter().map(|f| (f.message, f.file.name.as_str(), f.version, f.repeated)).collect();
+        assert_eq!(about, [(1, "Budget.xlsx", 1, false), (2, "Budget.xlsx", 2, true), (2, "map.pdf", 1, false), (3, "Budget.xlsx", 2, false)]);
+        assert!(found.iter().all(|f| f.file.content_id.is_none() && matches!(f.file.source, Source::Gmail { .. })));
     }
 
     #[test]

@@ -5,6 +5,7 @@ import { addressOf, companyOf, isOutside, mentionIn, nameOf, whoMatches } from "
 import { dataUrl, filesIn, isOwnPicture, readPicture, toShown, toStored } from "./pictures";
 import { Recipients } from "./recipients";
 import { pickFreeTimes } from "./free-times";
+import type { Includable } from "./include";
 import { fill, firstBlank, loadSnippets, selectBlank, snippetItems } from "./snippets";
 import { Suggestions } from "./suggestions";
 import type { say } from "./toast";
@@ -15,7 +16,7 @@ export interface Target {
   newest: number;
 }
 
-interface Attached {
+export interface Attached {
   name: string;
   mime: string;
   size: number;
@@ -34,6 +35,8 @@ interface Content {
   files: Attached[];
   thread: string | null;
   answers: number | null;
+  /** The message it began from, for forwards too. Older drafts don't have it. */
+  about?: number | null;
   /** Bring the conversation back then if nobody has answered. */
   remind: number | null;
 }
@@ -48,6 +51,11 @@ export interface Draft {
   updated: number;
 }
 
+interface Around {
+  account: number;
+  files: Includable[];
+}
+
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const form = $<HTMLFormElement>("compose");
 const editor = $("editor");
@@ -56,6 +64,9 @@ const subject = $<HTMLInputElement>("draft-subject");
 const below = $<HTMLDetailsElement>("below");
 const belowPage = $<HTMLIFrameElement>("below-page");
 const fileInput = $<HTMLInputElement>("attach-file");
+
+/** The same as `MAX_FILES` in compose.rs. */
+export const MOST_BYTES = 18_000_000;
 
 const EMOJI: Record<string, string> = {
   smile: "🙂", grin: "😀", joy: "😂", wink: "😉", heart: "❤️", thumbsup: "👍", thumbsdown: "👎", clap: "👏", tada: "🎉", fire: "🔥",
@@ -67,7 +78,7 @@ const EMOJI: Record<string, string> = {
 export class Composer {
   private draft: Draft | null = null;
   private target: Target | null = null;
-  private original = "";
+  private untouched = "";
   private fresh = false;
   private saveTimer = 0;
   private saving: Promise<unknown> = Promise.resolve();
@@ -77,6 +88,9 @@ export class Composer {
   private past: string[][] = [];
   /** Every picture put in the text, by content ID. Undo can bring back one that is gone, so they are all kept until you close. */
   private readonly pictures = new Map<string, Attached>();
+  /** The files of the conversation this email is part of, oldest first, and the account that has them. */
+  private around: Around | null = null;
+  private senders: { account: number; email: string; name: string }[] = [];
   /** You are dragging something that is already in the text. */
   private moving = false;
 
@@ -135,18 +149,9 @@ export class Composer {
     editor.innerHTML = toShown(c.html);
     this.pictures.clear();
     for (const file of c.files) if (isOwnPicture(file.contentId)) this.pictures.set(file.contentId!, file);
-    const senders = await invoke<{ account: number; email: string; name: string }[]>("senders");
-    // An answer has to come from the account that holds the conversation.
-    const fixed = c.thread !== null || c.files.some((f) => f.source.from === "gmail");
-    from.replaceChildren(
-      ...senders.filter((s) => !fixed || s.account === draft.accountId).map((s) => {
-        const option = document.createElement("option");
-        option.value = JSON.stringify([s.account, s.email]);
-        option.textContent = s.name ? `${s.name} <${s.email}>` : s.email;
-        return option;
-      }),
-    );
-    from.value = JSON.stringify([draft.accountId, c.from]);
+    void this.lookAround();
+    this.senders = await invoke("senders");
+    this.drawSenders(c.from);
     $("draft-note").textContent = draft.note;
     $("draft-note").hidden = !draft.note;
     $("draft-message").textContent = "";
@@ -156,12 +161,27 @@ export class Composer {
     this.drawReminder();
     this.hasSnippets = (await loadSnippets()).length > 0;
     form.hidden = false;
-    this.original = this.fingerprint();
+    this.untouched = this.fingerprint();
     if (!c.to) this.people.to.focus();
     else {
       editor.focus();
       getSelection()?.setPosition(editor, 0);
     }
+  }
+
+  private drawSenders(chosen: string) {
+    const { accountId, content } = this.draft!;
+    // An answer has to come from the account that holds the conversation, and so do its files.
+    const fixed = content.thread !== null || content.files.some((f) => f.source.from === "gmail");
+    from.replaceChildren(
+      ...this.senders.filter((s) => !fixed || s.account === accountId).map((s) => {
+        const option = document.createElement("option");
+        option.value = JSON.stringify([s.account, s.email]);
+        option.textContent = s.name ? `${s.name} <${s.email}>` : s.email;
+        return option;
+      }),
+    );
+    from.value = JSON.stringify([accountId, chosen]);
   }
 
   private read(): Content {
@@ -205,7 +225,7 @@ export class Composer {
   async close(message?: string) {
     const draft = this.draft;
     if (!draft) return;
-    if (this.fresh && this.fingerprint() === this.original && !draft.content.files.some((f) => f.source.from === "copy")) {
+    if (this.fresh && this.fingerprint() === this.untouched && !draft.content.files.some((f) => f.source.from === "copy")) {
       await invoke("discard_draft", { id: draft.id, undoable: false });
     } else {
       await this.save();
@@ -327,6 +347,53 @@ export class Composer {
     (field === "from" ? from : field === "subject" ? subject : this.people[field]).focus();
   }
 
+  private async lookAround() {
+    const { draft } = this;
+    this.around = null;
+    const message = draft!.content.about ?? draft!.content.answers;
+    if (message === null) return;
+    // Without them, the commands that include files just aren't offered.
+    const around = await invoke<Around | null>("files_around", { message }).catch(() => null);
+    if (this.draft === draft) this.around = around;
+  }
+
+  /** Files of the conversation that aren't on this email yet. */
+  private get notIncluded() {
+    const here = this.draft!.content.files.filter((f) => !f.contentId);
+    const same = (a: Attached, b: Attached) => a.source.from === "gmail" && b.source.from === "gmail" && a.source.message === b.source.message && a.name === b.name && a.size === b.size;
+    return (this.around?.files ?? []).filter(({ file }) => !here.some((f) => same(f, file)));
+  }
+
+  /** Those of the email you're answering. */
+  private get original() {
+    const { about, answers } = this.draft!.content;
+    return this.notIncluded.filter((f) => f.message === (about ?? answers));
+  }
+
+  /** Attaches files that Gmail already has. All of them, or none if they don't fit. */
+  private async include(files: Includable[]) {
+    const draft = this.draft!;
+    const problem = $("draft-message");
+    if (this.around!.account !== draft.accountId) {
+      const owner = this.senders.find((s) => s.account === this.around!.account)?.email;
+      problem.textContent = `These files are in another account. Choose ${owner ?? "its address"} under From to include them.`;
+      return;
+    }
+    if (this.bytes + files.reduce((sum, { file }) => sum + file.size, 0) > MOST_BYTES) {
+      problem.textContent = `${files.length === 1 ? "This file is" : "These files are"} too big together with the rest. Gmail allows about 18 MB of attachments in total.`;
+      return;
+    }
+    draft.content.files.push(...files.map((f) => f.file));
+    problem.textContent = `${count(files.length, "attachment")} included.`;
+    this.drawFiles();
+    this.drawSenders(this.read().from);
+    await this.save();
+  }
+
+  private get bytes() {
+    return this.read().files.reduce((sum, f) => sum + f.size, 0);
+  }
+
   attach() {
     fileInput.click();
   }
@@ -345,9 +412,8 @@ export class Composer {
 
   /** Keeps a copy of a file until the email is sent. Says why if it can't. */
   private async store(file: File, inline: boolean) {
-    const total = this.read().files.reduce((sum, f) => sum + f.size, file.size);
     const problem = $("draft-message");
-    if (total > 18_000_000) {
+    if (this.bytes + file.size > MOST_BYTES) {
       problem.textContent = `${file.name} is too big. Gmail allows about 18 MB of attachments in total.`;
       return;
     }
@@ -458,6 +524,8 @@ export class Composer {
       const outside = this.recipients().filter((p) => isOutside(p, company)).length;
       add("People", "Remove external contacts", () => this.removeOutside(), outside ? `${outside} outside ${company}` : `nobody outside ${company}`);
     }
+    const { original } = this;
+    if (original.length) add("Email", "Include original attachments", () => this.include(original), count(original.length, "file"));
     if (!below.hidden) add("Email", `${below.open ? "Collapse" : "Expand"} quoted text and signature`, () => this.toggleBelow());
     return items;
   }

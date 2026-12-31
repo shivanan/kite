@@ -767,6 +767,11 @@ impl Store {
         })
     }
 
+    /// The conversation a message is in.
+    pub fn thread_of(&self, message: i64) -> Result<Option<i64>> {
+        Ok(self.read().query_row("SELECT t.id FROM messages m JOIN threads t ON t.account_id=m.account_id AND t.gmail_id=m.thread_id WHERE m.id=?", [message], |r| r.get(0)).optional()?)
+    }
+
     pub fn thread(&self, id: i64) -> Result<Option<Thread>> {
         let db = self.read();
         let Some((account_id, gmail_id)) = db

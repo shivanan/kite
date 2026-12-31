@@ -2,6 +2,7 @@
 
 use crate::app::{load, text, Answer, App};
 use kite_core::actions::{Action, Edit, Target};
+use kite_core::attachments::{self, Includable};
 use kite_core::compose::{self, Attached, Content, Kind, LocalDraft, Source};
 use kite_core::event_changes::{self, EventChange};
 use kite_core::email_html::{clean_outgoing, preview_page, print_page, IMAGE_SCHEME};
@@ -200,6 +201,21 @@ pub async fn answer_draft(app: State<'_, App>, thread: i64, message: i64, kind: 
     let content = compose::answer(kind, original, headers.as_ref(), &senders);
     let id = app.store.new_draft(thread.account_id, &content, now()).map_err(text)?;
     find_draft(&app, id)
+}
+
+/// The files of the conversation around an email you're writing, and the account that has them.
+#[derive(Serialize)]
+pub struct Around {
+    account: i64,
+    files: Vec<Includable>,
+}
+
+/// `None` if the conversation is no longer here.
+#[tauri::command(async)]
+pub fn files_around(app: State<App>, message: i64) -> Answer<Option<Around>> {
+    let Some(thread) = app.store.thread_of(message).map_err(text)? else { return Ok(None) };
+    let thread = load(&app, thread)?;
+    Ok(Some(Around { account: thread.account_id, files: attachments::includable(&thread.messages, now()) }))
 }
 
 /// Returns `false` if the email is already on its way.
