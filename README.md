@@ -125,3 +125,6 @@ Sign in with one personal Gmail and one Workspace account. Logins are kept in th
 - Email pages are built by `email_html.rs`; `attachments.rs` decides what counts as an attachment, `links.rs` finds shared files and meetings, `codes.rs` finds one-time codes and sign-in links, `calendar.rs` reads invitations, `event_emails.rs` remembers which email an event came from, `agenda.rs` keeps the events of your calendars, what is left of today and what takes up your time in it (`ui/day-plan.ts` finds the free time and ways around a conflict), `reminders.rs` works out when to remind you, `event_changes.rs` queues what you change on them and `event_sender.rs` takes that to Google, `repeats.rs` works out when they repeat and `quotes.rs` folds quoted emails.
 - `ui`: the interface. Every shortcut is in the table in `main.ts`; `rows.ts` and `sidebar.ts` make up the inbox; `strip.ts` and `rail.ts` are the two sides of a conversation.
 - `docs/design`: the design. Colours, type and sizes come from its `tokens.json`; after changing it, run `bun run tokens`.
+
+## License
+[MIT](LICENSE)
