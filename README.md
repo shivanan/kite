@@ -68,6 +68,17 @@ An invitation has Yes, Maybe and No beside the email, with what else you have th
 
 Kite reminds you of events at the times set in Google Calendar, for the calendars you show and only while it is running. macOS asks once whether it may. **Status** has the switch, and says if macOS doesn't allow them. They need the installed app; from the project folder they only show inside Kite. If Google Calendar or another app reminds you too, turn one of them off.
 
+## Claude and ChatGPT
+Kite can let assistants on this Mac look things up in your mail and calendar, over the [Model Context Protocol](https://modelcontextprotocol.io). It is off until you press `Cmd+K`, choose **Use Kite from Claude or ChatGPT**, turn it on and tick the accounts they may use. The buttons there copy what Claude Code, the Claude app and the ChatGPT app each need, and say where it goes. Codex shares the ChatGPT app's settings. ChatGPT on the web can't reach your Mac.
+
+- **They can read:** search, conversations, names of attachments, events and free times, in the ticked accounts only.
+- **With "Let them make changes":** write drafts and replies, archive, label, snooze, and add or change events. Kite says so each time, and `Z` undoes all but the drafts.
+- **They can't:** send or delete email, unsubscribe, invite people, change events that have guests, or change settings.
+
+What an assistant reads goes to the company that runs it. Emails about sign-in codes, sign-in links and passwords are held back, but Kite won't recognise every one. An email may also contain text meant to mislead an assistant, so check a draft and its recipients before you send it. What they asked for is listed in the same window, without its content.
+
+Kite has to be open. The assistant starts `kite mcp`, which passes each request to it through a socket in Kite's folder that only you can open; nothing listens on the network. To try it with made-up mail, start `kite mcp` with `KITE_FOLDER` set to the sample's folder, `kite-sample-…` in `$TMPDIR`.
+
 ## Looking after it
 **Status**, opened by the line at the bottom of the sidebar or with `Cmd+K`, shows how each account is doing, the last backup and what Kite did to your mail. It lists actions, not every email you opened.
 
