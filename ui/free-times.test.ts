@@ -17,6 +17,7 @@ test("one line for each day, then the time zone", () => {
     "Mon, Jan 4: 10 – 11 AM, 11:30 AM – 12 PM", "Tue, Jan 5: 3 – 3:30 PM", "Times are in Kolkata time (GMT+5:30).",
   ]);
   expect(words(["2027-01-04T10:00"], "UTC").at(-1)).toBe("Times are in UTC (GMT).");
+  expect(inWords(join(["2027-01-04T10:00"]), "UTC", () => "GMT+0").at(-1)).toBe("Times are in UTC (GMT).");
 });
 
 test("when the clocks change in between, every day says its own", () => {

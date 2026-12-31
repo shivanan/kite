@@ -35,10 +35,12 @@ function offset(time: string, zone: string) {
 export function inWords(spans: Span[], zone = Intl.DateTimeFormat().resolvedOptions().timeZone, at = offset): string[] {
   const days = new Map<string, Span[]>();
   for (const s of spans) days.set(s.start.slice(0, 10), [...(days.get(s.start.slice(0, 10)) ?? []), s]);
-  const offsets = new Set(spans.map((s) => at(s.start, zone)));
+  // Newer versions of macOS call it GMT+0.
+  const from = (s: Span) => at(s.start, zone).replace(/^GMT[+-]0$/, "GMT");
+  const offsets = new Set(spans.map(from));
   const month = (day: string) => new Date(`${day}T00:00Z`).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
   const lines = [...days].map(([day, list]) =>
-    `${weekdayName(day)}, ${month(day)} ${dayNumber(day)}: ${list.map(times).join(", ")}${offsets.size > 1 ? ` (${at(list[0].start, zone)})` : ""}`);
+    `${weekdayName(day)}, ${month(day)} ${dayNumber(day)}: ${list.map(times).join(", ")}${offsets.size > 1 ? ` (${from(list[0])})` : ""}`);
   const place = zone.includes("/") ? `${zone.split("/").at(-1)!.replaceAll("_", " ")} time` : zone;
   return lines.length ? [...lines, `Times are in ${place}${offsets.size === 1 ? ` (${[...offsets][0]})` : ""}.`] : [];
 }
