@@ -708,6 +708,18 @@ impl Store {
             .map(|f| Taken { title: rows[f.row].body.title(), start: wall(&f.span.start), end: wall(&f.span.end) }).collect())
     }
 
+    /// The same, but only on these calendars.
+    pub fn busy_on(&self, calendars: &HashSet<i64>, from: Date, to: Date) -> Result<Vec<Taken>> {
+        let (rows, found) = self.find(from, to, &TimeZone::system())?;
+        Ok(found.iter().filter(|f| rows[f.row].takes_time() && calendars.contains(&rows[f.row].calendar))
+            .map(|f| Taken { title: rows[f.row].body.title(), start: wall(&f.span.start), end: wall(&f.span.end) }).collect())
+    }
+
+    /// Whose event it is. `None` if it is gone.
+    pub fn event_account(&self, id: i64) -> Result<Option<i64>> {
+        Ok(self.read().query_row("SELECT account_id FROM events JOIN calendars c ON c.id=calendar_id WHERE events.id=?", [id], |r| r.get(0)).optional()?)
+    }
+
     /// What else takes up your time during `span`. Another whole day counts only against a whole day.
     pub(crate) fn busy(&self, span: &Span, except: &str, here: &TimeZone) -> Result<Vec<(Body, Span)>> {
         let whole = matches!(span.start, Moment::Day(_));

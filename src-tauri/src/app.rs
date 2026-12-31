@@ -506,9 +506,9 @@ pub fn search(app: State<App>, account: Option<i64>, query: String) -> Answer<Op
 
 #[derive(Serialize)]
 pub struct Found {
-    rows: Vec<ThreadRow>,
+    pub rows: Vec<ThreadRow>,
     /// The page to ask for next, for each account that has more.
-    next: HashMap<i64, String>,
+    pub next: HashMap<i64, String>,
 }
 
 /// Asks Gmail for some results, or with `pages` for those that come after.

@@ -1,12 +1,14 @@
 //! Answers assistants, and runs `kite mcp`, which they start to get here. See `kite_core::assistants` for what they may do.
 
-use crate::app::App;
-use kite_core::assistants::{self as rules, text, Answer};
+use crate::act::now;
+use crate::app::{search_gmail, App};
+use kite_core::assistants::{self as rules, text, Answer, Given};
 use kite_core::mcp::{self, Call, Reply};
 use kite_core::logins;
-use serde_json::Value;
+use kite_core::store::Account;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -50,7 +52,7 @@ pub fn listen(handle: AppHandle) {
                 }
                 Err(e) => {
                     eprintln!("an assistant could not connect: {e}");
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
         }
@@ -71,13 +73,56 @@ async fn answer(handle: &AppHandle, stream: UnixStream) -> std::io::Result<()> {
     write.write_all(format!("{}\n", serde_json::to_string(&reply)?).as_bytes()).await
 }
 
-async fn run(handle: &AppHandle, call: &Call) -> Answer<Value> {
+async fn run(handle: &AppHandle, call: &Call) -> Answer {
     let app = handle.state::<App>();
     let allowed = app.store.allowed(&call.tool)?;
+    let (store, given) = (&app.store, Given(&call.arguments));
     let (what, answer) = match call.tool.as_str() {
-        "list_accounts" => ("Listed your accounts", rules::list_accounts(&app.store, &allowed)?),
+        "list_accounts" => ("Listed your accounts", rules::list_accounts(store, &allowed)?),
+        "search_mail" => ("Searched your mail", search(handle, &allowed, &given).await?),
+        "read_conversation" => {
+            download(&app, &allowed, &given).await?;
+            ("Read a conversation", rules::read_conversation(store, &allowed, &given)?)
+        }
+        "see_calendar" => ("Looked at your calendar", rules::see_calendar(store, &allowed, &given, now())?),
+        "read_event" => ("Read an event", rules::read_event(store, &allowed, &given, now())?),
+        "find_free_times" => ("Looked for free times", rules::find_free_times(store, &allowed, &given, now())?),
         _ => return Err("Kite has no such tool.".into()),
     };
     app.store.log(None, "assistant", &format!("{what} ({})", call.client), None).map_err(text)?;
     Ok(answer)
+}
+
+/// Gets the older emails of a conversation that aren't on this Mac yet. Without them, what is here still helps.
+async fn download(app: &App, allowed: &[Account], given: &Given<'_>) -> Answer<()> {
+    let (_, thread) = rules::conversation(&app.store, allowed, given.needed("conversation")?)?;
+    if let Some(syncer) = app.syncer(thread.account_id) {
+        let _ = tokio::time::timeout(Duration::from_secs(20), syncer.complete_thread(&thread.gmail_id)).await;
+    }
+    Ok(())
+}
+
+/// Looks on this Mac first, and in Gmail if asked to or if only Gmail understands the query.
+async fn search(handle: &AppHandle, allowed: &[Account], given: &Given<'_>) -> Answer {
+    let app = handle.state::<App>();
+    let accounts = given.accounts(allowed)?;
+    if !given.yes("all_of_gmail") {
+        if let Some((rows, more)) = rules::search(&app.store, &accounts, given)? {
+            return rules::found(&app.store, allowed, &rows, more);
+        }
+    }
+    let (query, limit) = (given.needed("query")?, rules::rows_wanted(given)?);
+    if accounts.iter().all(|a| app.syncer(a.id).is_none()) {
+        return Err("Only Gmail can answer that, and Kite isn't connected to it.".into());
+    }
+    let (mut rows, mut more) = (vec![], false);
+    for account in &accounts {
+        let found = search_gmail(app.clone(), Some(account.id), query.into(), None).await?;
+        more |= !found.next.is_empty();
+        rows.extend(found.rows);
+    }
+    rows.sort_by_key(|r| -r.date);
+    more |= rows.len() > limit;
+    rows.truncate(limit);
+    rules::found(&app.store, allowed, &rows, more)
 }
