@@ -3,7 +3,7 @@
 //! Anything an assistant reads goes to the company that runs it, and emails may be written to mislead it.
 //! So nothing is allowed until you turn it on, only for the accounts you choose, and nothing here can send an email.
 
-use crate::actions::Target;
+use crate::actions::{Action, Target};
 use crate::compose::{self, Content};
 use crate::mail::Mail;
 use crate::store::{Account, Store, Thread, ThreadRow};
@@ -12,7 +12,7 @@ use jiff::civil::{Date, DateTime, Time};
 use jiff::{tz::TimeZone, Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 const SETTING: &str = "assistants";
 /// Conversations in one answer, unless it asks for fewer.
@@ -120,7 +120,29 @@ const TOOLS: &[Tool] = &[
             "to_everyone": {"type": "boolean", "description": "Reply to all, rather than only to the sender."},
         }), &["conversation", "text"]),
     },
+    Tool {
+        name: "archive", title: "Archive", changes: true,
+        about: "Takes conversations out of the inbox. They stay in Gmail, under All Mail.",
+        takes: || (json!({"conversations": conversations()}), &["conversations"]),
+    },
+    Tool {
+        name: "label", title: "Change labels", changes: true,
+        about: "Adds or removes the user's own labels. It can't make new ones; list_accounts has those there are.",
+        takes: || (json!({
+            "conversations": conversations(),
+            "add": {"type": "array", "items": {"type": "string"}}, "remove": {"type": "array", "items": {"type": "string"}},
+        }), &["conversations"]),
+    },
+    Tool {
+        name: "snooze", title: "Snooze", changes: true,
+        about: "Takes conversations out of the inbox and brings them back at a time.",
+        takes: || (json!({"conversations": conversations(), "until": {"type": "string", "description": "On the user's clock, such as 2026-12-31T09:00."}}), &["conversations", "until"]),
+    },
 ];
+
+fn conversations() -> Value {
+    json!({"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MOST_ROWS, "description": "As search_mail gives them. Emails that arrived since are left alone."})
+}
 
 fn people() -> Value {
     json!({"type": "array", "items": {"type": "string"}, "description": "Such as `Ann Lee <ann@example.com>`."})
@@ -458,6 +480,51 @@ pub fn to_answer(target: &Target, thread: &Thread) -> Answer<i64> {
     thread.messages.iter().rev().find(|m| m.id <= target.newest && !m.mail.labels.iter().any(|l| l == "DRAFT")).map(|m| m.id).ok_or("There is no email to answer.".into())
 }
 
+/// What to change, by account.
+pub fn targets(store: &Store, allowed: &[Account], given: &Given) -> Answer<BTreeMap<i64, Vec<Target>>> {
+    let names = given.list("conversations")?;
+    if names.is_empty() || names.len() > MOST_ROWS {
+        return Err(format!("Give between 1 and {MOST_ROWS} `conversations`."));
+    }
+    let mut found: BTreeMap<i64, Vec<Target>> = BTreeMap::new();
+    for name in names {
+        let (target, thread) = conversation(store, allowed, name)?;
+        found.entry(thread.account_id).or_default().push(target);
+    }
+    Ok(found)
+}
+
+/// The labels to add and remove in one account. All of them have to exist.
+pub fn label_change(store: &Store, account: i64, given: &Given) -> Answer<Action> {
+    let known = store.labels(account).map_err(text)?;
+    let ids = |name: &str| given.list(name)?.into_iter().map(|label| {
+        known.iter().find(|(_, n)| n.eq_ignore_ascii_case(label)).map(|(id, _)| id.clone()).ok_or_else(|| format!("There is no label \"{label}\" in that account."))
+    }).collect::<Answer<Vec<String>>>();
+    let (add, remove) = (ids("add")?, ids("remove")?);
+    if add.is_empty() && remove.is_empty() {
+        return Err("Say which labels to `add` or `remove`.".into());
+    }
+    Ok(Action::Labels { add, remove })
+}
+
+/// A time on the user's clock, in milliseconds since 1970.
+pub fn moment(given: &Given, name: &str) -> Answer<i64> {
+    let bad = || format!("`{name}` has to be a time on the user's clock, such as 2026-12-31T09:00.");
+    let at: DateTime = plain_time(given.needed(name)?).filter(|t| t.len() == 16).ok_or_else(bad)?.parse().map_err(|_| bad())?;
+    Ok(at.to_zoned_datetime(TimeZone::system()).map_err(|_| bad())?.timestamp().as_millisecond())
+}
+
+/// A day, or a time without seconds. `None` if it names a time zone, because leaving that out would move it.
+fn plain_time(written: &str) -> Option<&str> {
+    let short = written.strip_suffix(":00").filter(|s| s.len() == 16).unwrap_or(written);
+    (matches!(short.len(), 10 | 16) && short.bytes().enumerate().all(|(i, b)| match i {
+        4 | 7 => b == b'-',
+        10 => b == b'T' || b == b' ',
+        13 => b == b':',
+        _ => b.is_ascii_digit(),
+    })).then_some(short)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,6 +745,33 @@ mod tests {
         let (target, thread) = conversation(&store, &home, &id).unwrap();
         assert_eq!(thread.messages.len(), 2);
         assert_eq!(to_answer(&target, &thread).unwrap(), thread.messages[0].id);
+    }
+
+    #[test]
+    fn labels_have_to_exist_and_conversations_have_to_be_allowed() {
+        let (_dir, store) = sample();
+        let home = store.allowed("list_accounts").unwrap();
+        let change = |given: Value| label_change(&store, home[0].id, &Given(&given));
+        assert_eq!(change(json!({"add": ["receipts"]})).unwrap(), Action::Labels { add: vec!["Label_1".into()], remove: vec![] });
+        assert!(change(json!({"add": ["INBOX"]})).is_err() && change(json!({"remove": ["Kite/Snoozed"]})).is_err() && change(json!({})).is_err());
+
+        let work = store.accounts().unwrap().into_iter().find(|a| a.email == "you@work.example").unwrap();
+        let theirs = store.search(Some(work.id), "in:inbox", 1).unwrap().unwrap().remove(0);
+        let mine = ask(&store, json!({"query": "in:inbox", "limit": 2}))["conversations"].as_array().unwrap().iter().map(|c| c["conversation"].clone()).collect::<Vec<_>>();
+        assert_eq!(targets(&store, &home, &Given(&json!({"conversations": mine}))).unwrap()[&home[0].id].len(), 2);
+        for wrong in [json!([]), json!([mine[0], format!("{}.{}", theirs.id, theirs.newest)]), json!(vec![mine[0].clone(); 51]), json!("all")] {
+            assert!(targets(&store, &home, &Given(&json!({"conversations": wrong}))).is_err());
+        }
+    }
+
+    #[test]
+    fn times_with_a_zone_are_refused_rather_than_moved() {
+        for good in ["2026-12-31T09:00", "2026-12-31T09:00:00", "2026-12-31 09:00"] {
+            assert!(moment(&Given(&json!({"until": good})), "until").is_ok(), "{good}");
+        }
+        for bad in ["2026-12-31T09:00Z", "2026-12-31T09:00+05:30", "2026-12-31T09:00:00-08:00", "2026-12-31", "tomorrow", "2026-13-31T09:00", ""] {
+            assert!(moment(&Given(&json!({"until": bad})), "until").is_err(), "{bad}");
+        }
     }
 
     #[test]

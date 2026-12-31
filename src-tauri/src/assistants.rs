@@ -1,13 +1,14 @@
 //! Answers assistants, has the settings for them, and runs `kite mcp`, which they start to get here. See `kite_core::assistants` for what they may do.
 
-use crate::act::{self, now};
+use crate::act::{self, now, Undo};
 use crate::app::{self, search_gmail, App};
 use kite_core::assistants::{self as rules, text, Access, Answer, Given};
+use kite_core::actions::{Action, Target};
 use kite_core::compose::{Content, Kind};
 use kite_core::log::Entry;
 use kite_core::mcp::{self, Call, Reply};
 use kite_core::logins;
-use kite_core::store::Account;
+use kite_core::store::{Account, SNOOZED};
 use serde::Serialize;
 use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
@@ -102,10 +103,70 @@ async fn run(handle: &AppHandle, call: &Call) -> Answer {
             let (account, answer) = act::start_answer(&app, target.thread, rules::to_answer(&target, &thread)?, kind).await?;
             ("Wrote a reply", keep_draft(handle, call, account, Content { html: words, ..answer })?)
         }
+        // These reach the activity list by themselves.
+        "archive" | "label" => return sort(handle, &allowed, call),
+        "snooze" => return snooze(handle, &allowed, call).await,
         _ => return Err("Kite has no such tool.".into()),
     };
     app.store.log(None, "assistant", &format!("{what} ({})", call.client), None).map_err(text)?;
     Ok(answer)
+}
+
+fn conversations(n: usize) -> String {
+    if n == 1 { "a conversation".into() } else { format!("{n} conversations") }
+}
+
+/// Archives or labels.
+fn sort(handle: &AppHandle, allowed: &[Account], call: &Call) -> Answer {
+    let (app, given) = (handle.state::<App>(), Given(&call.arguments));
+    let found = rules::targets(&app.store, allowed, &given)?;
+    // All of it is checked before any of it is done.
+    let mut work = vec![];
+    for (account, targets) in found {
+        let action = if call.tool == "archive" { Action::Archive } else { rules::label_change(&app.store, account, &given)? };
+        work.push((targets, action));
+    }
+    let (mut edits, mut count) = (vec![], 0);
+    for (targets, action) in work {
+        count += targets.len();
+        edits.extend(app.store.act(&targets, &action, "assistant").map_err(text)?);
+    }
+    let done = if call.tool == "archive" { "archived" } else { "labelled" };
+    finish(handle, call, Undo::Labels { what: format!("{} {done} {}", call.client, conversations(count)), edits })
+}
+
+async fn snooze(handle: &AppHandle, allowed: &[Account], call: &Call) -> Answer {
+    let (app, given) = (handle.state::<App>(), Given(&call.arguments));
+    let until = rules::moment(&given, "until")?;
+    if until <= now() {
+        return Err("`until` has already passed.".into());
+    }
+    let found = rules::targets(&app.store, allowed, &given)?;
+    for account in found.keys() {
+        act::ensure_label(&app, *account, SNOOZED).await?;
+    }
+    let targets: Vec<Target> = found.into_values().flatten().collect();
+    let (edits, timers) = app.store.snooze(&targets, until, "assistant").map_err(text)?;
+    finish(handle, call, Undo::Timers { what: format!("{} snoozed {}", call.client, conversations(targets.len())), edits, timers })
+}
+
+/// Shows a change to your mail at once, says who made it, and lets Z take it back.
+fn finish(handle: &AppHandle, call: &Call, undo: Undo) -> Answer {
+    let app = handle.state::<App>();
+    let (changed, what) = match &undo {
+        Undo::Labels { edits, what } => (!edits.is_empty(), what.clone()),
+        Undo::Timers { edits, timers, what } => (!edits.is_empty() || !timers.is_empty(), what.clone()),
+        _ => (true, call.client.clone()),
+    };
+    if !changed {
+        return Ok(json!({"done": false, "why": "It was so already."}));
+    }
+    app.undo.lock().unwrap().push(undo);
+    act::changed(handle);
+    app.wake_syncs();
+    let _ = handle.emit("mail-changed", ());
+    let _ = handle.emit("notice", format!("{what}. Z undoes it."));
+    Ok(json!({"done": true, "note": "The user can undo it in Kite with Z."}))
 }
 
 fn keep_draft(handle: &AppHandle, call: &Call, account: i64, content: Content) -> Answer {
