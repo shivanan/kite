@@ -149,7 +149,7 @@ pub(crate) fn sort_inbox(tx: &Transaction) -> Result<()> {
 impl Store {
     /// The parts in the order shown, ending with "Other". Empty when the inbox isn't split.
     pub fn splits(&self, account: Option<i64>) -> Result<Vec<Split>> {
-        let db = self.read();
+        let db = self.count();
         let mut all: Vec<Split> = db
             .prepare_cached("SELECT id, name, query FROM splits ORDER BY position")?
             .query_map([], |r| {

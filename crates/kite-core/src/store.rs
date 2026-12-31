@@ -140,6 +140,7 @@ pub struct Store {
     pub(crate) writer: Mutex<Connection>,
     /// Separate, so reading never waits for sync to finish writing.
     reader: Mutex<Connection>,
+    counter: Mutex<Connection>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -295,6 +296,7 @@ impl Store {
             damaged: AtomicBool::new(false),
             keep_free: AtomicU64::new(KEEP_FREE),
             reader: Mutex::new(connect()?),
+            counter: Mutex::new(connect()?),
             writer: Mutex::new(writer),
         })
     }
@@ -322,6 +324,11 @@ impl Store {
 
     pub(crate) fn read(&self) -> MutexGuard<'_, Connection> {
         self.reader.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// For counting whole places, which takes a while in a big inbox. Lists don't wait for it.
+    pub(crate) fn count(&self) -> MutexGuard<'_, Connection> {
+        self.counter.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub(crate) fn write<T>(&self, work: impl FnOnce(&Transaction) -> Result<T>) -> Result<T> {
@@ -412,7 +419,7 @@ impl Store {
 
     /// Unread conversations in each account's inbox.
     pub fn inbox_unread(&self) -> Result<Vec<(i64, i64)>> {
-        let db = self.read();
+        let db = self.count();
         let mut query = db.prepare_cached(
             "SELECT a.id, (SELECT count(*) FROM thread_labels u JOIN threads t ON t.id=u.thread_id
                WHERE u.account_id=a.id AND u.label='UNREAD' AND t.unread
@@ -859,7 +866,7 @@ impl Store {
         if matches!(label, "REMINDERS" | "DONE" | "MUTED" | "DRAFT") {
             return Ok(self.place(account, label, None, None, 100_000)?.len() as i64);
         }
-        Ok(self.read().prepare_cached("SELECT count(*) FROM thread_labels WHERE label=?1 AND (?2 IS NULL OR account_id=?2)")?
+        Ok(self.count().prepare_cached("SELECT count(*) FROM thread_labels WHERE label=?1 AND (?2 IS NULL OR account_id=?2)")?
             .query_row(params![label, account], |r| r.get(0))?)
     }
 
@@ -1402,6 +1409,15 @@ mod tests {
         drop(Store::open(&path).unwrap());
         Connection::open(&path).unwrap().pragma_update(None, "user_version", 99).unwrap();
         assert!(matches!(Store::open(&path), Err(Error::Unusable(_))), "never guess at a newer version");
+    }
+
+    #[test]
+    fn lists_do_not_wait_for_counting() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&crate::backup::database(dir.path())).unwrap();
+        let _counting = store.count();
+        assert!(store.reader.try_lock().is_ok());
+        assert!(store.place(None, "SPLIT:0", None, None, 200).unwrap().is_empty());
     }
 
     #[test]

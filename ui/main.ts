@@ -95,6 +95,9 @@ interface Found {
 }
 
 let splits: Split[] = [];
+/** Whose emails the numbers on the parts are about. `undefined` before they are counted. */
+let countedFor: number | null | undefined;
+let counting = 0;
 /** The label of the part being shown. */
 let split = "";
 let filter: Filter | null = null;
@@ -321,8 +324,13 @@ async function lookBack(mine: number) {
 }
 
 async function refresh(keepPlace: boolean, hold = false) {
-  const mine = ++question;
   void countUnread();
+  // The list doesn't wait for the numbers, which take longer in a big inbox.
+  await Promise.all([countSplits(), loadList(keepPlace, hold)]);
+}
+
+async function loadList(keepPlace: boolean, hold = false) {
+  const mine = ++question;
   const query = search.value.trim();
   if (query) return find(query, mine, keepPlace, hold);
   searchNote = "";
@@ -332,24 +340,30 @@ async function refresh(keepPlace: boolean, hold = false) {
   // While filtering, what you're reading stays listed even once it no longer matches.
   const keep = keepPlace ? rows[selected]?.id ?? null : null;
   const label = place.label === "INBOX" && split ? split : place.label;
-  const [parts, next, unsent] = await Promise.all([
-    invoke<Split[]>("splits", { account: place.account }),
+  const [next, unsent] = await Promise.all([
     invoke<Row[]>("threads", { account: place.account, label, filter, keep, limit, since: withGaps ? null : since }),
     place.label === "DRAFT" ? invoke<Draft[]>("drafts", { account: place.account }) : [],
     codes.load(),
   ]);
   if (mine !== question) return;
-  splits = parts;
   drawSplits();
   codes.draw();
   setRows([...unsent.map(draftRow), ...next], keepPlace, hold);
+}
+
+async function countSplits() {
+  const [mine, account] = [++counting, place.account];
+  const parts = await invoke<Split[]>("splits", { account });
+  if (mine !== counting) return;
+  [splits, countedFor] = [parts, account];
+  drawSplits();
 }
 
 function drawSplits() {
   $("splits").hidden = place.label !== "INBOX" || searching();
   $("splits").replaceChildren(...splits.map((s) => {
     const button = el("button", "", s.name);
-    if (s.unread) button.append(el("span", "k-side-count", s.unread.toLocaleString()));
+    if (s.unread && countedFor === place.account) button.append(el("span", "k-side-count", s.unread.toLocaleString()));
     button.type = "button";
     button.role = "tab";
     button.ariaSelected = String(s.label === split);
@@ -366,7 +380,9 @@ function showSplit(label: string) {
   split = label;
   limit = PAGE;
   unpick();
-  void refresh(false);
+  drawSplits();
+  // The numbers are the same as before.
+  void loadList(false);
   list.focus();
 }
 
@@ -378,7 +394,11 @@ function nextSplit(step: number) {
 
 /** Reads the parts, and shows `preferred` or else the first one with something in it. */
 async function loadSplits(preferred = split) {
-  splits = await invoke<Split[]>("splits", { account: place.account });
+  // Not dropped if something else counts too: it has to know the parts before it chooses.
+  const [mine, account] = [++counting, place.account];
+  const parts = await invoke<Split[]>("splits", { account });
+  if (mine === counting) countedFor = account;
+  splits = parts;
   split = (splits.find((s) => s.label === preferred) ?? splits.find((s) => s.count) ?? splits[0])?.label ?? "";
 }
 
