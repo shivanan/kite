@@ -3,8 +3,10 @@
 //! Anything an assistant reads goes to the company that runs it, and emails may be written to mislead it.
 //! So nothing is allowed until you turn it on, only for the accounts you choose, and nothing here can send an email.
 
+use crate::actions::Target;
+use crate::compose::{self, Content};
 use crate::mail::Mail;
-use crate::store::{Account, Store, ThreadRow};
+use crate::store::{Account, Store, Thread, ThreadRow};
 use crate::{attachments, codes, quotes, Result};
 use jiff::civil::{Date, DateTime, Time};
 use jiff::{tz::TimeZone, Timestamp, ToSpan};
@@ -100,7 +102,29 @@ const TOOLS: &[Tool] = &[
             "minutes": {"type": "integer", "minimum": 5, "description": "Shortest useful time. 30 if left out."},
         }), &["from", "to"]),
     },
+    Tool {
+        name: "write_draft", title: "Write a draft", changes: true,
+        about: "Puts a new email in Kite's Drafts, for the user to check and send. It isn't sent. The user's signature is added.",
+        takes: || (json!({
+            "account": {"type": "string", "description": "Whose address to write from. Only needed if there are several accounts."},
+            "to": people(), "cc": people(), "subject": {"type": "string"},
+            "text": {"type": "string", "description": "Plain text."},
+        }), &["text"]),
+    },
+    Tool {
+        name: "write_reply", title: "Write a reply", changes: true,
+        about: "Puts a reply to the newest email of a conversation in Kite's Drafts, for the user to check and send. It isn't sent. The signature and the quoted email are added.",
+        takes: || (json!({
+            "conversation": {"type": "string", "description": "As search_mail or read_conversation gives it."},
+            "text": {"type": "string", "description": "Plain text."},
+            "to_everyone": {"type": "boolean", "description": "Reply to all, rather than only to the sender."},
+        }), &["conversation", "text"]),
+    },
 ];
+
+fn people() -> Value {
+    json!({"type": "array", "items": {"type": "string"}, "description": "Such as `Ann Lee <ann@example.com>`."})
+}
 
 fn a_day() -> Value {
     json!({"type": "string", "format": "date", "description": "Such as 2026-12-31."})
@@ -195,6 +219,14 @@ impl<'a> Given<'a> {
         self.0[name] == true
     }
 
+    pub fn list(&self, name: &str) -> Answer<Vec<&'a str>> {
+        match &self.0[name] {
+            Value::Null => Ok(vec![]),
+            Value::Array(all) => all.iter().map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()).ok_or_else(|| format!("`{name}` has to be a list of texts."))).collect(),
+            _ => Err(format!("`{name}` has to be a list of texts.")),
+        }
+    }
+
     fn day(&self, name: &str) -> Answer<Date> {
         self.needed(name)?.parse().map_err(|_| format!("`{name}` has to be a date such as 2026-12-31."))
     }
@@ -223,11 +255,11 @@ fn wall(ms: i64) -> String {
 }
 
 /// A conversation, and the newest email the assistant knew about. Whatever it does leaves later ones alone.
-pub fn conversation(store: &Store, allowed: &[Account], given: &str) -> Answer<(crate::actions::Target, crate::store::Thread)> {
+pub fn conversation(store: &Store, allowed: &[Account], given: &str) -> Answer<(Target, Thread)> {
     let gone = || "There is no such conversation. Search again for its current name.".to_string();
     let (thread, newest) = given.split_once('.').and_then(|(t, n)| Some((t.parse().ok()?, n.parse().ok()?))).ok_or_else(gone)?;
     let found = store.thread(thread).map_err(text)?.filter(|t| allowed.iter().any(|a| a.id == t.account_id)).ok_or_else(gone)?;
-    Ok((crate::actions::Target { thread, newest }, found))
+    Ok((Target { thread, newest }, found))
 }
 
 /// Whether an email could let somebody into one of your accounts.
@@ -394,6 +426,36 @@ pub fn find_free_times(store: &Store, allowed: &[Account], given: &Given, now: i
         }
     }
     Ok(json!({"time_zone": TimeZone::system().iana_name(), "free": free}))
+}
+
+/// Plain text the way the editor keeps it. Nothing in it can become a link, a picture or formatting.
+pub fn as_html(words: &str) -> String {
+    words.lines().map(|line| {
+        let line = line.trim_end().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        format!("<div>{}</div>", if line.is_empty() { "<br>" } else { &line })
+    }).collect()
+}
+
+/// A new email, and the account it is from.
+pub fn new_draft(store: &Store, allowed: &[Account], given: &Given) -> Answer<(i64, Content)> {
+    let accounts = given.accounts(allowed)?;
+    let [account] = &accounts[..] else { return Err("There are several accounts, so say which `account` it is from.".into()) };
+    let list = |name: &str| given.list(name).map(|all| all.join(", "));
+    let sender = store.aliases(account.id).map_err(text)?.into_iter().next().unwrap_or_default();
+    let content = Content {
+        to: list("to")?, cc: list("cc")?, subject: given.text("subject")?.unwrap_or_default().into(), html: as_html(given.needed("text")?),
+        ..compose::blank(&sender)
+    };
+    // A draft may do without recipients, but not have broken ones.
+    if !(content.to.is_empty() && content.cc.is_empty()) {
+        compose::problem(&content).map_or(Ok(()), Err)?;
+    }
+    Ok((account.id, content))
+}
+
+/// The email a reply answers: the newest one the assistant knew about.
+pub fn to_answer(target: &Target, thread: &Thread) -> Answer<i64> {
+    thread.messages.iter().rev().find(|m| m.id <= target.newest && !m.mail.labels.iter().any(|l| l == "DRAFT")).map(|m| m.id).ok_or("There is no email to answer.".into())
 }
 
 #[cfg(test)]
@@ -580,6 +642,42 @@ mod tests {
         let later = thursday.at(16, 0, 0, 0).to_zoned_datetime(TimeZone::system()).unwrap().timestamp().as_millisecond();
         let day = json!({"from": thursday.to_string(), "to": thursday.to_string()});
         assert_eq!(find_free_times(&store, &allowed, &Given(&day), later).unwrap()["free"][0]["minutes"], 120, "not what has passed");
+    }
+
+    #[test]
+    fn reading_does_not_include_changing() {
+        let (_dir, store) = sample();
+        for tool in TOOLS {
+            assert_eq!(store.allowed(tool.name).is_err(), tool.changes, "{}", tool.name);
+        }
+        store.set_assistants(&Access { changes: true, ..store.assistants().unwrap() }).unwrap();
+        assert!(TOOLS.iter().all(|t| store.allowed(t.name).is_ok()));
+    }
+
+    #[test]
+    fn drafts_are_plain_text_from_the_chosen_account() {
+        let (_dir, store) = sample();
+        let home = store.allowed("list_accounts").unwrap();
+        let (account, draft) = new_draft(&store, &home, &Given(&json!({"to": ["Ann Lee <ann@x.test>", "bo@x.test"], "subject": "Hi", "text": "One\n\n<img src=x> & two"}))).unwrap();
+        assert_eq!((account, draft.from.as_str(), draft.to.as_str()), (home[0].id, "you@home.example", "Ann Lee <ann@x.test>, bo@x.test"));
+        assert_eq!(draft.html, "<div>One</div><div><br></div><div>&lt;img src=x&gt; &amp; two</div>");
+        assert!(new_draft(&store, &home, &Given(&json!({"text": "No recipient yet"}))).is_ok());
+        for wrong in [json!({"to": ["ann"], "text": "x"}), json!({"to": "ann@x.test", "text": "x"}), json!({"to": ["ann@x.test"]}), json!({"account": "you@work.example", "text": "x"})] {
+            assert!(new_draft(&store, &home, &Given(&wrong)).is_err(), "{wrong}");
+        }
+        assert!(new_draft(&store, &store.accounts().unwrap(), &Given(&json!({"text": "x"}))).unwrap_err().contains("several"));
+    }
+
+    #[test]
+    fn a_reply_answers_what_was_read_and_not_what_came_since() {
+        let (_dir, store) = sample();
+        let home = store.allowed("list_accounts").unwrap();
+        store.save(home[0].id, &[mail("a", "R", "Reply here", "<p>1</p>")]).unwrap();
+        let id = ask(&store, json!({"query": "subject:reply"}))["conversations"][0]["conversation"].as_str().unwrap().to_string();
+        store.save(home[0].id, &[mail("bb", "R", "Re: Reply here", "<p>2</p>")]).unwrap();
+        let (target, thread) = conversation(&store, &home, &id).unwrap();
+        assert_eq!(thread.messages.len(), 2);
+        assert_eq!(to_answer(&target, &thread).unwrap(), thread.messages[0].id);
     }
 
     #[test]

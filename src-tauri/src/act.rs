@@ -189,7 +189,14 @@ pub fn new_draft(app: State<App>, account: i64) -> Answer<LocalDraft> {
 
 #[tauri::command]
 pub async fn answer_draft(app: State<'_, App>, thread: i64, message: i64, kind: Kind) -> Answer<LocalDraft> {
-    let thread = load(&app, thread)?;
+    let (account, content) = start_answer(&app, thread, message, kind).await?;
+    let id = app.store.new_draft(account, &content, now()).map_err(text)?;
+    find_draft(&app, id)
+}
+
+/// An answer without your words yet, and the account it is from.
+pub async fn start_answer(app: &App, thread: i64, message: i64, kind: Kind) -> Answer<(i64, Content)> {
+    let thread = load(app, thread)?;
     let original = thread.messages.iter().find(|m| m.id == message).ok_or("That message is no longer here.")?;
     let mut headers = app.store.headers(message).map_err(text)?;
     if let (None, Some(syncer)) = (&headers, app.syncer(thread.account_id)) {
@@ -198,9 +205,7 @@ pub async fn answer_draft(app: State<'_, App>, thread: i64, message: i64, kind: 
         headers = asked.ok().and_then(Result::ok).flatten();
     }
     let senders = app.store.aliases(thread.account_id).map_err(text)?;
-    let content = compose::answer(kind, original, headers.as_ref(), &senders);
-    let id = app.store.new_draft(thread.account_id, &content, now()).map_err(text)?;
-    find_draft(&app, id)
+    Ok((thread.account_id, compose::answer(kind, original, headers.as_ref(), &senders)))
 }
 
 /// The files of the conversation around an email you're writing, and the account that has them.

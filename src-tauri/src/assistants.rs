@@ -1,17 +1,19 @@
 //! Answers assistants, has the settings for them, and runs `kite mcp`, which they start to get here. See `kite_core::assistants` for what they may do.
 
-use crate::act::now;
+use crate::act::{self, now};
 use crate::app::{self, search_gmail, App};
 use kite_core::assistants::{self as rules, text, Access, Answer, Given};
+use kite_core::compose::{Content, Kind};
 use kite_core::log::Entry;
 use kite_core::mcp::{self, Call, Reply};
 use kite_core::logins;
 use kite_core::store::Account;
 use serde::Serialize;
+use serde_json::json;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -89,10 +91,28 @@ async fn run(handle: &AppHandle, call: &Call) -> Answer {
         "see_calendar" => ("Looked at your calendar", rules::see_calendar(store, &allowed, &given, now())?),
         "read_event" => ("Read an event", rules::read_event(store, &allowed, &given, now())?),
         "find_free_times" => ("Looked for free times", rules::find_free_times(store, &allowed, &given, now())?),
+        "write_draft" => {
+            let (account, content) = rules::new_draft(store, &allowed, &given)?;
+            ("Wrote a draft", keep_draft(handle, call, account, content)?)
+        }
+        "write_reply" => {
+            let words = rules::as_html(given.needed("text")?);
+            let (target, thread) = rules::conversation(store, &allowed, given.needed("conversation")?)?;
+            let kind = if given.yes("to_everyone") { Kind::ReplyAll } else { Kind::Reply };
+            let (account, answer) = act::start_answer(&app, target.thread, rules::to_answer(&target, &thread)?, kind).await?;
+            ("Wrote a reply", keep_draft(handle, call, account, Content { html: words, ..answer })?)
+        }
         _ => return Err("Kite has no such tool.".into()),
     };
     app.store.log(None, "assistant", &format!("{what} ({})", call.client), None).map_err(text)?;
     Ok(answer)
+}
+
+fn keep_draft(handle: &AppHandle, call: &Call, account: i64, content: Content) -> Answer {
+    handle.state::<App>().store.new_draft(account, &content, now()).map_err(text)?;
+    let _ = handle.emit("drafts-changed", ());
+    let _ = handle.emit("notice", format!("{} wrote a draft. It is in Drafts, for you to check and send.", call.client));
+    Ok(json!({"saved": "In Kite's Drafts. It hasn't been sent: the user has to do that.", "from": content.from, "to": content.to, "cc": content.cc, "subject": content.subject}))
 }
 
 /// Gets the older emails of a conversation that aren't on this Mac yet. Without them, what is here still helps.
