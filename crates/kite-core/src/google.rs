@@ -71,7 +71,11 @@ impl Google {
                 continue;
             }
             let body: serde_json::Value = response.json().await.unwrap_or_default();
-            return Err(api_error(status, &body));
+            let error = api_error(status, &body);
+            if matches!(error, Error::RateLimited) {
+                self.quota.refused();
+            }
+            return Err(error);
         }
     }
 

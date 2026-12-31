@@ -31,6 +31,8 @@ pub struct Mailbox {
     /// Runs just after the next history position is handed out.
     pub surprise: Option<fn(&mut Mailbox)>,
     pub page: usize,
+    /// When messages were written, in milliseconds. Others are from November 2023.
+    pub dates: BTreeMap<u32, i64>,
     pub headers: BTreeMap<u32, Vec<(String, String)>>,
     /// Name, type, disposition and content of each message's files.
     pub files: BTreeMap<u32, Vec<[&'static str; 4]>>,
@@ -164,6 +166,29 @@ impl Mailbox {
         self.messages[&n].1.contains(label)
     }
 
+    fn date(&self, n: u32) -> i64 {
+        self.dates.get(&n).copied().unwrap_or(1_700_000_000_000 + n as i64 * 1000)
+    }
+
+    /// Every word must fit: those Kite uses itself, or else part of the text.
+    fn fits(&self, n: u32, query: &str) -> bool {
+        let (_, labels, text) = &self.messages[&n];
+        let mut words = vec![];
+        for word in query.split(' ') {
+            let fits = match word.split_once(':') {
+                Some(("before", s)) => self.date(n) < s.parse::<i64>().unwrap() * 1000,
+                Some(("after", s)) => self.date(n) >= s.parse::<i64>().unwrap() * 1000,
+                Some(("-in", l)) => !labels.contains(&l.to_uppercase()),
+                Some(("is", l)) => labels.contains(&l.to_uppercase()),
+                _ => { words.push(word); true }
+            };
+            if !fits {
+                return false;
+            }
+        }
+        text.contains(&words.join(" "))
+    }
+
     fn describe(&self, n: u32) -> Value {
         let (thread, labels, text) = &self.messages[&n];
         let mut headers = vec![json!({"name": "Subject", "value": text}), json!({"name": "From", "value": "Ann <ann@x.test>"}), json!({"name": "To", "value": "me@x.test"})];
@@ -176,7 +201,7 @@ impl Mailbox {
                 "body": {"attachmentId": i.to_string(), "size": content.len()}})
         }));
         json!({"id": format!("m{n}"), "threadId": thread, "labelIds": labels, "snippet": text,
-            "internalDate": (1_700_000_000_000_u64 + n as u64 * 1000).to_string(),
+            "internalDate": self.date(n).to_string(),
             "payload": {"mimeType": "multipart/mixed", "headers": headers, "parts": parts}})
     }
 
@@ -205,7 +230,7 @@ impl Mailbox {
                 let trash = query.contains_key("includeSpamTrash");
                 let all: Vec<Value> = self.messages.iter().rev()
                     .filter(|(_, m)| query.get("labelIds").is_none_or(|l| m.1.contains(l)))
-                    .filter(|(_, m)| query.get("q").is_none_or(|q| m.2.contains(q.as_str())))
+                    .filter(|(n, _)| query.get("q").is_none_or(|q| self.fits(**n, q)))
                     .filter(|(_, m)| trash || !m.1.contains("TRASH"))
                     .map(|(n, m)| reference(*n, &m.0)).collect();
                 let page: Vec<_> = all.iter().skip(start).take(self.page).cloned().collect();
@@ -323,6 +348,8 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&dir.path().join("kite.sqlite3")).unwrap());
         let account = store.add_account("me@x.test").unwrap();
+        // Most tests are about other things. `older.rs` is about this.
+        store.set_all_mail(true).unwrap();
         let gmail = Gmail::new(&server.uri(), "token").unwrap().with_quota(Quota::new(1e9, 1e9));
         let syncer = Syncer::new(store.clone(), account, gmail.clone());
         Self { mailbox, store, syncer, account, api: gmail, _server: server, _dir: dir }
@@ -333,6 +360,7 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(&dir.path().join("kite.sqlite3")).unwrap());
         let account = store.add_account("me@x.test").unwrap();
+        store.set_all_mail(true).unwrap();
         let syncer = Syncer::new(store.clone(), account, self.api.clone());
         Self { mailbox: self.mailbox.clone(), store, syncer, account, api: self.api.clone(), _server: MockServer::start().await, _dir: dir }
     }

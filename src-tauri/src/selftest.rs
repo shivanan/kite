@@ -277,6 +277,13 @@ pub async fn selftest_look(app: AppHandle) -> bool {
 }
 
 /// Whether somebody wants to look at pictures of this run.
+/// As if only the mail from `since` on were here, or all of it again.
+#[tauri::command]
+pub fn selftest_older(app: tauri::State<crate::app::App>, since: Option<i64>) {
+    assert!(enabled() && app.sample);
+    app.store.pretend_older(since).unwrap();
+}
+
 #[tauri::command]
 pub fn selftest_pictures() -> bool {
     std::env::var_os("KITE_PICTURES").is_some()

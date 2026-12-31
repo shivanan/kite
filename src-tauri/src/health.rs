@@ -27,6 +27,8 @@ pub struct AccountHealth {
 #[serde(rename_all = "camelCase")]
 pub struct Overview {
     accounts: Vec<AccountHealth>,
+    /// Whether Kite downloads all mail, however old.
+    all_mail: bool,
     /// Newest first.
     activity: Vec<Entry>,
     backed_up: Option<i64>,
@@ -53,6 +55,7 @@ pub fn overview(app: State<App>) -> Answer<Overview> {
     }
     Ok(Overview {
         accounts,
+        all_mail: app.store.all_mail().map_err(text)?,
         activity: app.store.activity(200).map_err(text)?,
         backed_up: backup::list(&app.folder).first().map(|(_, at)| *at),
         size: std::fs::metadata(backup::database(&app.folder)).map_err(text)?.len(),

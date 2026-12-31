@@ -249,6 +249,16 @@ impl Gmail {
         self.call(cost::LIST, request).await
     }
 
+    /// Everything with a label that also matches a search, spam and bin only if `hidden`. Newest first.
+    pub async fn matching(&self, label: Option<&str>, query: &str, hidden: bool, page: Option<&str>, max: u32) -> Result<MessagePage> {
+        let mut request = self.http.get(self.url("messages")).query(&[("maxResults", max)]).query(&[("q", query)]);
+        if hidden {
+            request = request.query(&[("includeSpamTrash", true)]);
+        }
+        request = request.query(&label.map(|l| ("labelIds", l)).into_iter().chain(page.map(|p| ("pageToken", p))).collect::<Vec<_>>());
+        self.call(cost::LIST, request).await
+    }
+
     pub async fn message(&self, id: &str) -> Result<Message> {
         let request = self.http.get(self.url(&format!("messages/{id}")));
         self.call(cost::MESSAGE_FULL, request.query(&[("format", "full")])).await

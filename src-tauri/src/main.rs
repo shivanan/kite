@@ -118,7 +118,7 @@ fn main() {
                 later::snippets, later::save_snippet, later::delete_snippet, later::quit,
                 writing::write, writing::name_window, writing::written, writing::put_away,
                 agenda::calendars, agenda::show_calendar, agenda::agenda, agenda::coming_up, agenda::day_plan, agenda::block_time, agenda::fit_block, agenda::busy_days, agenda::event_details, agenda::week_start, agenda::set_week_start, agenda::calendar_accounts, agenda::connect_calendar,
-                agenda::event_form, agenda::add_event, agenda::change_event, agenda::delete_event, agenda::invitation, agenda::answer_event, agenda::suggest_event, agenda::busy_times, app::thread_row, agenda::reminders, agenda::set_reminders, agenda::event_conflicts, agenda::resolve_conflict,
+                agenda::event_form, agenda::add_event, agenda::change_event, agenda::delete_event, agenda::invitation, agenda::answer_event, agenda::suggest_event, agenda::busy_times, app::thread_row, app::complete_since, app::older, app::set_all_mail, agenda::reminders, agenda::set_reminders, agenda::event_conflicts, agenda::resolve_conflict,
                 health::overview, health::startup_note, health::back_up, health::retry_downloads, health::remove_account, $($extra),*
             ]
         };
@@ -131,6 +131,7 @@ fn main() {
         selftest::selftest_look,
         selftest::selftest_theme,
         selftest::selftest_status,
+        selftest::selftest_older,
         selftest::selftest_pictures,
         selftest::selftest_preview,
         selftest::selftest_pause,

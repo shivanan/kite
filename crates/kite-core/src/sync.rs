@@ -10,8 +10,9 @@
 use crate::attachments;
 use crate::gmail::{Gmail, Label, MessageRef};
 use crate::mail::{calendar_text, missing_texts, Headers, Mail};
+use crate::older;
 use crate::people;
-use crate::store::{Change, Queue, Snapshot, Store, ThreadRow, RANK_REST};
+use crate::store::{Change, Filter, Queue, Snapshot, Store, ThreadRow, RANK_REST};
 use crate::{Error, Result};
 use base64::{engine::general_purpose::URL_SAFE, Engine};
 use futures_util::{stream, StreamExt};
@@ -29,6 +30,9 @@ const CHUNK: usize = 10;
 const PAGE: u32 = 500;
 /// Gmail searches download at most this many messages that aren't here yet.
 const SEARCH_RESULTS: u32 = 10;
+/// Scrolling past the mail that is here looks at this many older ones, and downloads at most the second number.
+const OLDER_LISTED: u32 = 100;
+const OLDER_FETCHED: usize = 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "state")]
@@ -86,6 +90,7 @@ impl Syncer {
         let mut retry = FIRST_RETRY;
         report(Event::Status(Status::Syncing));
         let mut know_aliases = false;
+        let mut slowed = false;
         loop {
             let started = Instant::now();
             if !know_aliases {
@@ -95,8 +100,13 @@ impl Syncer {
                 }
             }
             match self.round(&control, &report).await {
+                // The next request waits a minute by itself. Only worth mentioning if that didn't help.
+                Err(Error::RateLimited) if !slowed => {
+                    slowed = true;
+                    control.pause(FIRST_RETRY).await;
+                }
                 Ok(queue) => {
-                    retry = FIRST_RETRY;
+                    (retry, slowed) = (FIRST_RETRY, false);
                     report(Event::Status(Status::UpToDate { failed: queue.failed }));
                     control.pause(self.until_next_look(&control)).await;
                 }
@@ -259,7 +269,11 @@ impl Syncer {
         let ids = self.store.next_queued(self.account, CHUNK)?;
         if ids.is_empty() {
             if self.store.listed(self.account)? {
-                return Ok(false);
+                if self.store.all_mail()? || self.store.mail_since(self.account)?.is_some() {
+                    return Ok(false);
+                }
+                self.want_recent().await?;
+                return Ok(true);
             }
             // The inbox is here. Now queue the rest of the mailbox, newest first.
             let all = self.list(&self.gmail.in_background(), None).await?;
@@ -269,6 +283,64 @@ impl Syncer {
         }
         self.fetch(&self.gmail.in_background(), ids).await?;
         Ok(true)
+    }
+
+    /// Chooses what to download without being asked, see `older.rs`.
+    async fn want_recent(&self) -> Result<()> {
+        let gmail = self.gmail.in_background();
+        let since = now() - older::KEEP;
+        let query = format!("after:{}", since / 1000);
+        let (mut all, mut token) = (vec![], None);
+        loop {
+            let page = gmail.matching(None, &query, true, token.as_deref(), PAGE).await?;
+            all.extend(page.messages);
+            token = page.next_page_token;
+            if token.is_none() {
+                break;
+            }
+        }
+        for label in ["STARRED", "DRAFT"].map(String::from).into_iter().chain(self.store.kite_labels(self.account)?) {
+            match self.list(&gmail, Some(("labelIds", &label))).await {
+                Ok(found) => all.extend(found),
+                // The label has just been deleted.
+                Err(Error::NotFound | Error::Api { status: 400, .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        self.store.want(self.account, &all, since)
+    }
+
+    /// Gets some mail of a place in the app from before a moment. Returns from when on the place is complete now,
+    /// or `None` once nothing older is left in Gmail.
+    pub async fn older(&self, place: &str, filter: Option<Filter>, before: i64) -> Result<Option<i64>> {
+        let Some((label, words)) = older::question(place, filter) else { return Ok(None) };
+        let hidden = matches!(label, Some("TRASH" | "SPAM"));
+        // Gmail counts in seconds, so those of the same second come again. They are here already.
+        let query = format!("{words} before:{}", before / 1000 + 1);
+        let page = self.gmail.matching(label, query.trim(), hidden, None, OLDER_LISTED).await?;
+        let (mut looked, mut missing) = (vec![], vec![]);
+        let mut all = page.next_page_token.is_none();
+        for m in page.messages {
+            if !self.store.has(self.account, &m.id)? {
+                if missing.len() == OLDER_FETCHED {
+                    all = false;
+                    break;
+                }
+                missing.push(m.id.clone());
+            }
+            looked.push(m.id);
+        }
+        self.fetch(&self.gmail, missing).await?;
+        if all {
+            return Ok(None);
+        }
+        let mut reached = before - 1000;
+        for id in looked {
+            if let Some(date) = self.store.date_of(self.account, &id)? {
+                reached = reached.min(date);
+            }
+        }
+        Ok(Some(reached))
     }
 
     /// Downloads and saves messages. One that Gmail refuses doesn't hold up the others.
@@ -359,9 +431,10 @@ impl Syncer {
         Ok(label.id)
     }
 
-    /// Asks Gmail, which can also find mail that isn't here yet.
-    pub async fn search(&self, query: &str) -> Result<Vec<ThreadRow>> {
-        let found = self.gmail.messages(Some(("q", query)), None, SEARCH_RESULTS).await?.messages;
+    /// Asks Gmail, which can also find mail that isn't here yet. Returns some results, and the page to ask for next.
+    pub async fn search(&self, query: &str, page: Option<&str>) -> Result<(Vec<ThreadRow>, Option<String>)> {
+        let answer = self.gmail.messages(Some(("q", query)), page, SEARCH_RESULTS).await?;
+        let found = answer.messages;
         let mut missing = vec![];
         for m in &found {
             if !self.store.has(self.account, &m.id)? {
@@ -375,7 +448,7 @@ impl Syncer {
                 threads.push(m.thread_id);
             }
         }
-        self.store.thread_rows(self.account, &threads)
+        Ok((self.store.thread_rows(self.account, &threads)?, answer.next_page_token))
     }
 
     pub async fn thread_details(&self, thread: &str) -> Result<Vec<crate::gmail::Message>> {

@@ -115,7 +115,7 @@ async fn gmail_search_finds_mail_that_is_not_here_yet() {
     let w = World::new(ten).await;
     w.syncer.catch_up().await.unwrap();
     assert!(w.store.search(None, "mail 3", 10).unwrap().unwrap().is_empty());
-    let found = w.syncer.search("mail 3").await.unwrap();
+    let found = w.syncer.search("mail 3", None).await.map(|(rows, _)| rows).unwrap();
     assert_eq!(found.iter().map(|t| t.subject.as_str()).collect::<Vec<_>>(), ["mail 3"]);
     w.sync().await.unwrap();
     assert_eq!(w.gmail().downloads.len(), 10);
