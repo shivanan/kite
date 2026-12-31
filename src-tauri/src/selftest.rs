@@ -276,7 +276,14 @@ pub async fn selftest_look(app: AppHandle) -> bool {
     answer.recv().unwrap()
 }
 
-/// Whether somebody wants to look at pictures of this run.
+/// As if GitHub had said that this is the newest version.
+#[tauri::command]
+pub fn selftest_update(handle: tauri::AppHandle, app: tauri::State<crate::app::App>, version: String) {
+    assert!(enabled() && app.sample);
+    app.store.update_checked(Some(&version), crate::act::now()).unwrap();
+    let _ = tauri::Emitter::emit(&handle, "updates-changed", ());
+}
+
 /// As if only the mail from `since` on were here, or all of it again.
 #[tauri::command]
 pub fn selftest_older(app: tauri::State<crate::app::App>, since: Option<i64>) {
@@ -284,6 +291,7 @@ pub fn selftest_older(app: tauri::State<crate::app::App>, since: Option<i64>) {
     app.store.pretend_older(since).unwrap();
 }
 
+/// Whether somebody wants to look at pictures of this run.
 #[tauri::command]
 pub fn selftest_pictures() -> bool {
     std::env::var_os("KITE_PICTURES").is_some()

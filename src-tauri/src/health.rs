@@ -4,6 +4,7 @@ use crate::app::{text, Answer, App};
 use kite_core::log::Entry;
 use kite_core::store::Counts;
 use kite_core::sync::Status;
+use kite_core::updates::Updates;
 use kite_core::{backup, logins};
 use serde::Serialize;
 use std::time::Duration;
@@ -36,11 +37,12 @@ pub struct Overview {
     size: u64,
     free: u64,
     folder: String,
-    version: &'static str,
+    /// Of Kite, and whether there is a newer one.
+    updates: Updates,
 }
 
 #[tauri::command(async)]
-pub fn overview(app: State<App>) -> Answer<Overview> {
+pub fn overview(handle: AppHandle, app: State<App>) -> Answer<Overview> {
     let mut accounts = vec![];
     for a in app.store.accounts().map_err(text)? {
         accounts.push(AccountHealth {
@@ -61,7 +63,7 @@ pub fn overview(app: State<App>) -> Answer<Overview> {
         size: std::fs::metadata(backup::database(&app.folder)).map_err(text)?.len(),
         free: backup::free_space(&app.folder).map_err(text)?,
         folder: app.folder.to_string_lossy().into(),
-        version: env!("CARGO_PKG_VERSION"),
+        updates: app.store.updates(&crate::updates::version(&handle)).map_err(text)?,
     })
 }
 

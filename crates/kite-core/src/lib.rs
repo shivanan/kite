@@ -39,5 +39,6 @@ pub mod splits;
 pub mod store;
 pub mod sync;
 pub mod timers;
+pub mod updates;
 
 pub use error::{Error, Result};

@@ -689,6 +689,12 @@ dialog button, dialog input { margin: 4px 0; }
 #health p, #health small, #health time { color: var(--ink-muted); }
 #health p { margin: 10px 0; }
 #health p:empty { display: none; }
+/* A switch, and what it means below it. */
+#health p:has(> label) { display: grid; grid-template-columns: 1fr; gap: 2px; }
+#health p > label { display: flex; align-items: center; gap: var(--space-2); color: var(--ink); }
+#health p > label input { flex: none; margin: 0; }
+#health p > label + span { padding-left: calc(13px + var(--space-2)); }
+#health p > label + span:empty { display: none; }
 #health h1:not(:first-child) { margin-top: 16px; }
 #health-accounts li { display: grid; grid-template-columns: 1fr auto; padding: 8px 0; }
 #health-accounts button { grid-row: span 2; align-self: center; }

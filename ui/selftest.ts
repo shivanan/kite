@@ -583,6 +583,24 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await invoke("selftest_status", { state: "done" });
     await wait(300);
     check("and it goes away by itself", $("banner").hidden && $("sync-words").textContent === "Up to date");
+    await invoke("selftest_update", { version: "99.0.10" });
+    await wait(300);
+    check("a newer Kite is offered above the list, not as a problem", !$("banner").hidden && $("banner-words").textContent === "Kite 99.0.10 is available." && $("banner-action").textContent === "Download" && !$("banner-icon").checkVisibility() && $("banner-dismiss").checkVisibility() && !bordered(document).length, $("banner").textContent ?? "");
+    await picture("update");
+    await invoke("selftest_status", { state: "stuck" });
+    await wait(300);
+    check("a problem matters more", $("banner-action").textContent === "Retry" && $("banner-icon").checkVisibility() && !$("banner-dismiss").checkVisibility());
+    await invoke("selftest_status", { state: "done" });
+    await wait(300);
+    await at($("banner-dismiss"));
+    check("Not now puts it away", !!$("banner").hidden, $("banner").textContent ?? "");
+    await invoke("selftest_update", { version: "99.0.10" });
+    await wait(300);
+    check("for good", !!$("banner").hidden);
+    await invoke("selftest_update", { version: "99.0.11" });
+    await wait(300);
+    check("until there is another one", $("banner-words").textContent === "Kite 99.0.11 is available." && !$("banner").hidden);
+    await at($("banner-dismiss"));
     // Somewhere down the list, so there is a place to come back to.
     for (let i = 0; i < 25; i++) list.scrollTop = list.scrollHeight / 4;
     const far = [...list.querySelectorAll<HTMLElement>("li[data-id]")].find((li) => li.getBoundingClientRect().top > 300)!;
@@ -1462,6 +1480,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("the status window shows both accounts and what was done", health.open && removes().length === 2
     && ["Undo: Moved to inbox", "Snoozed: ", "Scheduled an email"].every((what) => $("health-activity").textContent?.includes(what)), $("health-activity").textContent?.slice(0, 300));
   check("downloading everything is off, and says what that means", !$<HTMLInputElement>("all-mail").checked && $("all-mail-note").textContent!.includes("last year"));
+  check("and which Kite this is", $<HTMLInputElement>("updates-on").checked && $("updates-note").textContent === "Kite 99.0.11 is available." && !$("health-file").textContent!.includes("Kite 0.1.0"), $("health-file").textContent ?? "");
+  if (wanted) await picture("status");
   check("the status window fits", health.getBoundingClientRect().bottom <= innerHeight && health.scrollHeight <= health.clientHeight + 1);
   await invoke("back_up");
   const gone = removes()[1].parentElement!.querySelector("strong")!.textContent!;
@@ -1473,6 +1493,11 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   check("the account is gone from the lists", removes().length === 1 && !$("places").textContent?.includes(gone) && !!row(), $("health-message").textContent ?? "");
   await type("\u001b", 53);
   check("Escape closes the status window", !health.open);
+  await type("k", 40, "cmd");
+  await choose("check for updates");
+  await wait(300);
+  check("asking for updates always answers, even about one you put away", $<HTMLDialogElement>("confirm").open && $("confirm-text").textContent!.startsWith("Kite 99.0.11 is available. You have "), $("confirm-text").textContent ?? "");
+  await type("\u001b", 53);
 
   await type("\r", 36);
   await wait(500);

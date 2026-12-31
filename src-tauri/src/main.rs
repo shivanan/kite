@@ -16,6 +16,7 @@ mod reader_keys;
 mod selftest;
 mod source;
 mod symbols;
+mod updates;
 mod writing;
 
 use app::App;
@@ -119,7 +120,8 @@ fn main() {
                 writing::write, writing::name_window, writing::written, writing::put_away,
                 agenda::calendars, agenda::show_calendar, agenda::agenda, agenda::coming_up, agenda::day_plan, agenda::block_time, agenda::fit_block, agenda::busy_days, agenda::event_details, agenda::week_start, agenda::set_week_start, agenda::calendar_accounts, agenda::connect_calendar,
                 agenda::event_form, agenda::add_event, agenda::change_event, agenda::delete_event, agenda::invitation, agenda::answer_event, agenda::suggest_event, agenda::busy_times, app::thread_row, app::complete_since, app::older, app::set_all_mail, agenda::reminders, agenda::set_reminders, agenda::event_conflicts, agenda::resolve_conflict,
-                health::overview, health::startup_note, health::back_up, health::retry_downloads, health::remove_account, $($extra),*
+                health::overview, health::startup_note, health::back_up, health::retry_downloads, health::remove_account,
+                updates::updates, updates::check_updates, updates::set_update_checks, updates::dismiss_update, updates::open_update, $($extra),*
             ]
         };
     }
@@ -132,6 +134,7 @@ fn main() {
         selftest::selftest_theme,
         selftest::selftest_status,
         selftest::selftest_older,
+        selftest::selftest_update,
         selftest::selftest_pictures,
         selftest::selftest_preview,
         selftest::selftest_pause,
@@ -201,6 +204,7 @@ fn main() {
             if !app.state::<App>().sample {
                 app::start_all(app.handle().clone());
                 health::tend(app.handle().clone());
+                updates::watch(app.handle().clone());
                 agenda::remind(app.handle().clone());
             } else {
                 app::pretend(app.handle().clone());

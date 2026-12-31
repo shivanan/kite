@@ -27,7 +27,7 @@
         <label id="search-box"><i class="icon icon-search"></i><input id="search" placeholder="Search all mail" aria-label="Search all mail" autocomplete="off" spellcheck="false" /><kbd class="k-kbd">/</kbd></label>
       </header>
       <div id="middle">
-        <div id="banner" role="alert" hidden><i class="icon icon-warning"></i><span id="banner-words"></span><button type="button" id="banner-action" class="k-btn k-btn-sm"></button></div>
+        <div id="banner" role="alert" hidden><i id="banner-icon" class="icon icon-warning"></i><span id="banner-words"></span><button type="button" id="banner-action" class="k-btn k-btn-sm"></button><button type="button" id="banner-dismiss" class="k-btn k-btn-ghost k-btn-sm" hidden>Not now</button></div>
         <div id="list" role="listbox" aria-label="Conversations" aria-multiselectable="true" tabindex="0">
           <div id="list-head">
             <h1 id="place-name"></h1>
@@ -271,6 +271,7 @@
       <ul id="health-accounts"></ul>
       <p id="health-reminders"><label><input id="reminders-on" type="checkbox" />Event reminders</label> <span id="reminders-note"></span></p>
       <p id="health-all"><label><input id="all-mail" type="checkbox" />Download all mail</label> <span id="all-mail-note"></span></p>
+      <p id="health-updates"><label><input id="updates-on" type="checkbox" />Check for updates</label> <span id="updates-note"></span></p>
       <p id="health-file"></p>
       <button id="health-check">Check for mail now</button>
       <button id="health-backup">Back up now</button>

@@ -24,6 +24,7 @@ import { showSheet } from "./sheet";
 import { isMailbox, placeName, Sidebar, type Place } from "./sidebar";
 import { manageSnippets } from "./snippet-editor";
 import { showStatus } from "./status";
+import { checkForUpdates, openUpdate, type Updates } from "./updates";
 import { Strip, type Message } from "./strip";
 import { onSendNow, onUndo, say } from "./toast";
 import { describeWhen } from "./when";
@@ -654,7 +655,22 @@ function drawAbout() {
   drawProblem();
 }
 
-/** The most pressing problem, with a way to deal with it. */
+/** A newer Kite you haven't dismissed. */
+let update: string | null = null;
+
+async function findUpdate() {
+  const { newer, dismissed } = await invoke<Updates>("updates");
+  update = dismissed ? null : newer;
+  drawProblem();
+}
+
+$("banner-dismiss").onclick = () => void attempt(async () => {
+  await invoke("dismiss_update", { version: update });
+  await findUpdate();
+  list.focus();
+});
+
+/** The most pressing problem, with a way to deal with it. Without any, whether there is a newer Kite. */
 function drawProblem() {
   const stopped = accounts.find((a) => a.status?.state === "stopped");
   const retrying = accounts.find((a) => a.status?.state === "retrying");
@@ -664,8 +680,12 @@ function drawProblem() {
     stopped ? [reason(stopped), "Sign in again", () => $("add").click()]
     : attention ? [`${count(attention, "email")} not sent.`, "Show", () => go({ label: "DRAFT" })]
     : retrying ? [`${reason(retrying)} Trying again soon.`, "Retry", () => invoke("check_now")]
+    : update ? [`Kite ${update} is available.`, "Download", () => openUpdate(update!)]
     : ["", "", () => {}];
+  const problem = stopped || attention || retrying;
   $("banner").hidden = !words;
+  $("banner-icon").hidden = !problem;
+  $("banner-dismiss").hidden = !!problem || !update;
   // An unchanged alert must not be read out again.
   if ($("banner-words").textContent !== words) $("banner-words").textContent = words;
   $("banner-action").textContent = action;
@@ -1329,6 +1349,7 @@ const commands: Command[] = [
     { name: "Add account", keys: [], where: anywhere, run: () => $("add").click() },
     { name: "Status and activity", keys: [], where: anywhere, run: openStatus },
     { name: "Remove an account", keys: [], where: anywhere, run: openStatus },
+    { name: "Check for updates", keys: [], where: anywhere, run: () => attempt(checkForUpdates) },
   ]),
   ...group("Calendar", calendar.commands()),
   ...writingCommands(),
@@ -1412,6 +1433,7 @@ await listen("mail-changed", () => {
   void loadAccounts();
 });
 await listen("status", () => void loadAccounts());
+await listen("updates-changed", () => void findUpdate());
 await listen("calendar-changed", () => {
   calendar.refresh();
   void agenda.refresh();
@@ -1438,6 +1460,7 @@ document.body.toggleAttribute("data-compact", compact === true);
 await loadSplits();
 await refresh(false);
 await draftsChanged();
+await findUpdate();
 await restoreZoom();
 if (!welcome.isOpen) list.focus();
 const startupNote = await invoke<string | null>("startup_note");

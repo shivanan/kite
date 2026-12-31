@@ -43,7 +43,7 @@ Other Macs only open an app without warnings if it is signed with a **Developer 
 3. Send the `.dmg` it names at the end (in `target/universal-apple-darwin/release/bundle/`) by AirDrop, a shared drive or a download link.
 4. On the other Mac, open it and drag Kite to Applications. It needs macOS 14.4 or later.
 
-Kite doesn't update itself, so do this for each new version.
+From 0.1.2 on, Kite tells you when there is a newer release on GitHub, but doesn't install it. One you built and sent yourself isn't noticed.
 
 Or let GitHub do it, as below.
 

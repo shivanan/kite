@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { Account } from "./accounts";
 import { confirm } from "./menu";
+import type { Updates } from "./updates";
 
 interface Health {
   id: number;
@@ -43,7 +44,7 @@ interface Overview {
   size: number;
   free: number;
   folder: string;
-  version: string;
+  updates: Updates;
 }
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -152,6 +153,9 @@ export async function showStatus(beforeRemoving: () => Promise<unknown>, removed
     $("reminders-note").textContent = reminders.on ? NOTES[reminders.allowed] : "";
     $<HTMLInputElement>("all-mail").checked = all.allMail;
     $("all-mail-note").textContent = all.allMail ? "All of it can be searched and read offline." : "Off: your inbox and the last year are here. Older mail comes from Gmail when you search, scroll or open it.";
+    const { on, newer } = all.updates;
+    $<HTMLInputElement>("updates-on").checked = on;
+    $("updates-note").textContent = newer ? `Kite ${newer} is available.` : on ? "Kite asks GitHub once a day, without anything about you or your mail." : "";
     const key = JSON.stringify(all.accounts.map((a) => a.id));
     // Updates arrive often; replacing a button mid-click would lose the click.
     if ($("health-accounts").dataset.key !== key) {
@@ -174,7 +178,7 @@ export async function showStatus(beforeRemoving: () => Promise<unknown>, removed
     $("health-retry").hidden = !all.accounts.some((a) => a.counts.failed);
     $("health-file").textContent = [
       all.backedUp ? `Last backup ${time(all.backedUp)}` : "No backup yet",
-      `mail file ${size(all.size)}`, `${size(all.free)} free on this disk`, `Kite ${all.version}`,
+      `mail file ${size(all.size)}`, `${size(all.free)} free on this disk`, `Kite ${all.updates.current}`,
     ].join(" · ");
     $("health-file").title = all.folder;
     $("health-activity").replaceChildren(...(all.activity.length ? all.activity.map(activity) : [part("li", "Nothing yet.")]));
@@ -184,6 +188,7 @@ export async function showStatus(beforeRemoving: () => Promise<unknown>, removed
   await draw();
   $("reminders-on").onchange = () => void attempt("", () => invoke("set_reminders", { on: $<HTMLInputElement>("reminders-on").checked }));
   $("all-mail").onchange = () => void attempt("", () => invoke("set_all_mail", { on: $<HTMLInputElement>("all-mail").checked }));
+  $("updates-on").onchange = () => void attempt("", () => invoke("set_update_checks", { on: $<HTMLInputElement>("updates-on").checked }));
   $("health-check").onclick = () => void attempt("", () => invoke("check_now"));
   $("health-backup").onclick = () => void attempt("Backing up…", () => invoke("back_up"));
   $("health-retry").onclick = () => void attempt("", () => invoke("retry_downloads"));
