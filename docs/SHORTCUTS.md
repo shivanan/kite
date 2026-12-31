@@ -79,6 +79,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Superhuman AI | Cmd+J | not in version 1 |
 | Attach | Cmd+Shift+U | works |
 | Include original attachments | none | in the command menu of an answer (Kite) |
+| Include attachments from conversation | none | in the command menu of an answer or a forward (Kite). Arrows or J / K move, Space selects, Cmd+A selects all, Enter includes |
 | Discard draft | Cmd+Shift+, | works |
 | Instant intro (sender to Bcc) | Cmd+Shift+I | works |
 | Remind me | Cmd+Shift+H | works |

@@ -50,6 +50,18 @@
         <button type="button" id="free-cancel" class="k-btn k-btn-ghost">Cancel</button>
       </div>
     </dialog>
+    <dialog id="include" aria-labelledby="include-title">
+      <div class="free-top">
+        <strong id="include-title">Attachments in this conversation</strong>
+        <button type="button" id="include-all" class="k-btn k-btn-ghost k-btn-sm" title="⌘A"></button>
+      </div>
+      <div id="include-list" role="group" aria-labelledby="include-title"></div>
+      <p id="include-note" role="status"></p>
+      <div class="free-end">
+        <button type="button" id="include-yes" class="k-btn k-btn-primary">Include</button>
+        <button type="button" id="include-no" class="k-btn k-btn-ghost">Cancel</button>
+      </div>
+    </dialog>
     <dialog id="confirm">
       <p id="confirm-text"></p>
       <button id="confirm-yes"></button>

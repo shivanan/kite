@@ -1506,6 +1506,37 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await pen("\u001b", 53);
   await pen("<", 43, "cmd+shift");
   await allClosed();
+  await start("replyAll");
+  await pen("k", 40, "cmd");
+  await chooseCommand("from conversation");
+  interface Choice { open: boolean; names: string[]; at: number; on: number; note: string; yes: boolean; fits: boolean; }
+  const choice = async () => (await inPage<Choice | null>(`const d = $("include"), boxes = [...d.querySelectorAll("input")]; return { open: d.open, names: [...d.querySelectorAll("label > div > div")].map((n) => n.textContent),
+    at: boxes.indexOf(document.activeElement), on: boxes.filter((b) => b.checked).length, note: $("include-note").textContent, yes: !$("include-yes").disabled, fits: d.scrollWidth <= d.clientWidth && $("include-yes").getBoundingClientRect().bottom <= innerHeight };`))!;
+  let files = await choice();
+  check("the conversation's attachments are listed, newest first, each version once", files.open && files.names.length === 6 && files.names.includes("Invoice HL-2041.pdfv2") && files.names.includes("Invoice HL-2041.pdf")
+    && files.names.at(-1) === "Purchase order 7730.pdf" && files.at === 0 && !files.on && !files.yes && files.fits, JSON.stringify(files));
+  await pen(" ", 49);
+  for (let i = 0; i < 5; i++) await pen("\uf701", 125);
+  await pen(" ", 49);
+  files = await choice();
+  check("arrows move and Space selects", files.at === 5 && files.on === 2 && files.yes && files.note.startsWith("2 files, 1.") && files.note.endsWith(" MB"), JSON.stringify(files));
+  await pictureOf("compose-include");
+  await pen("a", 0, "cmd");
+  const ticked = (await choice()).on;
+  await pen("a", 0, "cmd");
+  check("Cmd+A selects all or none", ticked === 6 && (await choice()).on === 0, `${ticked}`);
+  await pen(" ", 49);
+  await pen("\r", 36);
+  await wait(300);
+  mail = await see();
+  check("Enter includes them, oldest first, and goes back to the text", !(await choice()).open && (await attached()).join() === "Purchase order 7730.pdf" && mail.focus === "editor" && mail.message === "1 attachment included.", `${await attached()}; ${mail.focus}; ${mail.message}`);
+  await pen("k", 40, "cmd");
+  await chooseCommand("from conversation");
+  files = await choice();
+  await pen("\u001b", 53);
+  check("files already on the email aren't listed, and Escape changes nothing", files.names.length === 5 && !(await choice()).open && (await attached()).length === 1 && (await windows()).length === 1, JSON.stringify(files));
+  await pen("<", 43, "cmd+shift");
+  await allClosed();
   await start("forward");
   await pen("k", 40, "cmd");
   check("a forward has them from the start", (await attached()).length === 3 && !(await see()).commands.includes("Include original attachments"), `${await attached()}`);

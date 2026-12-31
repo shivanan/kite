@@ -685,6 +685,21 @@ dialog button, dialog input { margin: 4px 0; }
 #free-text { flex: none; max-height: 80px; overflow: auto; white-space: pre-line; }
 #free #free-text { color: var(--ink); }
 
+/* Attachments to send along, from the window with an email in it. */
+#include { box-sizing: border-box; width: 480px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); padding: var(--space-4); overflow: hidden; }
+#include[open] { display: flex; flex-direction: column; gap: var(--space-2); }
+#include button { margin: 0; }
+#include-list { flex: 0 1 auto; min-height: 0; overflow: auto; }
+#include-list label { display: grid; grid-template-columns: 14px 6px minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); padding: 6px var(--space-2); border-radius: var(--radius-sm); }
+#include-list label:is(:hover, :focus-within) { background: var(--row-cursor); }
+#include-list input { width: 14px; height: 14px; margin: 0; padding: 0; outline: none; accent-color: var(--accent); }
+#include-list label > div { min-width: 0; }
+#include-list label > div > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#include-list small { font: var(--type-meta); font-weight: 400; color: var(--ink-muted); font-variant-numeric: tabular-nums; }
+#include .k-chip { margin-left: 6px; }
+#include-note { margin: 0; font: var(--type-snippet); color: var(--ink-muted); }
+#include-yes:disabled { opacity: .5; }
+
 #confirm-text { white-space: pre-line; margin-top: 0; overflow-wrap: anywhere; }
 #health { width: 620px; max-width: none; }
 #health ul { list-style: none; margin: 0; padding: 0; }

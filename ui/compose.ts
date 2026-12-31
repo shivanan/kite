@@ -5,7 +5,7 @@ import { addressOf, companyOf, isOutside, mentionIn, nameOf, whoMatches } from "
 import { dataUrl, filesIn, isOwnPicture, readPicture, toShown, toStored } from "./pictures";
 import { Recipients } from "./recipients";
 import { pickFreeTimes } from "./free-times";
-import type { Includable } from "./include";
+import { chooseFiles, type Includable } from "./include";
 import { fill, firstBlank, loadSnippets, selectBlank, snippetItems } from "./snippets";
 import { Suggestions } from "./suggestions";
 import type { say } from "./toast";
@@ -370,6 +370,13 @@ export class Composer {
     return this.notIncluded.filter((f) => f.message === (about ?? answers));
   }
 
+  /** Lets you choose from every file in the conversation, each version once. */
+  private async includeFrom(files: Includable[]) {
+    const { draft } = this;
+    const chosen = await this.keepingPlace(() => chooseFiles(files, MOST_BYTES - this.bytes));
+    if (chosen && this.draft === draft) await this.include(chosen);
+  }
+
   /** Attaches files that Gmail already has. All of them, or none if they don't fit. */
   private async include(files: Includable[]) {
     const draft = this.draft!;
@@ -526,6 +533,8 @@ export class Composer {
     }
     const { original } = this;
     if (original.length) add("Email", "Include original attachments", () => this.include(original), count(original.length, "file"));
+    const files = this.notIncluded.filter((f) => !f.repeated);
+    if (files.length) add("Email", "Include attachments from conversation", () => this.includeFrom(files), count(files.length, "file"));
     if (!below.hidden) add("Email", `${below.open ? "Collapse" : "Expand"} quoted text and signature`, () => this.toggleBelow());
     return items;
   }
