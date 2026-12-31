@@ -28,13 +28,14 @@
       </header>
       <div id="middle">
         <div id="banner" role="alert" hidden><i id="banner-icon" class="icon icon-warning"></i><span id="banner-words"></span><button type="button" id="banner-action" class="k-btn k-btn-sm"></button><button type="button" id="banner-dismiss" class="k-btn k-btn-ghost k-btn-sm" hidden>Not now</button></div>
+        <!-- Outside the list, so that it stays in view while the rows scroll. -->
+        <div id="list-head">
+          <h1 id="place-name"></h1>
+          <span id="place-about" role="status"></span>
+          <button type="button" id="filter" class="k-btn k-btn-sm" title="Stop filtering · esc" hidden></button>
+          <div id="splits" role="tablist" aria-label="Parts of the inbox" hidden></div>
+        </div>
         <div id="list" role="listbox" aria-label="Conversations" aria-multiselectable="true" tabindex="0">
-          <div id="list-head">
-            <h1 id="place-name"></h1>
-            <span id="place-about" role="status"></span>
-            <button type="button" id="filter" class="k-btn k-btn-sm" title="Stop filtering · esc" hidden></button>
-            <div id="splits" role="tablist" aria-label="Parts of the inbox" hidden></div>
-          </div>
           <div id="codes" role="group" aria-label="Codes" hidden></div>
           <ul id="rows" role="presentation"></ul>
         </div>

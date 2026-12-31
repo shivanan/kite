@@ -763,6 +763,11 @@ list.addEventListener("click", (e) => {
   select(index);
   openCurrent();
 });
+// The list keeps the keyboard.
+$("list-head").addEventListener("mousedown", (e) => {
+  e.preventDefault();
+  list.focus();
+});
 list.addEventListener("scroll", () => {
   if (wheeled && mouse) pointAt(rowAt(document.elementFromPoint(mouse.x, mouse.y)));
   if (list.scrollTop + list.clientHeight * 3 > list.scrollHeight) void loadMore();

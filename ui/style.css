@@ -420,7 +420,7 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 #add { align-self: flex-start; margin-left: calc(-1 * var(--space-2)); }
 
 #inbox > header { grid-area: 1 / 2; display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: 0 var(--space-6); }
-#list-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding: var(--space-2) calc(var(--space-6) + var(--space-3)); }
+#list-head { flex: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); padding: var(--space-2) calc(var(--space-6) + var(--space-3)); }
 #place-name { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--type-title-xl); letter-spacing: var(--tracking-title-xl); }
 #place-about { flex: none; font: var(--type-meta); font-weight: 400; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 #search-box { flex: 0 1 420px; min-width: 160px; display: flex; align-items: center; gap: var(--space-2); height: 28px; padding: 0 var(--space-2); box-sizing: border-box; border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--ink-muted); }

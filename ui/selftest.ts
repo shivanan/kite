@@ -241,8 +241,11 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("rows are 56 points high, and 86 with attachments", rows.slice(0, 30).every((r) => r.getBoundingClientRect().height === (tall(r) ? 86 : 56)));
     const headings = [...list.querySelectorAll(".k-day")].map((h) => h.textContent);
     check("rows sit under dates, each once", headings.length > 0 && new Set(headings).size === headings.length, headings.join());
+    const headAt = $("list-head").getBoundingClientRect();
     list.scrollTop = 400;
     await wait(100);
+    const headNow = $("list-head").getBoundingClientRect();
+    check("the title and the parts stay above the rows as they scroll", list.scrollTop === 400 && headNow.top === headAt.top && headNow.height > 40 && headNow.bottom <= list.getBoundingClientRect().top && $("list-head").contains($("splits")), `${headAt.top}, ${headNow.top}`);
     check("the date stays at the top", Math.round([...list.querySelectorAll(".k-day")][headings.length > 1 ? 1 : 0].getBoundingClientRect().top) === Math.round(list.getBoundingClientRect().top) || headings.length > 2);
     list.scrollTop = 0;
     const invoice = rows.find((r) => r.textContent!.includes("Invoice"));
