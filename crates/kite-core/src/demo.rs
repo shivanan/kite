@@ -236,6 +236,14 @@ pub fn tour(store: &Store, now: i64) -> Result<()> {
     meeting(store, now)
 }
 
+/// What an assistant asked for this morning.
+pub fn assistants(store: &Store) -> Result<()> {
+    for what in ["Listed your accounts", "Searched your mail", "Read a conversation", "Looked for free times", "Wrote a reply"] {
+        store.log(None, "assistant", &format!("{what} (Claude Code)"), None)?;
+    }
+    Ok(())
+}
+
 /// Somebody asks to meet tomorrow.
 pub fn meeting(store: &Store, now: i64) -> Result<()> {
     let html = "<p>Hi,</p><p>The sensor layout is nearly done. Could we meet tomorrow at 3pm for 30 minutes to go through it? If that doesn't suit you, the day after tomorrow at 10am is fine too.</p><p>Thanks,<br>Nadia</p>";

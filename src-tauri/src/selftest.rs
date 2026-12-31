@@ -209,6 +209,13 @@ pub fn selftest_code(app: AppHandle) {
     tauri::Emitter::emit(&app, "mail-changed", ()).unwrap();
 }
 
+/// As if an assistant had used Kite.
+#[tauri::command]
+pub fn selftest_assistants(app: tauri::State<crate::app::App>) {
+    assert!(enabled() && app.sample);
+    kite_core::demo::assistants(&app.store).unwrap();
+}
+
 /// Somebody asks to meet tomorrow.
 #[tauri::command]
 pub fn selftest_meeting(app: AppHandle) {

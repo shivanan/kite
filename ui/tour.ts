@@ -1,5 +1,6 @@
 /** Takes the pictures for the website, with made-up mail. Run by `scripts/site-pictures.sh`. */
 import { invoke } from "@tauri-apps/api/core";
+import { showAssistants } from "./assistants";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -52,6 +53,19 @@ export async function tour() {
     await wait(800);
     document.querySelector(".cal-hours")!.scrollTop = 48 * 7.5;
     await picture("calendar");
+    await press("g", 5);
+    await press("i", 34);
+    const accounts = (await invoke<{ accounts: string[] }>("assistants")).accounts;
+    await invoke("set_assistants", { access: { on: true, changes: true, accounts } });
+    await invoke("selftest_assistants");
+    await showAssistants();
+    await wait(300);
+    await picture("assistants");
+    $<HTMLDialogElement>("assistants").close();
+    await invoke("selftest_code");
+    for (let i = 0; $("codes").hidden && i < 50; i++) await wait(100);
+    if ($("codes").hidden) throw new Error("no codes");
+    await picture("codes");
   } catch (e) {
     info = String(e);
   }

@@ -134,7 +134,7 @@ fn main() {
     let builder = builder.invoke_handler(commands![
         selftest::selftest_start,
         selftest::selftest_focus,
-        selftest::selftest_showcase, selftest::selftest_code, selftest::selftest_meeting, selftest::selftest_clipboard, selftest::selftest_hud,
+        selftest::selftest_showcase, selftest::selftest_code, selftest::selftest_assistants, selftest::selftest_meeting, selftest::selftest_clipboard, selftest::selftest_hud,
         selftest::selftest_look,
         selftest::selftest_theme,
         selftest::selftest_status,

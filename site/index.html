@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kite: a fast Mac app for Gmail</title>
-<meta name="description" content="Kite is a free Mac app for Gmail and Google Calendar. Everyday actions have a key, and your mail is kept on your Mac.">
-<meta property="og:title" content="Kite: a fast Mac app for Gmail">
-<meta property="og:description" content="Everyday actions have a key, and your mail is kept on your Mac. Free.">
+<title>Kite: manage your email at warp speed</title>
+<meta name="description" content="Kite is an open source macOS app for Gmail and Google Calendar. Everything you need is just a key press away.">
+<meta property="og:title" content="Kite: manage your email at warp speed">
+<meta property="og:description" content="An open source macOS app for Gmail and Google Calendar. Everything you need is just a key press away.">
 <meta property="og:image" content="https://shivanan.github.io/kite/pictures/inbox.webp">
 <meta property="og:type" content="website">
 <meta name="color-scheme" content="light dark">
@@ -49,6 +49,7 @@
 
   .hero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; align-items: center; padding: 56px 0 72px; }
   .hero p { max-width: 34em; margin-top: 22px; font-size: 20px; line-height: 1.5; color: var(--muted); }
+  .hero p.next { margin-top: 10px; }
   .get { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-top: 32px; }
   .button { display: inline-block; padding: 13px 22px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 650; text-decoration: none; }
   .button:hover { background: var(--accent-strong); color: var(--on-accent); }
@@ -70,9 +71,17 @@
   .crop { aspect-ratio: 5 / 4; }
   .crop img { position: absolute; width: auto; max-width: none; height: 100%; }
   .crop.menu img { height: 175%; left: -62%; }
-  .keys { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; align-items: center; margin-top: 24px; padding: 0; list-style: none; }
-  .keys li { display: contents; }
-  .keys span:first-child { display: flex; gap: 4px; }
+  /* The right end of the inbox, beside the whole week. Both are as tall as each other. */
+  .pair { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: 24px; margin-top: 36px; }
+  .pair .window { margin-top: 0; }
+  .crop.agenda { aspect-ratio: auto; }
+  .crop.agenda img { width: 528.6%; height: auto; left: -428.6%; top: 0.0%; }
+  .crop.codes { aspect-ratio: 912 / 355; }
+  .crop.codes img { width: 157.9%; height: auto; left: -25.0%; top: -36.6%; }
+  .crop.assistants { aspect-ratio: 680 / 630; }
+  .crop.assistants img { width: 211.8%; height: auto; left: -55.9%; top: -21.4%; }
+  .feature.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+  .feature.flip > :first-child { order: 1; }
 
   .band { background: var(--lilac); }
   .small { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 36px 40px; margin-top: 40px; }
@@ -113,9 +122,12 @@
 
   @media (max-width: 860px) {
     .hero { grid-template-columns: 1fr; padding: 32px 0 48px; gap: 0; }
-    .kite { position: absolute; right: -8px; top: -6px; width: 96px; }
+    .kite { position: absolute; right: -8px; top: -6px; width: 84px; overflow: hidden; }
     .hero h1 { padding-right: 76px; }
-    .feature, .private { grid-template-columns: 1fr; gap: 32px; padding: 48px 0; }
+    .pair { grid-template-columns: 1fr; }
+    .crop.agenda { aspect-ratio: 227 / 235; }
+    .feature.flip > :first-child { order: 0; }
+    .feature, .feature.flip, .private { grid-template-columns: 1fr; gap: 32px; padding: 48px 0; }
     .private { padding: 0; }
     .small { grid-template-columns: 1fr 1fr; gap: 28px; }
     .pad { padding: 64px 0; }
@@ -143,8 +155,9 @@
   </nav>
   <div class="hero">
     <div>
-      <h1>Gmail that keeps up with your hands.</h1>
-      <p>Kite is a Mac app for Gmail and Google Calendar. Everyday actions have a key, your mail is kept on your Mac, and all your accounts share one inbox.</p>
+      <h1>Manage your email at warp speed</h1>
+      <p>Kite is a macOS app for Gmail and Google Calendar.</p>
+      <p class="next">Open source. Data doesn't leave your Mac.<br>More efficient than Superhuman.</p>
       <div class="get">
         <a class="button" href="https://github.com/shivanan/kite/releases/latest">Download for Mac</a>
         <a href="#start">What you need first</a>
@@ -171,30 +184,61 @@
 
 <main>
   <section id="features" class="wrap" style="padding-top: 56px">
-    <div class="feature">
+    <div class="shown">
       <div>
-        <h2>Leave the mouse alone</h2>
-        <p>One key does each everyday job, and <kbd>⌘</kbd> <kbd>K</kbd> finds the rest by name. If you know Gmail's or Superhuman's keys, you know most of Kite's.</p>
-        <ul class="keys">
-          <li><span><kbd>E</kbd></span><span>Done, on to the next one</span></li>
-          <li><span><kbd>B</kbd></span><span>Snooze until a better time</span></li>
-          <li><span><kbd>/</kbd></span><span>Search all your mail</span></li>
-          <li><span><kbd>Z</kbd></span><span>Undo, even an email you sent up to 10 seconds ago</span></li>
-        </ul>
+        <h2>A calendar that works for you</h2>
+        <p class="lead">Kite makes it easier to carve out time for yourself. The agenda view lets you know what you need to deal with and where you have free time to do actual work.</p>
+      </div>
+      <div class="pair">
+      <div class="window ">
+        <picture><source srcset="pictures/calendar-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/calendar.webp" width="2880" height="1800" alt="A week in Kite's calendar, with events from two accounts."></picture>
+      </div>
+      <div class="window crop agenda">
+        <picture><source srcset="pictures/inbox-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/inbox.webp" width="2880" height="1800" alt="The agenda beside the inbox: today's events, when the first meeting starts and the last one ends, and three free hours with a button to block them."></picture>
+      </div>
+      </div>
+    </div>
+
+    <div class="shown">
+      <div>
+        <h2>You can actually find your attachments</h2>
+        <p class="lead">No more scrolling through long conversations up and down looking for attachments. Kite organizes your conversations to make it easy to find stuff and easy to send them to others.</p>
+        <p class="lead">All your attachments are organized beside your conversations for quick access. Just tap <kbd>Space</kbd> to look at a file without opening it.</p>
+      </div>
+      <div class="window ">
+        <picture><source srcset="pictures/conversation-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/conversation.webp" width="2880" height="1800" alt="A conversation of seven emails with its seven attachments and a shared Google Drive file listed on the right."></picture>
+      </div>
+    </div>
+
+    <div class="shown">
+      <div>
+        <h2>One Time Codes</h2>
+        <p class="lead">Your one time codes and verification links are shown right at the top for easy access.</p>
+      </div>
+      <div class="window crop codes">
+        <picture><source srcset="pictures/codes-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/codes.webp" width="2880" height="1800" alt="The top of the inbox, with a GitHub verification code to copy and a Notion sign-in link to open."></picture>
+      </div>
+    </div>
+
+    <div class="feature flip">
+      <div>
+        <h2>Brutal Efficiency</h2>
+        <p>Everything you need is just a key press away. Keyboard shortcuts are Superhuman-compatible, simple and fast.</p>
       </div>
       <div class="window crop menu">
         <picture><source srcset="pictures/commands-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/commands.webp" width="2880" height="1800" alt="The command menu with “snooze” typed in, showing the matching commands and their keys."></picture>
       </div>
     </div>
 
-    <div class="shown">
+    <div class="feature">
       <div>
-        <h2>Find the file, not the email it came in</h2>
-        <p class="lead">Every attachment and shared link in a conversation is listed beside it, newest first. A corrected invoice with the same name is marked v2, so you open the right one. Signature logos stay out of the way.</p>
-        <p class="lead">Press <kbd>Space</kbd> to look at a file without opening it.</p>
+        <h2>Manage your mail and calendar through AI</h2>
+        <p>Not sure how we got this far without mentioning AI.</p>
+        <p>Kite supports MCP so you can connect it to ChatGPT or Claude and get work done.</p>
+        <p>There are no built-in tools to send AI slop on your behalf. Use what you already are comfortable with.</p>
       </div>
-      <div class="window">
-        <picture><source srcset="pictures/conversation-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/conversation.webp" width="2880" height="1800" alt="A conversation of seven emails with its seven attachments and a shared Google Drive file listed on the right."></picture>
+      <div class="window crop assistants">
+        <picture><source srcset="pictures/assistants-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/assistants.webp" width="2880" height="1800" alt="Kite's window for Claude and ChatGPT: which accounts they may use, whether they may make changes, and a list of what they asked for."></picture>
       </div>
     </div>
 
@@ -206,14 +250,6 @@
       <div class="window">
         <picture><source srcset="pictures/meeting-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/meeting.webp" width="2880" height="1800" alt="An email asking to meet tomorrow at 3pm, with that day's calendar beside it and a warning that there is already a meeting then."></picture>
       </div>
-    </div>
-  </section>
-
-  <section class="wrap" style="padding: 56px 0 96px">
-    <h2>Your calendars, a key press away</h2>
-    <p class="lead">See a day, week, month or year from every account. Drag to add or move an event, or type “Lunch with Ann Friday 1pm”. Beside the inbox, Kite shows the free time left between today's meetings, and one click blocks it.</p>
-    <div class="window whole" style="margin-top: 36px">
-      <picture><source srcset="pictures/calendar-dark.webp" media="(prefers-color-scheme: dark)"><img loading="lazy" src="pictures/calendar.webp" width="2880" height="1800" alt="A week in Kite's calendar, with events from two accounts."></picture>
     </div>
   </section>
 
