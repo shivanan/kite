@@ -1187,6 +1187,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await wait(400);
   };
   check("the sidebar offers to check an email for AI", !!ai.getClientRects().length && $("ai-what").textContent === "Check for AI" && $("rail").scrollWidth <= $("rail").clientWidth, $("ai-what").textContent ?? "");
+  const atBottom = () => $("rail").classList.contains("is-bare") && Math.abs(ai.getBoundingClientRect().bottom - $("rail").getBoundingClientRect().bottom) < 1;
+  check("at the bottom, also when the sidebar is otherwise empty", atBottom(), `${ai.getBoundingClientRect().bottom} of ${$("rail").getBoundingClientRect().bottom}`);
   $("ai-check").click();
   await wait(400);
   check("without a key, it asks for one", keyWindow.open && document.activeElement?.id === "pangram-key" && $("pangram-remove").hidden && keyWindow.querySelectorAll("a").length === 2, result());
@@ -1201,6 +1203,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   $("ai-check").click();
   await wait(400);
   check("the answer says how much AI wrote", result().includes("AI Assisted") && /AI\s+25%\s+AI-assisted\s+35%\s+Human\s+40%/.test(result()) && / words of this email/.test(result()), result());
+  check("and the answer appears above the button, which stays there", atBottom() && $("ai-result").getBoundingClientRect().bottom <= $("ai-check").getBoundingClientRect().top);
   await picture("ai-check");
   // Words you selected, from the middle of one paragraph on.
   const passage = reader.contentDocument!.querySelector<HTMLElement>(".kite-mail")!;
