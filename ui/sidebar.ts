@@ -1,4 +1,5 @@
 import type { Account } from "./accounts";
+import { isClutter } from "./labels";
 import { caps, el, icon } from "./parts";
 
 export interface Place {
@@ -80,10 +81,12 @@ export class Sidebar {
     rows.push(more);
     if (open) {
       rows.push(...mailboxes.slice(MAIN).map(mailbox));
-      const shown = accounts.filter((a) => a.labels.length && (place.account === null || place.account === a.id));
+      // One you went to with G then L is listed while you're there.
+      const listed = (a: Account) => a.labels.filter(([label, name]) => !isClutter(name) || (place.label === label && place.account === a.id));
+      const shown = accounts.filter((a) => listed(a).length && (place.account === null || place.account === a.id));
       for (const a of shown) {
         rows.push(el("div", "k-side-head", shown.length > 1 ? `Labels · ${a.email}` : "Labels"));
-        rows.push(...a.labels.map(([label, name]) => item(name, icon("tag", 16), place.label === label && place.account === a.id, () => this.go({ account: a.id, label }))));
+        rows.push(...listed(a).map(([label, name]) => item(name, icon("tag", 16), place.label === label && place.account === a.id, () => this.go({ account: a.id, label }))));
       }
     }
     $("places").replaceChildren(...rows);

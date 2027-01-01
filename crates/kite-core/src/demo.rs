@@ -17,10 +17,10 @@ const WORDS: [&str; 24] = ["please", "review", "the", "attached", "numbers", "be
 /// Fills an empty store with two accounts and `count` messages.
 pub fn fill(store: &Store, count: usize) -> Result<()> {
     let emails = ["you@home.example", "you@work.example"];
-    let label = Label { id: "Label_1".into(), name: "Receipts".into(), kind: "user".into() };
+    let labels = [("Label_1", "Receipts"), ("Label_2", "[Superhuman]/AI/Respond")].map(|(id, name)| Label { id: id.into(), name: name.into(), kind: "user".into() });
     let accounts = [store.add_account(emails[0])?, store.add_account(emails[1])?];
     for account in accounts {
-        store.set_labels(account, std::slice::from_ref(&label))?;
+        store.set_labels(account, &labels)?;
     }
     for start in (0..count).step_by(5000) {
         let mut batches = [vec![], vec![]];
@@ -96,9 +96,11 @@ fn mail(i: usize, me: &str) -> Mail {
 }
 
 /// Adds three conversations to the first account: one with everything the conversation view can show, a very long one,
-/// and one with an invitation, meetings and shared files.
+/// and one with an invitation, meetings and shared files. The first has one of Superhuman's labels.
 pub fn showcase(store: &Store, now: i64) -> Result<()> {
-    store.save(store.accounts()?[0].id, &conversations(now))
+    let mut mails = conversations(now);
+    mails.iter_mut().filter(|m| m.thread_id == "showcase").for_each(|m| m.labels.push("Label_2".into()));
+    store.save(store.accounts()?[0].id, &mails)
 }
 
 fn conversations(now: i64) -> Vec<Mail> {

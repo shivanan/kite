@@ -13,6 +13,7 @@ import { Codes } from "./codes";
 import type { CodeCard } from "./code-words";
 import { Shortcuts, type Command } from "./commands";
 import type { Draft, Target } from "./compose";
+import { labelChip, type Label } from "./labels";
 import { confirm, pick, pickTime, type Item } from "./menu";
 import { leaving } from "./motion";
 import { count, el, icon, loadIcons } from "./parts";
@@ -523,7 +524,7 @@ async function show() {
   rail.show(id, thread.files, thread.meetings, true);
   aiCheck.show(id);
   codes.show(thread.code);
-  drawSubject(thread);
+  drawSubject(thread, rows[selected].labels);
   // Reloading the same page would be a waste.
   const same = showing.id === id;
   if (!same || showing.html !== thread.html) {
@@ -560,12 +561,13 @@ async function chooseTextSize() {
 }
 
 /** What the conversation is about, above its emails. */
-function drawSubject(thread: Thread) {
+function drawSubject(thread: Thread, labels: Label[]) {
   const subject = $("subject");
   subject.textContent = thread.subject || "(no subject)";
   subject.title = subject.textContent;
   $("about-account").textContent = thread.account;
   $("about-account").className = `k-chip k-tone-${thread.accountTone}`;
+  $("about-labels").replaceChildren(...labels.map(labelChip));
   $("about-counts").textContent = thread.counts + (thread.blocked ? ` · pictures from ${count(thread.blocked, "sender")} hidden` : "");
   $("show-pictures").hidden = !thread.blocked;
 }

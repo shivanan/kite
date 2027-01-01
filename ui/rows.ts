@@ -1,6 +1,7 @@
 import type { Draft } from "./compose";
 import { chip, type Chip } from "./chips";
 import { heading, headingAhead, rowTime } from "./dates";
+import { isClutter, labelChip, type Label } from "./labels";
 import { avatar, count, el, icon } from "./parts";
 import { describeWhen } from "./when";
 
@@ -25,7 +26,7 @@ export interface Row {
   /** The newest of them first, each file once, and how many more there are. */
   shown: Chip[];
   more: number;
-  labels: { id: string; name: string; tone: string }[];
+  labels: Label[];
   /** Set for emails you are still writing, which have negative IDs. */
   draft?: Draft;
 }
@@ -60,8 +61,8 @@ export function drawRow(row: Row, place: string) {
   const words = el("span", "k-msg-sub", row.subject || "(no subject)");
   if (row.snippet) words.append(el("span", "k-msg-snip", ` — ${row.snippet}`));
   const about = el("div", "k-msg-line", words);
-  const labels = row.labels.filter((l) => l.id !== place);
-  about.append(...labels.slice(0, 2).map((l) => el("span", `k-chip k-tone-${l.tone}`, l.name)));
+  const labels = row.labels.filter((l) => l.id !== place && !isClutter(l.name));
+  about.append(...labels.slice(0, 2).map(labelChip));
   if (labels.length > 2) {
     const more = el("span", "k-msg-count", `+${labels.length - 2}`);
     more.title = labels.slice(2).map((l) => l.name).join(", ");

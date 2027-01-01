@@ -243,6 +243,7 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 #subject { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0 0 6px; font: var(--type-title-xl); letter-spacing: var(--tracking-title-xl); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 #about > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font: var(--type-meta); color: var(--ink-faint); }
 #about .k-chip { height: 18px; max-width: 100%; }
+#about-labels { display: contents; }
 #about-counts { font-weight: 400; }
 #show-pictures { padding: 0; border: 0; background: transparent; font: inherit; font-weight: 600; color: var(--accent); }
 #show-pictures:hover { text-decoration: underline; }

@@ -288,6 +288,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("clicking an account opens its inbox", title() === emails[0] && current() === emails[0] && $("place-about").textContent === `${badge(emails[0])} unread`, `${title()}; ${current()}`);
     await click(place("More"));
     check("More shows the rest, with labels", !!place("Bin") && !!place("Receipts"));
+    check("the sidebar leaves out Superhuman's labels", !places().some((p) => p.textContent!.includes("[Superhuman]")));
     await click(place("Receipts"));
     check("a label opens, and its own chip is left out", title() === "Receipts" && !!row() && !list.querySelector(".k-chip"), `${title()}`);
     await type("g", 5);
@@ -662,7 +663,9 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("U returns to the same place in the list", place > 0 && Math.abs(list.scrollTop - place) < 2 && row() === far.dataset.id, `${list.scrollTop} instead of ${place}`);
 
     list.scrollTop = 0;
+    check("lists leave out Superhuman's labels", !!shows(String(showcase)) && !list.textContent!.includes("[Superhuman]"));
     await openIt(showcase);
+    check("an open email shows all its labels", $("about-labels").textContent === "[Superhuman]/AI/Respond", $("about-labels").textContent ?? "");
     check("a conversation has a stop for each email", stops().length === 7 && $("strip-count").textContent === "7 emails", $("strip-count").textContent ?? "");
     const clips = stops().map((s) => s.querySelector(".stop-files")!.textContent).join();
     const quiet = getComputedStyle($("do-archive"));
