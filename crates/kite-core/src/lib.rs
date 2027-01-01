@@ -32,6 +32,7 @@ pub mod quotes;
 pub mod reminders;
 pub mod repeats;
 pub mod outbox;
+pub mod pangram;
 pub mod people;
 pub mod quota;
 pub mod send;

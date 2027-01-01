@@ -59,6 +59,7 @@ pub struct App {
     /// The address of that sign-in.
     signing_in: Mutex<Option<String>>,
     pub codes: crate::codes::Codes,
+    pub pangram: crate::pangram::Checks,
 }
 
 struct RunningCalendar {
@@ -104,6 +105,7 @@ impl App {
             stop_signing_in: Notify::new(),
             signing_in: Mutex::default(),
             codes: crate::codes::Codes::default(),
+            pangram: crate::pangram::Checks::default(),
         }
     }
 

@@ -3,6 +3,7 @@
 use crate::gmail::{Header, Message, Payload};
 use crate::gmail::Label;
 use crate::mail::{File, Headers, Mail};
+use crate::pangram::{Problem, Reason, Verdict};
 use crate::store::Store;
 use crate::Result;
 
@@ -234,6 +235,19 @@ pub fn tour(store: &Store, now: i64) -> Result<()> {
         store.save(account.id, mails)?;
     }
     meeting(store, now)
+}
+
+/// What Pangram would say, without asking it. The key chooses the answer.
+pub fn verdict(key: &str, words: usize) -> std::result::Result<Verdict, Problem> {
+    match key {
+        "wrong" => Err(Problem::new(Reason::Key, "Pangram didn't accept your API key. It may be mistyped or no longer in use.")),
+        "empty" => Err(Problem::new(Reason::Credits, "Your Pangram account has run out of credits. Add some, then check again.")),
+        _ => Ok(Verdict { headline: "AI Assisted".into(), ai: 0.25, assisted: 0.35, human: 0.4, words }),
+    }
+}
+
+pub fn balance(key: &str) -> std::result::Result<Option<f64>, Problem> {
+    if key == "empty" { Ok(Some(0.0)) } else { verdict(key, 0).map(|_| Some(12.5)) }
 }
 
 /// What an assistant asked for this morning.

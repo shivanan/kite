@@ -1145,6 +1145,31 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   };
 
   const reading = row();
+  // Checking for AI. The sample mailbox makes up the answers.
+  const ai = $("ai");
+  const result = () => $("ai-result").innerText;
+  const keyWindow = $<HTMLDialogElement>("pangram");
+  const giveKey = async (key: string) => {
+    $<HTMLInputElement>("pangram-key").value = key;
+    $("pangram-save").click();
+    await wait(400);
+  };
+  check("the sidebar offers to check an email for AI", !!ai.getClientRects().length && $("ai-what").textContent === "Check for AI" && $("rail").scrollWidth <= $("rail").clientWidth, $("ai-what").textContent ?? "");
+  $("ai-check").click();
+  await wait(400);
+  check("without a key, it asks for one", keyWindow.open && document.activeElement?.id === "pangram-key" && $("pangram-remove").hidden && keyWindow.querySelectorAll("a").length === 2, result());
+  await picture("ai-key");
+  await giveKey("wrong");
+  check("a key that doesn't work is explained, and stays open", keyWindow.open && $("pangram-message").textContent!.includes("didn't accept your API key"), $("pangram-message").textContent ?? "");
+  await giveKey("empty");
+  await wait(300);
+  check("running out of credits is explained, with a way to add some", !keyWindow.open && result().includes("run out of credits") && result().includes("Add credits"), result());
+  await picture("ai-credits");
+  await invoke("set_pangram_key", { key: "good" });
+  $("ai-check").click();
+  await wait(400);
+  check("the answer says how much AI wrote", result().includes("AI Assisted") && /AI\s+25%\s+AI-assisted\s+35%\s+Human\s+40%/.test(result()) && / words of this email/.test(result()), result());
+  await picture("ai-check");
   // Words you selected, from the middle of one paragraph on.
   const passage = reader.contentDocument!.querySelector<HTMLElement>(".kite-mail")!;
   const words = reader.contentDocument!.createRange();
@@ -1154,6 +1179,12 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   held.addRange(words);
   const bare = (text: string) => text.replace(/\s/g, "").slice(0, 40);
   const passageText = bare(String(held));
+  await wait(400);
+  const offers = $("ai-what").textContent;
+  $("ai-check").click();
+  await wait(400);
+  check("with words selected, it checks only those", offers === "Check selected text" && result().includes("you selected"), `${offers}: ${result()}`);
+  await invoke("set_pangram_key", { key: null });
   await type("r", 15);
   let mail = await see();
   const quotedFirst = mail.html.startsWith("<blockquote") && passageText.length > 5 && bare(mail.text) === passageText;

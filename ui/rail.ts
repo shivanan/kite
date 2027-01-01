@@ -73,6 +73,8 @@ export class Rail {
 
   /** Whether your day is above the attachments, which keeps this open without any. */
   private hasDay = false;
+  /** An email is open, rather than a draft. Then there is something to check for AI. */
+  private hasEmail = false;
   /** The invited event it is for, which is answered there. */
   private dayEvent: string | null = null;
 
@@ -104,10 +106,11 @@ export class Rail {
     this.draw();
   }
 
-  show(conversation: number, files: Attachment[], meetings: Attachment[] = []) {
-    const key = JSON.stringify([conversation, files, meetings]);
+  show(conversation: number, files: Attachment[], meetings: Attachment[], hasEmail: boolean) {
+    const key = JSON.stringify([conversation, files, meetings, hasEmail]);
     if (key === this.drawn) return;
     this.drawn = key;
+    this.hasEmail = hasEmail;
     if (conversation !== this.conversation) {
       this.conversation = conversation;
       this.filter = FILTERS[0];
@@ -201,7 +204,7 @@ export class Rail {
     const { real } = this;
     const hidden = this.files.length - real.length;
     const some = !!real.length || !!this.meetings.length;
-    this.element.hidden = !this.wanted || (!some && !this.hasDay);
+    this.element.hidden = !this.wanted || (!some && !this.hasDay && !this.hasEmail);
     this.element.classList.toggle("is-bare", !some);
     $("rail-filters").hidden = !real.length;
     $("rail-count").textContent = String(real.length);
@@ -335,6 +338,10 @@ export class Rail {
     if (!this.isOpen) this.toggle();
     if (!this.active || !this.shown.includes(this.active)) this.activate(this.shown[0]);
     this.list.focus();
+  }
+
+  reveal() {
+    if (!this.wanted) this.toggle();
   }
 
   /** Kite remembers the choice. */

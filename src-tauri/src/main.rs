@@ -16,6 +16,7 @@ mod reader_keys;
 #[cfg(debug_assertions)]
 mod selftest;
 mod source;
+mod pangram;
 mod symbols;
 mod updates;
 mod writing;
@@ -115,7 +116,7 @@ fn main() {
         ($($extra:path),*) => {
             tauri::generate_handler![
                 app::accounts, app::inbox_unread, app::connect, app::google_app, app::use_google_app, app::sign_in, app::cancel_sign_in, app::open_sign_in_again, codes::recent_codes, codes::copy_secret, app::threads, app::search, app::search_gmail,
-                app::thread, app::event, app::details, source::view_source, app::quote, app::quotes_with, app::quote_hits, app::place_size, app::symbols, app::quick_look, app::complete_thread, app::allow_images, app::save_attachment,
+                app::thread, app::event, app::details, source::view_source, app::quote, app::quotes_with, app::quote_hits, app::place_size, app::symbols, pangram::check_for_ai, pangram::pangram_account, pangram::set_pangram_key, app::quick_look, app::complete_thread, app::allow_images, app::save_attachment,
                 act::act, act::mark_read, act::undo, act::label_choices, act::create_label, act::senders, act::people,
                 act::drafts, act::draft, act::new_draft, act::answer_draft, act::files_around, act::save_draft, act::change_sender, act::attach,
                 act::send_draft, act::send_now, act::discard_draft, act::clean_html, act::preview, act::unsubscribe_options, act::unsubscribe,

@@ -277,7 +277,28 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 #day[hidden], #day [hidden] { display: none; }
 #rail:not(.is-bare) #day { max-height: 46%; }
 #rail.is-bare #day { flex: 1; }
-#rail.is-bare > :not(#day) { display: none; }
+#rail.is-bare > :not(#day, #ai) { display: none; }
+/* Whether AI wrote it. */
+#ai { flex: none; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3); }
+#ai[hidden] { display: none; }
+#ai-check { justify-content: center; }
+#ai-check:disabled { opacity: .6; }
+#ai-result { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+#ai-result:empty { display: none; }
+#ai-result strong { font: var(--type-sender); }
+#ai-result p { margin: 0; font: var(--type-meta); font-weight: 400; line-height: 16px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.ai-bar { align-self: stretch; display: flex; gap: 2px; height: 6px; overflow: hidden; border-radius: var(--radius-pill); }
+.ai-bar i { flex: 1 1 0; min-width: 3px; }
+#ai-result dl { align-self: stretch; display: grid; grid-template-columns: 1fr auto; gap: 2px var(--space-2); margin: 0; font: var(--type-snippet); }
+#ai-result dt { display: flex; align-items: center; gap: 6px; }
+#ai-result dd { margin: 0; font-variant-numeric: tabular-nums; }
+#pangram { width: 440px; }
+#pangram h1 { margin: 0 0 var(--space-3); }
+#pangram p { margin: 0 0 var(--space-3); color: var(--ink-muted); }
+#pangram p:empty { display: none; }
+#pangram a { color: var(--accent); }
+#pangram label { display: block; margin-bottom: var(--space-1); font-weight: 600; }
+#pangram input { box-sizing: border-box; width: 100%; margin-bottom: var(--space-3); }
 #day-note { flex: none; display: flex; flex-direction: column; margin: 0; padding: 0 var(--space-3) var(--space-2); font: var(--type-meta); line-height: 16px; color: var(--ink-muted); overflow-wrap: anywhere; }
 #day-note b { font-weight: 600; color: var(--ink); }
 #day-note b.is-free { color: var(--label-mint-ink); }

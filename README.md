@@ -70,6 +70,11 @@ An invitation has Yes, Maybe and No beside the email, with what else you have th
 
 Kite reminds you of events at the times set in Google Calendar, for the calendars you show and only while it is running. macOS asks once whether it may. **Status** has the switch, and says if macOS doesn't allow them. They need the installed app; from the project folder they only show inside Kite. If Google Calendar or another app reminds you too, turn one of them off.
 
+## Checking for AI
+**Check for AI**, in the sidebar beside an email and under `Cmd+K`, asks [Pangram](https://www.pangram.com) whether AI wrote it. It checks the words you selected, or else what the sender wrote above the signature and the quoted email. It is an estimate and can be wrong.
+
+It needs an API key of your own, which Kite asks for the first time and keeps in the Keychain. **Pangram API key** under `Cmd+K` shows the credits you have left, and changes or removes the key. Only the text you check is sent, and only when you ask. Pangram charges your account for it and may keep it in your history there. Kite doesn't pay twice for the same text while it is open, and asks first above 2,000 words.
+
 ## Claude and ChatGPT
 Kite can let assistants on this Mac look things up in your mail and calendar, over the [Model Context Protocol](https://modelcontextprotocol.io). It is off until you press `Cmd+K`, choose **Use Kite from Claude or ChatGPT**, turn it on and tick the accounts they may use. The buttons there copy what Claude Code, the Claude app and the ChatGPT app each need, and say where it goes. Codex shares the ChatGPT app's settings. ChatGPT on the web can't reach your Mac.
 

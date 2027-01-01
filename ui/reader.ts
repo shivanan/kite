@@ -264,6 +264,11 @@ export class Reader {
     });
   }
 
+  get hasSelection() {
+    const selection = this.page?.getSelection();
+    return !!selection?.rangeCount && !selection.isCollapsed;
+  }
+
   /** The words you selected in an email. If they go on into the next one, only those of the first. */
   get selected(): { message: number; html: string; text: string } | null {
     const selection = this.page?.getSelection();
@@ -278,7 +283,9 @@ export class Reader {
     part.append(range.cloneContents());
     // What Kite put there, folded quotes, and pictures that only this page can show.
     for (const extra of part.querySelectorAll("summary, style, img, .kite-quote:not([open])")) extra.remove();
-    const text = part.textContent!.trim();
+    const lines = part.cloneNode(true) as HTMLElement;
+    for (const end of lines.querySelectorAll("p, div, li, br, tr, pre, blockquote, h1, h2, h3, h4, h5, h6")) end.after("\n");
+    const text = lines.textContent!.replace(/\n{3,}/g, "\n\n").trim();
     if (!text) return null;
     // A few items of a list, or cells of a table, need the rest of it around them.
     const inside = range.commonAncestorContainer;

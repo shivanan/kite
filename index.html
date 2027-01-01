@@ -160,6 +160,10 @@
           <span><kbd class="k-kbd">↵</kbd> jump</span>
         </div>
         <div id="rail-hidden"><span id="rail-hidden-count"></span><button type="button" id="rail-show"></button></div>
+        <section id="ai" aria-label="Written by AI?" hidden>
+          <div id="ai-result" role="status"></div>
+          <button type="button" id="ai-check" class="k-btn" title="Ask Pangram whether AI wrote this"><i class="icon icon-scan"></i><span id="ai-what"></span></button>
+        </section>
       </aside>
     </section>
     <!-- Until there is an account. -->
@@ -299,6 +303,22 @@
       <h2>What they asked for</h2>
       <ul id="assistants-recent" tabindex="0" aria-label="What they asked for"></ul>
       <button type="button" id="assistants-close">Close</button>
+    </dialog>
+    <dialog id="pangram" aria-labelledby="pangram-title">
+      <form id="pangram-form" autocomplete="off">
+        <h1 id="pangram-title">Pangram API key</h1>
+        <p>Pangram checks whether text was written by AI. Only what you choose to check is sent to Pangram, and it charges your account there for each check.</p>
+        <p id="pangram-how">To get a key, <a href="https://www.pangram.com/apikey">sign in to Pangram</a>, open the API tab and generate one. You also need credits. <a href="https://docs.pangram.com/quickstart-rest">Read the instructions</a></p>
+        <label for="pangram-key">API key</label>
+        <input id="pangram-key" type="password" spellcheck="false" />
+        <p id="pangram-message" role="status"></p>
+        <div class="free-end">
+          <button type="submit" id="pangram-save" class="k-btn k-btn-primary">Save</button>
+          <button type="button" id="pangram-cancel" class="k-btn k-btn-ghost">Cancel</button>
+          <span class="k-grow"></span>
+          <button type="button" id="pangram-remove" class="k-btn k-btn-ghost">Remove key</button>
+        </div>
+      </form>
     </dialog>
     <dialog id="setup">
       <h1>Add a Gmail account</h1>

@@ -8,7 +8,7 @@ use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use std::collections::HashMap;
 
 /// Kite's names, from the design system.
-const NAMES: [(&str, &str); 47] = [
+const NAMES: [(&str, &str); 48] = [
     ("inbox", "tray"), ("star", "star"), ("starred", "star.fill"), ("send", "paperplane"), ("draft", "pencil"), ("archive", "archivebox"),
     ("trash", "trash"), ("clip", "paperclip"), ("search", "magnifyingglass"), ("download", "arrow.down.to.line"), ("eye", "eye"),
     ("jump", "arrow.up.right"), ("reply", "arrowshape.turn.up.left"), ("forward", "arrowshape.turn.up.right"), ("tag", "tag"),
@@ -18,7 +18,7 @@ const NAMES: [(&str, &str); 47] = [
     ("more", "chevron.right"), ("close", "xmark"), ("up", "chevron.up"), ("down", "chevron.down"),
     ("mail", "envelope"), ("repeat", "repeat"),
     ("textsize", "textformat.size"), ("bold", "bold"), ("italic", "italic"), ("underline", "underline"), ("strike", "strikethrough"), ("colour", "paintpalette"),
-    ("bullets", "list.bullet"), ("numbers", "list.number"), ("quote", "text.quote"), ("outdent", "decrease.indent"), ("indent", "increase.indent"), ("clear", "eraser"),
+    ("bullets", "list.bullet"), ("numbers", "list.number"), ("quote", "text.quote"), ("outdent", "decrease.indent"), ("indent", "increase.indent"), ("clear", "eraser"), ("scan", "text.magnifyingglass"),
 ];
 /// Pixels. Icons are at most 16 points, so this stays sharp when text is enlarged.
 const SIDE: f64 = 64.0;

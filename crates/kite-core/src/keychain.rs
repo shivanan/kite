@@ -10,6 +10,7 @@ pub const MAIL: &str = "kite.gmail";
 pub const CALENDAR: &str = "kite.calendar";
 
 const APP: &str = "kite.google-app";
+const PANGRAM: &str = "kite.pangram";
 const NOT_FOUND: i32 = -25300;
 
 fn fail(e: impl std::fmt::Display) -> Error {
@@ -43,4 +44,21 @@ pub fn load_app() -> Result<Option<OAuthClient>> {
         Err(e) if e.code() == NOT_FOUND => Ok(None),
         Err(e) => Err(fail(e)),
     }
+}
+
+/// Your key for Pangram, which checks text for AI.
+pub fn save_pangram(key: &str) -> Result<()> {
+    passwords::set_generic_password(PANGRAM, "key", key.as_bytes()).map_err(fail)
+}
+
+pub fn load_pangram() -> Result<Option<String>> {
+    match passwords::get_generic_password(PANGRAM, "key") {
+        Ok(key) => String::from_utf8(key).map(Some).map_err(fail),
+        Err(e) if e.code() == NOT_FOUND => Ok(None),
+        Err(e) => Err(fail(e)),
+    }
+}
+
+pub fn delete_pangram() -> Result<()> {
+    delete(PANGRAM, "key")
 }

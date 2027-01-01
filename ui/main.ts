@@ -1,3 +1,4 @@
+import { AiCheck, askForKey } from "./ai-check";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { onKey } from "./keys";
@@ -66,6 +67,7 @@ const emailDay = new EmailDay({
 });
 const rail = new Rail((index) => jumpTo(index), (id, invited) => emailDay.invite(id, invited));
 const conversation = new Reader(reader, (index) => strip.mark(index), (message) => invoke("quote", { thread: showing.id, message }), () => invoke("details", { thread: showing.id }));
+const aiCheck = new AiCheck(conversation, () => rail.reveal());
 const finder = new Finder(conversation, strip, () => showing.id);
 const search = $<HTMLInputElement>("search");
 const sidebar = new Sidebar((to) => go(to), () => void openStatus());
@@ -510,7 +512,8 @@ async function show() {
   delete document.body.dataset.draft;
   strip.show(thread.messages, thread.messages.map((_, i) => thread.files.filter((f) => f.message === i && !f.hidden).length));
   emailDay.show(id, thread.said);
-  rail.show(id, thread.files, thread.meetings);
+  rail.show(id, thread.files, thread.meetings, true);
+  aiCheck.show(id);
   codes.show(thread.code);
   drawSubject(thread);
   // Reloading the same page would be a waste.
@@ -546,7 +549,8 @@ function drawSubject(thread: Thread) {
 async function showDraft(id: number, draft: Draft) {
   document.body.dataset.draft = "";
   emailDay.show(id, []);
-  rail.show(id, []);
+  rail.show(id, [], [], false);
+  aiCheck.show(null);
   codes.show(null);
   const html = await invoke<string>("preview", { html: draft.content.html + draft.content.below });
   if (id !== rows[selected]?.id || (showing.id === id && showing.html === html)) return;
@@ -1298,6 +1302,7 @@ const commands: Command[] = [
     { name: "Show all pictures", keys: [], where: ["reader"], run: showPictures },
     { name: "Show or hide email details", keys: ["shift+h"], where: ["reader"], run: () => conversation.toggleHeaders().then((filled) => filled && finder.refresh(), () => {}) },
     { name: "Make an event from this email", also: ["Create an event", "Create a meeting"], keys: [], where: both, run: () => attempt(() => eventFromEmail()) },
+    { name: "Check for AI", also: ["Was this written by AI?", "Pangram"], keys: [], where: ["reader", "rail"], run: () => aiCheck.check() },
     { name: "View source", keys: [], where: ["reader"], run: viewSource },
   ]),
   ...group("Attachments", [
@@ -1358,6 +1363,7 @@ const commands: Command[] = [
     { name: "Status and activity", keys: [], where: anywhere, run: openStatus },
     { name: "Remove an account", keys: [], where: anywhere, run: openStatus },
     { name: "Use Kite from Claude or ChatGPT", also: ["Assistants", "MCP server", "AI", "Codex"], keys: [], where: anywhere, run: () => attempt(showAssistants) },
+    { name: "Pangram API key", also: ["API key for AI checks"], keys: [], where: anywhere, run: () => attempt(askForKey) },
     { name: "Check for updates", keys: [], where: anywhere, run: () => attempt(checkForUpdates) },
   ]),
   ...group("Calendar", calendar.commands()),
