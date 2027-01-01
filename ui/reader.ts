@@ -5,6 +5,9 @@ const INSET = 16;
 /** An email counts as the current one once its top is above this. */
 const LINE = 80;
 
+/** How big the text of emails can be, next to the rest of Kite. */
+export const SIZES = [0.85, 1, 1.15, 1.3, 1.5, 1.75, 2];
+
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 /** Moves around inside the open conversation. Its page runs no scripts, so Kite does this from outside. */
@@ -23,6 +26,9 @@ export class Reader {
   /** Emails whose details are open, and what Gmail said about each. */
   private detailed = new Set<number>();
   private heads = new Map<number, string>();
+
+  /** Emails use sizes of every kind, so they are enlarged as a whole. Their pictures too. */
+  private size = SIZES.find((s) => s === Number(localStorage.getItem("mail-size"))) ?? 1;
 
   /** `moved` hears which email you're reading. `quote` fetches one that was folded away, and `headers` the details of every email. */
   constructor(
@@ -62,6 +68,7 @@ export class Reader {
     this.setCurrent(kept >= 0 ? kept : start);
     this.place = () => {
       const now = this.parts;
+      this.applySize();
       if (kept >= 0) now.forEach((p, i) => closed.has(messages[i]) && (p.open = false));
       this.showDetails();
       // The first email starts with the subject in view.
@@ -181,9 +188,40 @@ export class Reader {
     }
   }
 
+  get textSize() {
+    return this.size;
+  }
+
+  /** Kite remembers it. */
+  set textSize(size: number) {
+    this.size = size;
+    localStorage.setItem("mail-size", String(size));
+    this.keepingPlace(() => this.applySize());
+  }
+
+  private applySize() {
+    this.page?.documentElement.style.setProperty("--mail-size", String(this.size));
+  }
+
+  /** Where some text in an email is on screen. Older versions of macOS answer as if it weren't enlarged. */
+  private placeOf(range: Range) {
+    const { top, bottom } = range.getBoundingClientRect();
+    // The names and addresses above an email keep their size.
+    const enlarged = range.startContainer.parentElement?.closest(".kite-mail");
+    if (this.size === 1 || !this.page || !enlarged) return { top, bottom };
+    const probe = this.page.createElement("div");
+    probe.style.cssText = "position: absolute; width: 10px; zoom: 2";
+    this.page.body.append(probe);
+    const scale = probe.getBoundingClientRect().width < 15 ? this.size : 1;
+    probe.remove();
+    // They divide the place in the whole page, and take off how far it is scrolled only then.
+    const real = (y: number) => (y + this.top) * scale - this.top;
+    return { top: real(top), bottom: real(bottom) };
+  }
+
   /** How far down the whole page something ends. */
   bottomOf(range: Range) {
-    return this.top + range.getBoundingClientRect().bottom;
+    return this.top + this.placeOf(range).bottom;
   }
 
   /** Brings some text into view, with room around it. */
@@ -194,7 +232,7 @@ export class Reader {
     this.waitUntil = performance.now() + 600;
     this.setCurrent(index);
     const height = this.frame.clientHeight;
-    const { top, bottom } = range.getBoundingClientRect();
+    const { top, bottom } = this.placeOf(range);
     if (top < 40 || bottom > height - 40) this.frame.contentWindow?.scrollTo({ top: this.top + top - height / 3, behavior: "instant" });
     // A wide table may scroll sideways by itself.
     range.startContainer.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });

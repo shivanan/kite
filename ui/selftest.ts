@@ -819,6 +819,19 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     check("the strip keeps the current stop in view", now() === 39 && top(39) === 16 && stop.top >= strip.top && stop.bottom <= strip.bottom, `stop ${now()}, top ${top(39)}`);
     check("changed files are numbered through the conversation", !!$("rail-list").textContent?.includes("v15"));
     await picture("long");
+    // Found words come into view, and are where they are said to be, when emails are enlarged.
+    for (let i = 0; i < 5; i++) await type("+", 24, "cmd shift");
+    await type("f", 3, "cmd");
+    $<HTMLInputElement>("find").value = "Update 7";
+    $("find").dispatchEvent(new Event("input"));
+    await wait(700);
+    const hit = [...((reader.contentWindow as unknown as typeof window).CSS.highlights.get("kite-hit-now") ?? [])][0] as Range | undefined;
+    const holder = hit?.startContainer.parentElement;
+    let inSight = false;
+    for (let y = 20; y < reader.clientHeight - 20 && !inSight; y += 8) for (let x = 60; x < reader.clientWidth; x += 60) inSight ||= doc().elementFromPoint(x, y) === holder;
+    check("found words come into view in enlarged emails", getComputedStyle(doc().querySelector(".kite-mail")!).zoom === "2" && inSight, `${$("find-count").textContent}, ${hit}, stop ${now()}`);
+    await type("\u001b", 53);
+    await type(")", 29, "cmd shift");
     await type("u", 32);
 
     // Attachments in the list, and what the sidebar makes of invitations and links.
@@ -1145,6 +1158,25 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   };
 
   const reading = row();
+  // The size of text in emails
+  const firstMail = () => reader.contentDocument!.querySelector<HTMLElement>(".kite-mail")!;
+  const nameHeight = () => reader.contentDocument!.querySelector(".k-card-who b")!.getBoundingClientRect().height;
+  const tall = () => firstMail().closest<HTMLElement>(".k-card")!.offsetHeight;
+  const [wasTall, name] = [tall(), nameHeight()];
+  const zoomOf = () => getComputedStyle(firstMail()).zoom;
+  await type("+", 24, "cmd shift");
+  await type("+", 24, "cmd shift");
+  const big = [zoomOf(), $("toast").textContent];
+  check("Cmd+Shift+= makes the text of emails bigger, and nothing else", big[0] === "1.3" && big[1]!.includes("130%") && tall() > wasTall && nameHeight() === name, `${big}, ${wasTall} to ${tall()}, ${name} to ${nameHeight()}`);
+  await picture("text-bigger");
+  await type("_", 27, "cmd shift");
+  check("Cmd+Shift+- makes it smaller", zoomOf() === "1.15", zoomOf());
+  $("do-size").click();
+  await wait(200);
+  check("the button offers every size", $("menu-list").textContent!.includes("85%") && $("menu-list").textContent!.includes("115%✓") && $("menu-list").textContent!.includes("200%"), $("menu-list").textContent ?? "");
+  await type("\u001b", 53);
+  await type(")", 29, "cmd shift");
+  check("Cmd+Shift+0 is back to normal", zoomOf() === "1" && localStorage.getItem("mail-size") === "1", zoomOf());
   // Checking for AI. The sample mailbox makes up the answers.
   const ai = $("ai");
   const result = () => $("ai-result").innerText;

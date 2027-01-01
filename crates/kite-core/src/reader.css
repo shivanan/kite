@@ -76,7 +76,7 @@ main { display: flex; flex-direction: column; gap: var(--space-6); padding: var(
 .kite-original .kite-mail { color: var(--ink-muted); }
 .kite-code { padding: 0 2px; border-radius: 3px; background: var(--label-butter-bg); color: var(--ink); }
 
-.kite-mail { font: var(--type-reading); line-height: calc(22 / 14); color: var(--ink); contain: paint; overflow-x: auto; }
+.kite-mail { font: var(--type-reading); line-height: calc(22 / 14); zoom: var(--mail-size, 1); color: var(--ink); contain: paint; overflow-x: auto; }
 .kite-paper[data-theme="light"] { background: var(--surface); color: var(--ink); }
 :where(.kite-mail p) { margin: 0 0 var(--space-2); }
 :where(.kite-mail a) { color: var(--accent); }

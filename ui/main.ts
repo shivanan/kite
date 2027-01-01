@@ -20,7 +20,7 @@ import { EmailDay } from "./email-day";
 import type { Span } from "./event-times";
 import { Finder } from "./finder";
 import { timesAhead, type Said } from "./mentioned-times";
-import { Reader } from "./reader";
+import { Reader, SIZES } from "./reader";
 import { draftRow, drawRow, headingFor, quickActions, type Row } from "./rows";
 import { showSheet } from "./sheet";
 import { isMailbox, placeName, Sidebar, type Place } from "./sidebar";
@@ -533,6 +533,22 @@ async function show() {
       if (id === rows[selected]?.id) say(`Part of this conversation couldn't be loaded: ${e}`);
     }
   }, 250);
+}
+
+function setTextSize(size: number) {
+  conversation.textSize = size;
+  say(`Text in emails: ${Math.round(size * 100)}%`);
+}
+
+/** One size up or down. */
+function stepTextSize(step: number) {
+  const at = SIZES.indexOf(conversation.textSize) + step;
+  setTextSize(SIZES[Math.max(0, Math.min(SIZES.length - 1, at))]);
+}
+
+async function chooseTextSize() {
+  const size = await pick("Text size in emails", SIZES.map((s) => ({ name: `${Math.round(s * 100)}%`, hint: s === conversation.textSize ? "✓" : "", value: s })));
+  if (size) setTextSize(size);
 }
 
 /** What the conversation is about, above its emails. */
@@ -1302,6 +1318,9 @@ const commands: Command[] = [
     { name: "Show all pictures", keys: [], where: ["reader"], run: showPictures },
     { name: "Show or hide email details", keys: ["shift+h"], where: ["reader"], run: () => conversation.toggleHeaders().then((filled) => filled && finder.refresh(), () => {}) },
     { name: "Make an event from this email", also: ["Create an event", "Create a meeting"], keys: [], where: both, run: () => attempt(() => eventFromEmail()) },
+    { name: "Bigger text in emails", also: ["Increase font size"], keys: ["cmd+shift+="], where: ["reader"], run: () => stepTextSize(1) },
+    { name: "Smaller text in emails", also: ["Decrease font size"], keys: ["cmd+shift+-"], where: ["reader"], run: () => stepTextSize(-1) },
+    { name: "Normal text size in emails", also: ["Reset font size"], keys: ["cmd+shift+0"], where: ["reader"], run: () => setTextSize(1) },
     { name: "Check for AI", also: ["Was this written by AI?", "Pangram"], keys: [], where: ["reader", "rail"], run: () => aiCheck.check() },
     { name: "View source", keys: [], where: ["reader"], run: viewSource },
   ]),
@@ -1403,6 +1422,7 @@ $("do-archive").onclick = () => void act({ kind: "archive" }, "Archived");
 $("do-delete").onclick = () => void act({ kind: "trash" }, "Moved to bin");
 $("do-label").onclick = () => void labelPicker();
 $("do-snooze").onclick = () => void remindMe();
+$("do-size").onclick = () => void chooseTextSize();
 $("do-reply").onclick = () => void answer("replyAll")();
 $("do-forward").onclick = () => void answer("forward")();
 onUndo(() => void undo());

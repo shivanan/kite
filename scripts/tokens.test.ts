@@ -12,6 +12,7 @@ test("every token used exists", () => {
   const text = files.map((f) => readFileSync(new URL(`../${f}`, import.meta.url), "utf8")).join("\n");
   const own = new Set([...text.matchAll(/--([\w-]+):/g)].map((m) => m[1]));
   own.add("clip"); // Set by email_html.rs.
+  own.add("mail-size"); // Set by reader.ts.
   const missing = [...text.matchAll(/var\(--([\w-]+)/g)].map((m) => m[1]).filter((n) => !known.has(n) && !own.has(n));
   expect(missing).toEqual([]);
 });

@@ -63,6 +63,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Forward | F | works |
 | Open links and attachments | Cmd+O | works |
 | Cycle through links | Tab | works |
+| Bigger / smaller / normal text in emails | Cmd+Shift+= / - / 0 | works (Kite). Without Shift they size all of Kite |
 | Open, or expand an email | O | works |
 | Expand or collapse header | Shift+H | works for every email; click a name or "to" line for just one |
 | Expand / collapse all emails | ; or Shift+O / : | works (Gmail) |
