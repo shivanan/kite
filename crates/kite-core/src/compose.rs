@@ -136,6 +136,17 @@ pub fn blank(sender: &Sender) -> Content {
     Content { from: sender.email.clone(), below: signature(sender), ..Content::default() }
 }
 
+const QUOTE: &str = "margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex";
+
+/// Words you selected in an email, above the line your answer to them goes on. Empty if nothing in them can be sent.
+pub fn quoted(html: &str) -> String {
+    let html = clean_outgoing(html);
+    if html_to_lines(&html).trim().is_empty() {
+        return String::new();
+    }
+    format!("<blockquote style=\"{QUOTE}\">{html}</blockquote><div><br></div>")
+}
+
 fn signature(sender: &Sender) -> String {
     if sender.signature.is_empty() { String::new() } else { format!("<br><div class=\"gmail_signature\">{}</div>", sender.signature) }
 }
@@ -178,7 +189,7 @@ pub fn answer(kind: Kind, original: &StoredMail, headers: Option<&Headers>, send
         format!("<br><div class=\"gmail_quote\">---------- Forwarded message ---------<br>From: {from}<br>Date: {}<br>Subject: {}<br>To: {}<br><br>{body}</div>",
             when(mail.date), text(&mail.subject), text(&mail.to))
     } else {
-        format!("<br><div class=\"gmail_quote\">On {}, {from} wrote:<blockquote style=\"margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex\">{body}</blockquote></div>", when(mail.date))
+        format!("<br><div class=\"gmail_quote\">On {}, {from} wrote:<blockquote style=\"{QUOTE}\">{body}</blockquote></div>", when(mail.date))
     };
     let files = mail.files.iter()
         // Replies carry only the images their quote shows. Forwards carry everything.
@@ -543,6 +554,13 @@ mod tests {
             ..Mail::default()
         };
         StoredMail { id: 7, unread: false, mail, file_ids: vec![1, 2] }
+    }
+
+    #[test]
+    fn selected_words_are_quoted_above_the_answer() {
+        let html = quoted("<p onclick=\"x()\">Is <b>Friday</b> fine?</p><script>evil()</script>");
+        assert!(html.starts_with("<blockquote style=") && html.ends_with("<p>Is <b>Friday</b> fine?</p></blockquote><div><br></div>"), "{html}");
+        assert_eq!(quoted("<div> <br></div>"), "");
     }
 
     #[test]

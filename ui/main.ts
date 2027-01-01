@@ -1018,9 +1018,11 @@ const answer = (kind: "reply" | "replyAll" | "forward") => () =>
     // From the list, open the conversation first.
     if (screen === "list") await enter();
     if (conversation.message === undefined) return;
-    const { message } = conversation;
+    // What you selected is what you answer, also if another email is at the top.
+    const selected = kind === "forward" ? null : conversation.selected;
+    const message = selected?.message ?? conversation.message;
     await write(async () => {
-      const { id } = await invoke<Draft>("answer_draft", { thread: row.id, message, kind });
+      const { id } = await invoke<Draft>("answer_draft", { thread: row.id, message, kind, selected: selected?.html });
       return { id, target: { thread: row.id, newest: row.newest }, fresh: true };
     });
   });

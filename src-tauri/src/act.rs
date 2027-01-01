@@ -187,9 +187,11 @@ pub fn new_draft(app: State<App>, account: i64) -> Answer<LocalDraft> {
     find_draft(&app, id)
 }
 
+/// `selected` is the part of the email you selected, which goes above your words.
 #[tauri::command]
-pub async fn answer_draft(app: State<'_, App>, thread: i64, message: i64, kind: Kind) -> Answer<LocalDraft> {
-    let (account, content) = start_answer(&app, thread, message, kind).await?;
+pub async fn answer_draft(app: State<'_, App>, thread: i64, message: i64, kind: Kind, selected: Option<String>) -> Answer<LocalDraft> {
+    let (account, mut content) = start_answer(&app, thread, message, kind).await?;
+    content.html = selected.map(|html| compose::quoted(&html)).unwrap_or_default();
     let id = app.store.new_draft(account, &content, now()).map_err(text)?;
     find_draft(&app, id)
 }

@@ -165,7 +165,10 @@ export class Composer {
     if (!c.to) this.people.to.focus();
     else {
       editor.focus();
-      getSelection()?.setPosition(editor, 0);
+      const last = editor.lastElementChild;
+      // Below the words you selected in the email.
+      if (fresh && last) getSelection()?.setPosition(last, 0);
+      else getSelection()?.setPosition(editor, 0);
     }
   }
 

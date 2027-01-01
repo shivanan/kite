@@ -59,6 +59,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Compose | C | works |
 | Reply all | A or Enter | works |
 | Reply | R | works |
+| Quote part of an email | none | select the words, then reply or reply all: they go above your answer (Kite) |
 | Forward | F | works |
 | Open links and attachments | Cmd+O | works |
 | Cycle through links | Tab | works |

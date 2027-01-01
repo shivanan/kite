@@ -1145,8 +1145,32 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   };
 
   const reading = row();
+  // Words you selected, from the middle of one paragraph on.
+  const passage = reader.contentDocument!.querySelector<HTMLElement>(".kite-mail")!;
+  const words = reader.contentDocument!.createRange();
+  words.selectNodeContents(passage);
+  const held = reader.contentDocument!.getSelection()!;
+  held.removeAllRanges();
+  held.addRange(words);
+  const bare = (text: string) => text.replace(/\s/g, "").slice(0, 40);
+  const passageText = bare(String(held));
   await type("r", 15);
   let mail = await see();
+  const quotedFirst = mail.html.startsWith("<blockquote") && passageText.length > 5 && bare(mail.text) === passageText;
+  check("words you selected are quoted in the answer", quotedFirst && mail.focus === "editor", `${passageText} / ${mail.html.slice(0, 300)}`);
+  await pen("j", 38);
+  mail = await see();
+  check("and you write below them", /<\/blockquote><div>j/.test(mail.html), mail.html.slice(-200));
+  await pictureOf("reply-selected");
+  await pen("\u007f", 51);
+  await pen("<", 43, "cmd+shift");
+  await allClosed();
+  held.removeAllRanges();
+  await invoke("selftest_focus");
+  await wait(300);
+  await type("r", 15);
+  mail = await see();
+  check("without a selection, an answer starts empty", !mail.text, mail.html);
   check("R answers the sender in a window of its own", (await windows()).length === 1 && mail.front && mail.focus === "editor" && mail.to.includes("@team.example"), JSON.stringify(mail));
   check("the email stays in view beside it", ...laidOut("toolbar", "about", "reader"));
   check("its title is the subject", mail.title.length > 0 && mail.title === mail.subject, mail.title);

@@ -264,6 +264,35 @@ export class Reader {
     });
   }
 
+  /** The words you selected in an email. If they go on into the next one, only those of the first. */
+  get selected(): { message: number; html: string; text: string } | null {
+    const selection = this.page?.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return null;
+    const range = selection.getRangeAt(0).cloneRange();
+    const mail = [...this.page!.querySelectorAll<HTMLElement>(".kite-mail")].find((m) => range.intersectsNode(m));
+    const index = this.parts.findIndex((p) => p.contains(mail ?? null));
+    if (!mail || index < 0) return null;
+    if (!mail.contains(range.startContainer)) range.setStart(mail, 0);
+    if (!mail.contains(range.endContainer)) range.setEnd(mail, mail.childNodes.length);
+    let part: HTMLElement = this.page!.createElement("div");
+    part.append(range.cloneContents());
+    // What Kite put there, folded quotes, and pictures that only this page can show.
+    for (const extra of part.querySelectorAll("summary, style, img, .kite-quote:not([open])")) extra.remove();
+    const text = part.textContent!.trim();
+    if (!text) return null;
+    // A few items of a list, or cells of a table, need the rest of it around them.
+    const inside = range.commonAncestorContainer;
+    for (let e = inside.nodeType === Node.ELEMENT_NODE ? (inside as Element) : inside.parentElement; e && e !== mail; e = e.parentElement) {
+      if (!/^(UL|OL|TABLE|THEAD|TBODY|TR|PRE)$/.test(e.tagName)) continue;
+      const around = this.page!.createElement(e.tagName);
+      around.append(...part.childNodes);
+      part = this.page!.createElement("div");
+      part.append(around);
+    }
+    if (mail.classList.contains("kite-text")) part.style.whiteSpace = "pre-wrap";
+    return { message: this.messages[index], html: part.outerHTML, text };
+  }
+
   links() {
     const visible = [...(this.page?.querySelectorAll<HTMLAnchorElement>("a[href]:not(.k-card-who)") ?? [])].filter((a) => a.getClientRects().length);
     return visible.map((element) => ({ element, url: element.href, name: element.textContent?.trim() || element.href }));

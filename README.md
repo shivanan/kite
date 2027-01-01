@@ -22,7 +22,7 @@ It is signed with your own Apple Development certificate. `./scripts/build-app.s
 
 Keys: `Cmd+K` runs any command or search, and `?` shows every shortcut. `Z` undoes the last action, including a send within 10 seconds; `Cmd+Shift+Z` skips that wait. See [all shortcuts](docs/SHORTCUTS.md).
 
-Every email you write, answer or forward has a window of its own, so you can keep reading. ``Cmd+` `` switches between windows. Closing one saves the email in Drafts.
+Every email you write, answer or forward has a window of its own, so you can keep reading. ``Cmd+` `` switches between windows. Closing one saves the email in Drafts. If you select words in an email before you reply, they are quoted above your answer.
 
 `Cmd+K` works there too: every way to send, removing people outside your organisation, and showing the quoted text. People in To, Cc and Bcc can be selected, dragged to another line and deleted. Pictures you paste or drop on the text go into it; files, and anything dropped above the text, are attached. In an answer, **Include original attachments** there adds the files of the email you are answering, and **Include attachments from conversation** lets you choose from every file in the conversation.
 
