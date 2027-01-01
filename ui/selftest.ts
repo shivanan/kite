@@ -936,6 +936,13 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await wait(300);
     check("Z takes it back", mine() === "", toast());
     await type("k", 40, "cmd");
+    const marked = () => [...$("menu-list").querySelectorAll("[role=option]")].findIndex((li) => li.ariaSelected === "true");
+    const steps = [marked()];
+    for (const [key, code] of [["n", 45], ["n", 45], ["p", 35]] as const) {
+      await type(key, code, "ctrl");
+      steps.push(marked());
+    }
+    check("Ctrl+N and Ctrl+P move in the command menu, and type nothing", steps.join() === "0,1,2,1" && !$<HTMLInputElement>("menu-search").value, `${steps} ${$<HTMLInputElement>("menu-search").value}`);
     await typeInMenu("make an event");
     await type("\r", 36);
     await wait(500);

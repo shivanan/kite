@@ -7,7 +7,7 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Action | Keys | Kite |
 |---|---|---|
 | **Actions** | | |
-| Command menu | Cmd+K | works |
+| Command menu | Cmd+K | works. The arrows or Ctrl+N / Ctrl+P move in it |
 | All shortcuts | ? | works (Gmail) |
 | Search | / | works. In a conversation it searches that conversation; all mail is in the command menu |
 | Undo | Z | works |

@@ -84,7 +84,9 @@ export function pick<T>(title: string, items: Item<T>[], create?: (typed: string
       // The rest of Kite must not see keys meant for this menu.
       e.stopPropagation();
       if (e.isComposing) return;
-      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+      // Ctrl+N and Ctrl+P too, as in a terminal.
+      const ctrl = e.ctrlKey && !e.metaKey && !e.altKey;
+      const step = { ArrowDown: 1, ArrowUp: -1 }[e.key] ?? (ctrl ? { n: 1, p: -1 }[e.key.toLowerCase()] : undefined);
       if (step) at = Math.max(0, Math.min(shown.length - 1, at + step));
       else if (e.key === "Enter") finish(at);
       else return;

@@ -128,13 +128,15 @@ pub fn selftest_key(window: WebviewWindow, key: String, code: u16, mods: String,
     for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
         let text = key.clone();
         let mut flags = NSEventModifierFlags::empty();
-        for (name, flag) in [("cmd", NSEventModifierFlags::Command), ("shift", NSEventModifierFlags::Shift), ("alt", NSEventModifierFlags::Option)] {
+        for (name, flag) in [("cmd", NSEventModifierFlags::Command), ("shift", NSEventModifierFlags::Shift), ("alt", NSEventModifierFlags::Option), ("ctrl", NSEventModifierFlags::Control)] {
             flags.set(flag, mods.contains(name));
         }
+        // As a real keyboard does: Ctrl+N is the 14th control character.
+        let typed = if mods.contains("ctrl") { key.chars().map(|c| (c as u8 & 0x1f) as char).collect() } else { key.clone() };
         post(&window, move |ns, now| {
-            let text = NSString::from_str(&text);
+            let (typed, text) = (NSString::from_str(&typed), NSString::from_str(&text));
             NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-                kind, NSPoint::new(0.0, 0.0), flags, now, ns.windowNumber(), None, &text, &text, false, code,
+                kind, NSPoint::new(0.0, 0.0), flags, now, ns.windowNumber(), None, &typed, &text, false, code,
             )
         });
     }
