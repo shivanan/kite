@@ -131,8 +131,9 @@ pub fn selftest_key(window: WebviewWindow, key: String, code: u16, mods: String,
 
 /// `x` and `y` are page coordinates from the top left.
 #[tauri::command]
-pub fn selftest_click(window: WebviewWindow, x: f64, y: f64, shift: Option<bool>) {
+pub fn selftest_click(window: WebviewWindow, x: f64, y: f64, shift: Option<bool>, label: Option<String>) {
     assert!(enabled());
+    let Some(window) = aim(window, label) else { return };
     let flags = if shift == Some(true) { NSEventModifierFlags::Shift } else { NSEventModifierFlags::empty() };
     for (kind, pressure) in [(NSEventType::LeftMouseDown, 1.0), (NSEventType::LeftMouseUp, 0.0)] {
         post(&window, move |ns, now| {

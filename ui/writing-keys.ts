@@ -28,7 +28,9 @@ export const writingCommands = (composer?: Composer, close: () => unknown = () =
   { name: "Colour", menuGroup: "Format", keys: ["cmd+o"], run: () => composer!.colour() },
   { name: "Numbered list", menuGroup: "Format", keys: ["cmd+shift+7"], run: () => composer!.format("insertOrderedList") },
   { name: "Bulleted list", menuGroup: "Format", keys: ["cmd+shift+8"], run: () => composer!.format("insertUnorderedList") },
-  { name: "Quote", menuGroup: "Format", keys: ["cmd+shift+9"], run: () => composer!.format("formatBlock", "blockquote") },
+  { name: "Quote", menuGroup: "Format", keys: ["cmd+shift+9"], run: () => composer!.quote() },
   { name: "Increase indent", menuGroup: "Format", keys: ["cmd+]"], run: () => composer!.format("indent") },
   { name: "Decrease indent", menuGroup: "Format", keys: ["cmd+["], run: () => composer!.format("outdent") },
+  { name: "Text size", menuGroup: "Format", keys: [], run: () => composer!.textSize() },
+  { name: "Remove formatting", menuGroup: "Format", keys: ["cmd+\\"], run: () => composer!.format("removeFormat") },
 ] as Omit<Command, "group" | "where">[]).map((c) => ({ ...c, group: "Writing", where: ["compose"] }));

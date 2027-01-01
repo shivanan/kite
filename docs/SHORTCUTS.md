@@ -107,6 +107,8 @@ One row between "Superhuman AI" and "Attach" may be missing.
 | Numbers / bullets / quote | Cmd+Shift+7 / 8 / 9 | works |
 | Indent / outdent list | Tab / Shift+Tab | works |
 | Increase / decrease indent | Cmd+] / Cmd+[ | works |
+| Remove formatting | Cmd+\\ | works (Gmail) |
+| Text size | none | in the formatting bar and the command menu (Kite) |
 | **Go to** | | |
 | Inbox / starred / drafts / sent | G then I / S / D / T | works |
 | Done / muted / spam / bin / all mail | G then E / M / ! / # / A | works |

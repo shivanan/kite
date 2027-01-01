@@ -31,7 +31,7 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     });
   addEventListener("error", (e) => stop(e.message));
   addEventListener("unhandledrejection", (e) => stop(String(e.reason)));
-  setTimeout(() => stop("timed out"), 240_000);
+  setTimeout(() => stop("timed out"), 420_000);
   /** Pictures are for looking at, not checks, and each takes a second. */
   const wanted = await invoke<boolean>("selftest_pictures");
   let pageKeys = 0;
@@ -1161,8 +1161,42 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await pen("j", 38);
   mail = await see();
   check("and you write below them", /<\/blockquote><div>j/.test(mail.html), mail.html.slice(-200));
+  // The formatting bar
+  const barButton = (name: string) => `document.querySelector('#format [data-format="${name}"]')`;
+  const pressBar = async (name: string) => {
+    const [x, y] = await inPage<[number, number]>(`const r = ${barButton(name)}.getBoundingClientRect(); return [r.left + 12, r.top + r.height / 2];`);
+    await invoke("selftest_click", { x, y, label: await lastOpened() });
+    await wait(300);
+  };
+  const on = (name: string) => inPage<string>(`return ${barButton(name)}.ariaPressed;`);
+  const barFits = await inPage<boolean>(`const all = [...document.querySelectorAll("#format button")]; return all.length === 13 && new Set(all.map((b) => b.offsetTop)).size === 1 && all.every((b) => getComputedStyle(b.firstElementChild).maskImage !== "none" || getComputedStyle(b.firstElementChild).webkitMaskImage !== "none");`);
+  check("the formatting bar fits on one line, with its icons", barFits);
+  await pressBar("bold");
+  await pen("k", 40);
+  mail = await see();
+  check("its buttons keep the cursor in the text, and show what is on", mail.focus === "editor" && /<b>k<\/b>/.test(mail.html) && (await on("bold")) === "true", mail.html.slice(-200));
+  await pressBar("bold");
+  await pen("l", 37);
+  check("once more turns it off", /<b>k<\/b>l/.test((await see()).html) && (await on("bold")) === "false", (await see()).html.slice(-200));
+  await pressBar("insertUnorderedList");
+  check("it makes lists", /<ul>.*l/.test((await see()).html) && (await on("insertUnorderedList")) === "true", (await see()).html.slice(-200));
+  await pressBar("insertUnorderedList");
+  await pressBar("quote");
+  const made = [(await see()).html.match(/<blockquote/g)?.length, await on("quote")].join();
+  await pressBar("quote");
+  check("the quote button makes a quote, and takes it out again", made === "2,true" && (await see()).html.match(/<blockquote/g)?.length === 1 && (await on("quote")) === "false", `${made} ${(await see()).html.slice(-200)}`);
+  await pen("a", 0, "cmd");
+  await pressBar("size");
+  await pen("h", 4);
+  await pen("\r", 36);
+  await wait(300);
+  check("text can be huge", /<font size="6">/.test((await see()).html), (await see()).html.slice(0, 300));
   await pictureOf("reply-selected");
-  await pen("\u007f", 51);
+  await pen("z", 6, "cmd");
+  check("Cmd+Z takes formatting back", !/<font size="6">/.test((await see()).html), (await see()).html.slice(0, 300));
+  await pen("a", 0, "cmd");
+  await pressBar("removeFormat");
+  check("and the last button removes it", !/<b>/.test((await see()).html), (await see()).html.slice(-200));
   await pen("<", 43, "cmd+shift");
   await allClosed();
   held.removeAllRanges();

@@ -20,14 +20,33 @@
       <div id="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message"></div>
       <div id="draft-files"></div>
       <details id="below"><summary>Signature and quoted email</summary><iframe id="below-page" title="Signature and quoted email" sandbox="allow-same-origin"></iframe></details>
-      <div class="buttons">
-        <button type="submit" id="send">Send</button>
-        <button type="button" id="later" title="Cmd+Shift+L">Send later</button>
-        <button type="button" id="remind" title="Bring this back if nobody replies (Cmd+Shift+H)">Remind me</button>
-        <button type="button" id="attach">Attach</button>
-        <button type="button" id="discard">Discard</button>
-        <span id="draft-message" role="status"></span>
-        <input id="attach-file" type="file" multiple hidden />
+      <div class="foot">
+        <div id="format" role="toolbar" aria-label="Formatting" aria-controls="editor">
+          <button type="button" data-format="size" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Text size" aria-label="Text size"><i class="icon icon-textsize"></i></button>
+          <button type="button" data-format="bold" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Bold · ⌘B" aria-label="Bold"><i class="icon icon-bold"></i></button>
+          <button type="button" data-format="italic" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Italic · ⌘I" aria-label="Italic"><i class="icon icon-italic"></i></button>
+          <button type="button" data-format="underline" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Underline · ⌘U" aria-label="Underline"><i class="icon icon-underline"></i></button>
+          <button type="button" data-format="strikeThrough" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Strikethrough · ⇧⌘X" aria-label="Strikethrough"><i class="icon icon-strike"></i></button>
+          <button type="button" data-format="colour" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Text colour · ⌘O" aria-label="Text colour"><i class="icon icon-colour"></i></button>
+          <button type="button" data-format="link" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Link · ⇧⌘K" aria-label="Link"><i class="icon icon-link"></i></button>
+          <span class="gap"></span>
+          <button type="button" data-format="insertUnorderedList" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Bulleted list · ⇧⌘8" aria-label="Bulleted list"><i class="icon icon-bullets"></i></button>
+          <button type="button" data-format="insertOrderedList" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Numbered list · ⇧⌘7" aria-label="Numbered list"><i class="icon icon-numbers"></i></button>
+          <button type="button" data-format="quote" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Quote · ⇧⌘9" aria-label="Quote"><i class="icon icon-quote"></i></button>
+          <button type="button" data-format="outdent" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Decrease indent · ⌘[" aria-label="Decrease indent"><i class="icon icon-outdent"></i></button>
+          <button type="button" data-format="indent" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Increase indent · ⌘]" aria-label="Increase indent"><i class="icon icon-indent"></i></button>
+          <span class="gap"></span>
+          <button type="button" data-format="removeFormat" class="k-btn k-btn-ghost k-btn-sm k-btn-icon" title="Remove formatting · ⌘\" aria-label="Remove formatting"><i class="icon icon-clear"></i></button>
+        </div>
+        <div class="buttons">
+          <button type="submit" id="send">Send</button>
+          <button type="button" id="later" title="Cmd+Shift+L">Send later</button>
+          <button type="button" id="remind" title="Bring this back if nobody replies (Cmd+Shift+H)">Remind me</button>
+          <button type="button" id="attach">Attach</button>
+          <button type="button" id="discard">Discard</button>
+          <span id="draft-message" role="status"></span>
+          <input id="attach-file" type="file" multiple hidden />
+        </div>
       </div>
       <ul id="suggestions" role="listbox" aria-label="People" hidden></ul>
     </form>

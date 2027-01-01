@@ -7,7 +7,10 @@ const OWN = "@kite.invalid";
 export const isOwnPicture = (contentId: string | null) => !!contentId?.endsWith(OWN);
 
 export const toShown = (html: string) => html.replace(/\bsrc="cid:([\w-]+)@kite\.invalid"/g, `src="${FOLDER}$1"`);
-export const toStored = (html: string) => html.replace(/\bsrc="kite-image:\/\/localhost\/outgoing\/([\w-]+)"/g, `src="cid:$1${OWN}"`);
+/** The size of text without one. The browser needs a number to go back to it, but each mail program has a usual size of its own. */
+export const NORMAL_SIZE = "3";
+export const toStored = (html: string) =>
+  html.replace(/\bsrc="kite-image:\/\/localhost\/outgoing\/([\w-]+)"/g, `src="cid:$1${OWN}"`).replaceAll(/(<font\b[^>]*?) size="3"/g, "$1");
 
 /** Every mail program shows these. */
 const SAFE = ["image/png", "image/jpeg", "image/gif", "image/webp"];

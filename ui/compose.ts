@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { confirm, type Item, pick, pickTime } from "./menu";
 import { count, size } from "./parts";
 import { addressOf, companyOf, isOutside, mentionIn, nameOf, whoMatches } from "./people";
-import { dataUrl, filesIn, isOwnPicture, readPicture, toShown, toStored } from "./pictures";
+import { dataUrl, filesIn, isOwnPicture, NORMAL_SIZE, readPicture, toShown, toStored } from "./pictures";
 import { Recipients } from "./recipients";
 import { pickFreeTimes } from "./free-times";
 import { chooseFiles, type Includable } from "./include";
@@ -119,6 +119,7 @@ export class Composer {
     this.people = { to: line("to"), cc: line("cc"), bcc: line("bcc") };
     for (const each of this.lines) this.suggestIn(each);
     this.mentionInText();
+    this.drawFormats();
     below.addEventListener("toggle", () => void this.showBelow());
     // As tall as what is in it, so there is one thing to scroll.
     const fit = new ResizeObserver(([{ target }]) => (belowPage.style.height = `${Math.min(20_000, Math.ceil(target.getBoundingClientRect().height))}px`));
@@ -557,6 +558,62 @@ export class Composer {
     editor.focus();
     document.execCommand(command, false, value);
     this.changed();
+  }
+
+  /** The quote the cursor is in. Indenting makes them too, without the line beside it. */
+  private get inQuote() {
+    const range = this.selection();
+    const at = range && (range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement);
+    const quote = at?.closest<HTMLElement>("#editor blockquote");
+    return !!quote && quote.style.borderStyle !== "none";
+  }
+
+  /** Once more takes it out again. */
+  quote() {
+    if (this.inQuote) this.format("outdent");
+    else this.format("formatBlock", "blockquote");
+  }
+
+  async textSize() {
+    const range = this.selection();
+    // As Gmail has them. Normal is whatever the reader uses, see `toStored`.
+    const size = await pick("Text size", Object.entries({ Small: "1", Normal: NORMAL_SIZE, Large: "4", Huge: "6" }).map(([name, value]) => ({ name, value })));
+    this.restore(range);
+    if (size) this.format("fontSize", size);
+  }
+
+  /** The buttons below the text. They show what the cursor is in, and never take it out of the text. */
+  private drawFormats() {
+    const own: Record<string, () => unknown> = { size: () => this.textSize(), colour: () => this.colour(), link: () => this.link(), quote: () => this.quote() };
+    const bar = $("format");
+    const buttons = [...bar.querySelectorAll<HTMLButtonElement>("button")];
+    const states = ["bold", "italic", "underline", "strikeThrough", "insertUnorderedList", "insertOrderedList"];
+    for (const button of buttons) {
+      const name = button.dataset.format!;
+      button.tabIndex = button === buttons[0] ? 0 : -1;
+      button.onmousedown = (e) => e.preventDefault();
+      button.onclick = () => void (own[name] ?? (() => this.format(name)))();
+      if (name === "quote" || states.includes(name)) button.ariaPressed = "false";
+    }
+    // Tab reaches them as one, and the arrows go along them.
+    bar.onkeydown = (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      const at = buttons.indexOf(e.target as HTMLButtonElement);
+      if (!step || at < 0) return;
+      e.preventDefault();
+      const next = buttons[(at + step + buttons.length) % buttons.length];
+      for (const button of buttons) button.tabIndex = button === next ? 0 : -1;
+      next.focus();
+    };
+    const mark = () => {
+      if (!this.selection()) return;
+      for (const button of buttons) {
+        const name = button.dataset.format!;
+        if (button.ariaPressed !== null) button.ariaPressed = String(name === "quote" ? this.inQuote : document.queryCommandState(name));
+      }
+    };
+    document.addEventListener("selectionchange", mark);
+    editor.addEventListener("input", mark);
   }
 
   async link() {
