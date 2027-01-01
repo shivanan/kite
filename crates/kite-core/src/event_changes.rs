@@ -912,13 +912,19 @@ struct Place {
 
 /// A calendar you may change.
 fn writable(tx: &Transaction, calendar: i64) -> Result<Place> {
-    let found: Option<(i64, Option<String>, String, bool, bool)> = tx.query_row("SELECT account_id, zone, google_id, main, access IN ('owner', 'writer') FROM calendars WHERE id=?", [calendar],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
-    let Some((account, zone, google_id, main, yours)) = found else { return Err(Error::Unusable("That calendar is gone.")) };
+    let (place, yours) = any_calendar(tx, calendar)?;
     if !yours {
         return Err(Error::Unusable("You can only look at this calendar, not change it."));
     }
-    Ok(Place { account, zone: zone_named(zone), me: main.then_some(google_id) })
+    Ok(place)
+}
+
+/// Any calendar, and whether you may change it.
+fn any_calendar(tx: &Transaction, calendar: i64) -> Result<(Place, bool)> {
+    let found: Option<(i64, Option<String>, String, bool, bool)> = tx.query_row("SELECT account_id, zone, google_id, main, access IN ('owner', 'writer') FROM calendars WHERE id=?", [calendar],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
+    let Some((account, zone, google_id, main, yours)) = found else { return Err(Error::Unusable("That calendar is gone.")) };
+    Ok((Place { account, zone: zone_named(zone), me: main.then_some(google_id) }, yours))
 }
 
 /// Who an event belongs to, if you may not change it.
@@ -927,10 +933,45 @@ pub(crate) fn owner(body: &Body) -> Option<String> {
     other.then(|| if body.organizer.display_name.trim().is_empty() { body.organizer.email.clone() } else { body.organizer.display_name.trim().into() })
 }
 
+/// A guest as you would type them.
+fn person(g: &Value) -> String {
+    let email = g["email"].as_str().unwrap_or_default();
+    match g["displayName"].as_str().map(str::trim).filter(|n| !n.is_empty()) {
+        Some(name) => format!("\"{}\" <{email}>", name.replace('"', "")),
+        None => email.into(),
+    }
+}
+
+fn form(t: &Target, here: &TimeZone) -> Form {
+    let lines = t.series.as_ref().map(rule_lines).unwrap_or_default();
+    Form {
+        calendar: t.calendar,
+        title: t.body.summary.trim().into(),
+        start: on_the_wall(&t.span.start, here),
+        end: on_the_wall(&t.span.end, here),
+        rule: the_rule(&lines).unwrap_or_default().into(),
+        repeating: the_rule(&lines).map(calendar::repeats).unwrap_or_default(),
+        place: t.body.location.trim().into(),
+        notes: calendar::all_notes(&t.body.description).trim().into(),
+        guests: guests(&t.event).iter().filter(|g| !is_me(g) && g["resource"] != true && g["organizer"] != true).map(person).collect(),
+        meet: has_meet(&t.event),
+        repeats: t.series.is_some(),
+        first: t.is_first(),
+        owner: owner(&t.body),
+    }
+}
+
 fn target(tx: &Transaction, id: i64, date: &str) -> Result<Target> {
+    let (target, _) = seen(tx, id, date)?;
+    writable(tx, target.calendar)?;
+    Ok(target)
+}
+
+/// The same for an event you may only look at, and whether that is so.
+fn seen(tx: &Transaction, id: i64, date: &str) -> Result<(Target, bool)> {
     const GONE: Error = Error::Unusable("That event is gone.");
     let (json, calendar): (String, i64) = tx.query_row("SELECT body, calendar_id FROM events WHERE id=?", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or(GONE)?;
-    let place = writable(tx, calendar)?;
+    let (place, yours) = any_calendar(tx, calendar)?;
     let event: Value = serde_json::from_str(&json).map_err(|_| GONE)?;
     let body = read_body(&event)?;
     let first = body.span(&place.zone).ok_or(GONE)?;
@@ -951,7 +992,7 @@ fn target(tx: &Transaction, id: i64, date: &str) -> Result<Target> {
             (Some(event.clone()), start.clone(), Span { start, end })
         }
     };
-    Ok(Target { account: place.account, calendar, me: place.me, zone: place.zone, event, body, span, series, original })
+    Ok((Target { account: place.account, calendar, me: place.me, zone: place.zone, event, body, span, series, original }, yours))
 }
 
 impl Target {
@@ -1076,30 +1117,30 @@ impl Store {
         self.event_form_in(id, date, &TimeZone::system())
     }
 
-    fn event_form_in(&self, id: i64, date: &str, here: &TimeZone) -> Result<Form> {
+    /// What a copy of an event starts out with. You may copy any event you can see.
+    pub fn event_copy(&self, id: i64, date: &str) -> Result<Form> {
         self.write(|tx| {
-            let t = target(tx, id, date)?;
-            let lines = t.series.as_ref().map(rule_lines).unwrap_or_default();
-            let person = |g: &Value| match g["displayName"].as_str().map(str::trim).filter(|n| !n.is_empty()) {
-                Some(name) => format!("\"{}\" <{}>", name.replace('"', ""), g["email"].as_str().unwrap_or_default()),
-                None => g["email"].as_str().unwrap_or_default().to_string(),
-            };
-            Ok(Form {
-                calendar: t.calendar,
-                title: t.body.summary.trim().into(),
-                start: on_the_wall(&t.span.start, here),
-                end: on_the_wall(&t.span.end, here),
-                rule: the_rule(&lines).unwrap_or_default().into(),
-                repeating: the_rule(&lines).map(calendar::repeats).unwrap_or_default(),
-                place: t.body.location.trim().into(),
-                notes: calendar::all_notes(&t.body.description).trim().into(),
-                guests: guests(&t.event).iter().filter(|g| !is_me(g) && g["resource"] != true && g["organizer"] != true).map(person).collect(),
-                meet: has_meet(&t.event),
-                repeats: t.series.is_some(),
-                first: t.is_first(),
-                owner: owner(&t.body),
-            })
+            let (t, yours) = seen(tx, id, date)?;
+            let mut form = form(&t, &TimeZone::system());
+            // Whoever made someone else's meeting was in it as well. On a calendar that isn't yours, they may not even know you.
+            let organizer = &t.body.organizer;
+            if yours && !organizer.me && organizer.email.contains('@') && !organizer.email.ends_with("calendar.google.com") {
+                let known = guests(&t.event);
+                let guest = known.iter().find(|g| email(g) == organizer.email.to_lowercase());
+                // Without the mark of an organizer, they are on the list already.
+                if guest.is_none_or(|g| g["organizer"] == true) {
+                    form.guests.insert(0, guest.map_or_else(|| organizer.email.clone(), person));
+                }
+            }
+            // A copy gets a link of its own. Kite can only ask for Google's.
+            form.meet = Some(form.meet == Some(true));
+            (form.owner, form.repeats, form.first) = (None, false, true);
+            Ok(form)
         })
+    }
+
+    fn event_form_in(&self, id: i64, date: &str, here: &TimeZone) -> Result<Form> {
+        self.write(|tx| Ok(form(&target(tx, id, date)?, here)))
     }
 
     pub fn add_event(&self, fields: &Fields, notify: bool, now: i64) -> Result<Vec<EventChange>> {
@@ -1430,6 +1471,21 @@ mod tests {
         let set = edit(madrid, &ms("2027-01-05T02:00:00Z"), Which::One, &times("2027-01-05T12:00", "2027-01-05T13:30")).unwrap();
         assert_eq!(set[0]["start"], json!({"dateTime": "2027-01-05T05:00:00+01:00", "timeZone": "Europe/Madrid"}));
         assert_eq!(set[0]["end"]["dateTime"], "2027-01-05T06:30:00+01:00");
+    }
+
+    #[test]
+    fn a_copy_invites_everyone_once() {
+        let me = json!({"email": "me@x.test", "self": true});
+        for (organizer, expected) in [
+            (json!({"email": "Ann@x.test", "displayName": "Ann", "organizer": true}), vec!["\"Ann\" <Ann@x.test>", "bo@x.test"]),
+            (json!({"email": "Ann@x.test", "displayName": "Ann"}), vec!["\"Ann\" <Ann@x.test>", "bo@x.test"]),
+        ] {
+            let mut event = at(HOME, "2027-01-05T10:00:00+08:00", "2027-01-05T11:00:00+08:00", "");
+            event["organizer"] = json!({"email": "ann@x.test"});
+            event["attendees"] = json!([organizer, me, {"email": "bo@x.test"}, {"email": "room@x.test", "resource": true}]);
+            let (_dir, store, _) = with(event);
+            assert_eq!(store.event_copy(1, &ms("2027-01-05T02:00:00Z")).unwrap().guests, expected);
+        }
     }
 
     #[test]

@@ -95,6 +95,8 @@ export class CalendarScreen {
   private question = 0;
   private clock = 0;
   /** What the keys of the open card do. */
+  /** The event on the card, and what you clicked to see it. */
+  private shown: { event: Showing; from: HTMLElement } | null = null;
   private acts: Record<string, () => unknown> = {};
   /** What was drawn last, so a change of size can draw it again. */
   private redraw = () => {};
@@ -566,7 +568,11 @@ export class CalendarScreen {
     this.acts = { ...(event.yours && { e: () => this.edit(event) }), ...(yours && { "#": () => this.remove(event) }) };
     if (this.acts.e) acts.append(act("Edit", "E", this.acts.e));
     if (this.acts["#"]) acts.append(act("Delete", "#", this.acts["#"]));
-    card.replaceChildren(title, drawn, foot, ...(yours ? [acts] : []));
+    this.shown = { event, from };
+    const copy = el("button", "k-btn k-btn-ghost k-btn-sm k-btn-icon", icon("duplicate"));
+    Object.assign(copy, { type: "button", title: "Duplicate", ariaLabel: "Duplicate", onclick: () => void this.duplicate() });
+    acts.append(copy);
+    card.replaceChildren(title, drawn, foot, acts);
     card.ariaLabel = about.title;
     card.hidden = false;
     from.classList.add("is-open");
@@ -601,6 +607,7 @@ export class CalendarScreen {
   closeCard() {
     if (card.hidden) return false;
     card.hidden = true;
+    this.shown = null;
     for (const open of document.querySelectorAll(":is(.cal-event, .agenda-event).is-open")) open.classList.remove("is-open");
     if (this.stale) void this.load();
     return true;
@@ -664,7 +671,7 @@ export class CalendarScreen {
     this.closeCard();
     const last = Number(localStorage.getItem("calendar-add"));
     const theirs = this.calendars.filter((c) => c.accountId === account).map((c) => c.id);
-    const calendar = (account && (own.find((c) => c.id === last && theirs.includes(c.id)) ?? own.find((c) => theirs.includes(c.id)))) || (own.find((c) => c.id === last) ?? own[0]);
+    const calendar = own.find((c) => c.id === known.calendar) ?? ((account && (own.find((c) => c.id === last && theirs.includes(c.id)) ?? own.find((c) => theirs.includes(c.id)))) || (own.find((c) => c.id === last) ?? own[0]));
     this.openEditor(null, { title: "", rule: "", repeating: "", place: "", notes: "", guests: [], meet: false, ...known, ...span, calendar: calendar.id, repeats: false, first: true, owner: null }, groups, more, from);
   }
 
@@ -711,6 +718,24 @@ export class CalendarScreen {
       await this.open();
     }
     this.openEditor({ id: event.id, key: event.key }, form, this.groups(this.calendars.find((c) => c.id === form.calendar)?.accountId));
+  }
+
+  /** Opens the form for a new event that is just like this one. Nothing is added until you save it. */
+  private async duplicate() {
+    if (this.editor.isOpen) return this.editor.focus();
+    const from = this.shown?.from;
+    const event = this.shown?.event ?? (this.isOpen ? this.chosen : undefined);
+    if (!event) return say(this.isOpen ? "Point at an event first, or go to one with N." : "Open an event first.");
+    try {
+      const { start, end, ...fields } = await invoke<EventForm>("event_copy", { id: event.id, key: event.key });
+      if (this.editor.isOpen) return;
+      const account = this.calendars.find((c) => c.id === fields.calendar)?.accountId;
+      // Over the mail it stays there, beside what you clicked.
+      if (this.isOpen || !from) this.add({ start, end }, fields, account);
+      else await this.addBeside({ fields, account }, from, { start, end });
+    } catch (e) {
+      say(String(e));
+    }
   }
 
   /** Asks which dates and whether to tell the guests, then does it. Returns whether it was done. */
@@ -1008,6 +1033,7 @@ export class CalendarScreen {
       { name: "Type an event", keys: ["q"], where, run: () => this.type() },
       { name: "Edit event", keys: ["e"], where, run: () => this.edit() },
       { name: "Delete event", keys: ["#"], where, run: () => this.remove() },
+      { name: "Duplicate event", also: ["Copy event"], keys: [], where: ["calendar", "list", "reader", "rail", "agenda"], run: () => this.duplicate() },
       { name: "Answer yes", keys: [], where, run: () => this.answerChosen("yes") },
       { name: "Answer maybe", keys: [], where, run: () => this.answerChosen("maybe") },
       { name: "Answer no", keys: [], where, run: () => this.answerChosen("no") },

@@ -8,7 +8,7 @@ use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use std::collections::HashMap;
 
 /// Kite's names, from the design system.
-const NAMES: [(&str, &str); 48] = [
+const NAMES: [(&str, &str); 49] = [
     ("inbox", "tray"), ("star", "star"), ("starred", "star.fill"), ("send", "paperplane"), ("draft", "pencil"), ("archive", "archivebox"),
     ("trash", "trash"), ("clip", "paperclip"), ("search", "magnifyingglass"), ("download", "arrow.down.to.line"), ("eye", "eye"),
     ("jump", "arrow.up.right"), ("reply", "arrowshape.turn.up.left"), ("forward", "arrowshape.turn.up.right"), ("tag", "tag"),
@@ -16,7 +16,7 @@ const NAMES: [(&str, &str); 48] = [
     ("add", "plus"), ("warning", "exclamationmark.triangle"), ("link", "link"), ("rail", "sidebar.right"),
     ("video", "video"), ("calendar", "calendar"), ("place", "mappin.and.ellipse"), ("people", "person.2"), ("folder", "folder"),
     ("more", "chevron.right"), ("close", "xmark"), ("up", "chevron.up"), ("down", "chevron.down"),
-    ("mail", "envelope"), ("repeat", "repeat"),
+    ("mail", "envelope"), ("repeat", "repeat"), ("duplicate", "plus.square.on.square"),
     ("textsize", "textformat.size"), ("bold", "bold"), ("italic", "italic"), ("underline", "underline"), ("strike", "strikethrough"), ("colour", "paintpalette"),
     ("bullets", "list.bullet"), ("numbers", "list.number"), ("quote", "text.quote"), ("outdent", "decrease.indent"), ("indent", "increase.indent"), ("clear", "eraser"), ("scan", "text.magnifyingglass"),
 ];

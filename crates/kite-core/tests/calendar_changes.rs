@@ -411,6 +411,13 @@ async fn what_you_may_not_change_says_so() {
     let (id, key) = w.find("theirs", 7);
     says(w.store.change_event(id, &key, Which::One, &title("x"), false, NOW), "person who made");
     assert_eq!(w.store.event_form(id, &key).unwrap().owner.as_deref(), Some("Bo"));
+    // But you may copy it, and then it is yours.
+    let copy = w.store.event_copy(id, &key).unwrap();
+    assert_eq!((copy.title.as_str(), copy.owner, copy.meet), ("theirs", None, Some(false)));
+    assert!(copy.guests[0].contains("Bo") || copy.guests[0].contains("bo@"), "{:?}", copy.guests);
+    let (holiday, day_key) = w.find("New Year", 1);
+    let copy = w.store.event_copy(holiday, &day_key).unwrap();
+    assert!(copy.title.contains("New Year") && copy.guests.is_empty(), "{:?}", copy.guests);
     let (id, key) = w.find("lunch", 5);
     says(w.store.change_event(id, &key, Which::One, &Fields { guests: Some(vec!["nobody".into()]), ..title("x") }, false, NOW), "email address");
     says(w.store.change_event(id, &key, Which::One, &Fields { start: Some("2027-01-09".into()), end: Some("2027-01-09".into()), ..title("x") }, false, NOW), "end after");

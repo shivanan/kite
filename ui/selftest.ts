@@ -446,6 +446,48 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await wait(150);
     check("and drops it", form.hidden && !called("Tea with Ben"));
 
+    // A copy of someone else's meeting, and then one of your own that repeats.
+    const copies = (name: string) => events().filter((e) => e.textContent!.includes(name)).length;
+    called("Design review").scrollIntoView({ block: "center" });
+    await wait(100);
+    await click(called("Design review"));
+    await wait(300);
+    const [copyButton, had, hours] = [card.querySelector<HTMLElement>("[title=Duplicate]")!, copies("Design review"), called("Design review").title];
+    check("the card has a Duplicate icon", !!copyButton.querySelector(".icon-duplicate") && copyButton.getBoundingClientRect().right <= card.getBoundingClientRect().right);
+    await click(copyButton);
+    await wait(300);
+    check("it opens a new event with the same details", !form.hidden && card.hidden && form.ariaLabel === "New event" && $("event-save").textContent === "Add" && value("event-title") === "Design review" && value("event-notes").includes("Walk through") && hours.includes(String(Number(value("event-from").slice(0, 2)) % 12 || 12)), `${form.ariaLabel}; ${value("event-title")}; ${value("event-notes")}; ${value("event-from")}; ${hours}`);
+    check("and its guests, and how it repeats", form.textContent!.split("Ana Silva").length === 2 && $<HTMLSelectElement>("event-repeat").selectedOptions[0].text === "Every week", form.innerText);
+    await picture("event-duplicate");
+    check("nothing is added yet", copies("Design review") === had, `${had}, ${copies("Design review")}`);
+    await click($("event-cancel"));
+    await wait(100);
+    await type("\uf701", 125);
+    await type("\r", 36);
+    await wait(150);
+    called("Dinner with Farid").scrollIntoView({ block: "center" });
+    await wait(100);
+    await click(called("Dinner with Farid"));
+    await wait(300);
+    await type("k", 40, "cmd");
+    await typeInMenu("duplicate");
+    await type("\r", 36);
+    await wait(300);
+    check("the command menu duplicates the open event too", !form.hidden && value("event-title") === "Dinner with Farid", value("event-title"));
+    const dinners = copies("Dinner with Farid");
+    await type("\r", 36, "cmd");
+    await wait(300);
+    if ($<HTMLDialogElement>("menu").open) {
+      // Don't email the guests.
+      await type("\uf701", 125);
+      await type("\r", 36);
+      await wait(300);
+    }
+    check("saving adds it beside the first", form.hidden && copies("Dinner with Farid") === dinners + 1, `${dinners}, ${copies("Dinner with Farid")}; ${toast()}`);
+    await type("z", 6);
+    await wait(300);
+    check("and Z takes only the copy away", copies("Dinner with Farid") === dinners, `${copies("Dinner with Farid")}`);
+
     const reminders = () => invoke<{ on: boolean; allowed: string }>("reminders");
     const usual = await reminders();
     await invoke("set_reminders", { on: false });
@@ -971,6 +1013,16 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await type("\u001b", 53);
     await wait(100);
     check("Escape closes the card and stays in the inbox", popup.hidden && page() !== "conversation");
+    await at(todays("All-day call")!.querySelector(".agenda-event")!);
+    await wait(300);
+    await at(popup.querySelector<HTMLElement>("[title=Duplicate]")!);
+    await wait(400);
+    check("Duplicate there opens the form over the inbox", !$("cal-form").hidden && !("calendar" in document.body.dataset) && $<HTMLInputElement>("event-title").value === "All-day call" && $<HTMLInputElement>("event-whole").checked && $<HTMLInputElement>("event-day").value === day, `${$<HTMLInputElement>("event-title").value} ${$<HTMLInputElement>("event-day").value}`);
+    await type("\u001b", 53);
+    await wait(150);
+    await type("\uf701", 125);
+    await type("\r", 36);
+    await wait(200);
     await at(todays("All-day call")!.querySelector(".agenda-event")!);
     await wait(300);
     await type("#", 20, "shift");

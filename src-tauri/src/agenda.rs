@@ -96,6 +96,12 @@ pub fn event_form(app: State<App>, id: i64, key: String) -> Answer<Form> {
     app.store.event_form(id, &key).map_err(text)
 }
 
+/// What a copy of an event starts out with.
+#[tauri::command(async)]
+pub fn event_copy(app: State<App>, id: i64, key: String) -> Answer<Form> {
+    app.store.event_copy(id, &key).map_err(text)
+}
+
 /// Returns whether anything was different.
 pub fn changed(handle: &AppHandle, app: &App, changes: Vec<EventChange>, what: &str) -> bool {
     if changes.is_empty() {
