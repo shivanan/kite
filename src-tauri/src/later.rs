@@ -86,12 +86,14 @@ pub fn delete_snippet(app: tauri::State<App>, id: i64) -> Answer<()> {
 // Staying open
 
 const QUIT: &str = "quit";
+const UPDATES: &str = "updates";
 static ASKED: AtomicBool = AtomicBool::new(false);
 
-/// The usual menu, except that Quit can warn first. The system's own Quit item can't be stopped.
+/// The usual menu, with a check for updates below About, and a Quit that can warn first. The system's own Quit item can't be stopped.
 pub fn menu(handle: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(handle)?;
     if let Some(app_menu) = menu.items()?.first().and_then(|m| m.as_submenu().cloned()) {
+        app_menu.insert(&MenuItem::with_id(handle, UPDATES, "Check for Updates…", true, None::<&str>)?, 1)?;
         let last = app_menu.items()?.len().saturating_sub(1);
         app_menu.remove_at(last)?;
         app_menu.append(&MenuItem::with_id(handle, QUIT, "Quit Kite", true, Some("CmdOrCtrl+Q"))?)?;
@@ -100,6 +102,10 @@ pub fn menu(handle: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 pub fn on_menu(handle: &AppHandle, id: &str) {
+    if id == UPDATES {
+        show(handle);
+        let _ = handle.emit_to("main", "check-for-updates", ());
+    }
     if id != QUIT {
         return;
     }

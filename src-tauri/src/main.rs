@@ -146,7 +146,7 @@ fn main() {
         selftest::selftest_preview,
         selftest::selftest_pause,
         selftest::selftest_close,
-        selftest::selftest_windows,
+        selftest::selftest_windows, selftest::selftest_menu,
         selftest::selftest_source,
         selftest::selftest_send_rest,
         selftest::selftest_ask,

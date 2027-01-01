@@ -67,6 +67,17 @@ pub fn selftest_source(app: AppHandle) -> Option<String> {
     app.webview_windows().into_keys().find(|l| l.starts_with("source-"))
 }
 
+/// Chooses something from the Kite menu in the menu bar, and returns all that is in it.
+#[tauri::command]
+pub fn selftest_menu(choose: String) -> Vec<String> {
+    let menu = MainThreadMarker::new().and_then(|m| NSApplication::sharedApplication(m).mainMenu()).and_then(|m| m.itemAtIndex(0)).and_then(|i| i.submenu()).unwrap();
+    let titles: Vec<_> = (0..menu.numberOfItems()).filter_map(|i| menu.itemAtIndex(i)).map(|i| i.title().to_string()).collect();
+    if let Some(at) = titles.iter().position(|t| *t == choose) {
+        menu.performActionForItemAtIndex(at as isize);
+    }
+    titles
+}
+
 /// The names of every window with an email being written.
 #[tauri::command]
 pub fn selftest_windows(app: AppHandle) -> Vec<String> {

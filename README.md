@@ -89,7 +89,7 @@ Kite has to be open. The assistant starts `kite mcp`, which passes each request 
 ## Looking after it
 **Status**, opened by the line at the bottom of the sidebar or with `Cmd+K`, shows how each account is doing, the last backup and what Kite did to your mail. It lists actions, not every email you opened.
 
-Once a day, Kite asks GitHub whether there is a newer version and says so above the list. **Download** opens its page, and **Not now** hides it until the next one. The question contains nothing about you or your mail. Turn it off under **Status**; **Check for updates** in `Cmd+K` still asks. To update, quit Kite and drag the new one to Applications.
+Once a day, Kite asks GitHub whether there is a newer version and says so above the list. **Download** opens its page, and **Not now** hides it until the next one. The question contains nothing about you or your mail. Turn it off under **Status**; **Check for Updates…** in the Kite menu, or in `Cmd+K`, still asks. To update, quit Kite and drag the new one to Applications.
 
 Mail is kept in `~/Library/Application Support/kite`. Gmail has a copy of it, but not of your drafts, snooze times, snippets, inbox parts and settings, so Kite copies those to `backups` there every hour. It keeps one copy a day for two weeks, and one from before each upgrade. Attachments on unsent emails are not in the backups.
 

@@ -1714,6 +1714,14 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
   await wait(300);
   check("asking for updates always answers, even about one you put away", $<HTMLDialogElement>("confirm").open && $("confirm-text").textContent!.startsWith("Kite 99.0.11 is available. You have "), $("confirm-text").textContent ?? "");
   await type("\u001b", 53);
+  const kiteMenu = await invoke<string[]>("selftest_menu", { choose: "Check for Updates…" });
+  await wait(300);
+  check("so does Check for Updates in the menu bar, below About", kiteMenu[0].startsWith("About") && kiteMenu[1] === "Check for Updates…" && $<HTMLDialogElement>("confirm").open && $("confirm-text").textContent!.startsWith("Kite 99.0.11 is available."), kiteMenu.join());
+  $("confirm-text").textContent = "Another question";
+  await invoke("selftest_menu", { choose: "Check for Updates…" });
+  await wait(300);
+  check("but it never replaces another question", $("confirm-text").textContent === "Another question" && $("toast").textContent!.includes("99.0.11"), $("confirm-text").textContent ?? "");
+  await type("\u001b", 53);
 
   await type("\r", 36);
   await wait(500);

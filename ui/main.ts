@@ -1469,6 +1469,8 @@ await listen("mail-changed", () => {
 });
 await listen("status", () => void loadAccounts());
 await listen("updates-changed", () => void findUpdate());
+// From the menu bar.
+await listen("check-for-updates", () => void attempt(checkForUpdates));
 await listen("calendar-changed", () => {
   calendar.refresh();
   void agenda.refresh();
