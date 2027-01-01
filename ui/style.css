@@ -565,6 +565,15 @@ main { position: relative; grid-area: 2 / 2; display: flex; flex-direction: colu
 
 dialog { max-width: 460px; color: var(--ink); background: var(--surface-raised); box-shadow: var(--shadow-popover); border: 0; border-radius: var(--radius-lg); padding: 20px; }
 dialog::backdrop { background: var(--scrim); }
+/* Small movements, see motion.ts. A panel beside something pops out of it, everything else out of its own middle. */
+.k-leaving { position: absolute; overflow: hidden; pointer-events: none; }
+.k-leaving .k-msg { position: absolute; margin: 0; content-visibility: visible; }
+@keyframes pop { from { opacity: 0; scale: .9; } }
+@keyframes appear { from { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  :is(dialog[open], .is-popping, #suggestions, .k-toast) { animation: pop 200ms cubic-bezier(.3, 1.5, .5, 1); }
+  dialog[open]::backdrop { animation: appear 150ms ease-out; }
+}
 dialog h1 { font: var(--type-title); margin: 0 0 12px; }
 dialog button, dialog input { margin: 4px 0; }
 :where(dialog input, dialog select) { box-sizing: border-box; height: 28px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-sm); background: var(--surface-sunken); color: inherit; font: inherit; }

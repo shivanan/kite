@@ -14,6 +14,7 @@ import type { CodeCard } from "./code-words";
 import { Shortcuts, type Command } from "./commands";
 import type { Draft, Target } from "./compose";
 import { confirm, pick, pickTime, type Item } from "./menu";
+import { leaving } from "./motion";
 import { count, el, icon, loadIcons } from "./parts";
 import { Rail, type Attachment } from "./rail";
 import { EmailDay } from "./email-day";
@@ -170,6 +171,9 @@ function drawAll() {
 
 const nothing = () => (searching() ? "No mail matches that." : place.label === "INBOX" && !filter ? "You're all caught up." : "Nothing here.");
 
+/** Conversations you are doing something to. If that takes them off the list, they slide away. */
+const acting = new Set<number>();
+
 /** With `hold`, the conversation you're reading stays even if something else took it off the list. */
 function setRows(next: Row[], keepPlace: boolean, hold = false) {
   const current = rows[selected];
@@ -183,6 +187,8 @@ function setRows(next: Row[], keepPlace: boolean, hold = false) {
   if (!keepPlace || !rows.some((r) => r.id === anchor)) anchor = rows[selected]?.id ?? 0;
   if (!keepPlace) lead("keys");
   const shown = new Set(rows.map((r) => r.id));
+  const gone = screen === "list" ? [...acting].filter((id) => !shown.has(id)).flatMap((id) => elements.get(id)?.element ?? []) : [];
+  const settle = leaving(list, () => [...$("rows").children] as HTMLElement[], gone.filter((e) => e.isConnected));
   for (const id of elements.keys()) if (!shown.has(id)) elements.delete(id);
   for (const id of picked.keys()) if (!shown.has(id)) picked.delete(id);
   $("rows").replaceChildren(...drawAll());
@@ -197,6 +203,8 @@ function setRows(next: Row[], keepPlace: boolean, hold = false) {
   // New mail above must not push what you're looking at off the screen.
   else if (list.scrollTop > 0 && index >= 0 && element && before !== undefined) list.scrollTop += element.offsetTop - before;
   rowActions.follow();
+  // Only now: what is under the pointer depends on where the rows really are.
+  settle();
   void show();
   // Too short to scroll, or already at the end, so scrolling won't ask for more.
   if (list.scrollTop + list.clientHeight * 2 > list.scrollHeight) void loadMore();
@@ -840,6 +848,8 @@ function change(run: (targets: Target[]) => Promise<boolean>, what: string, step
     const forPicked = isForPicked(only);
     const place = selected;
     const before = current()?.id;
+    for (const { thread } of on) acting.add(thread);
+    setTimeout(() => on.forEach(({ thread }) => acting.delete(thread)), 1000);
     const changed = await run(on);
     if (forPicked) unpick();
     await refresh(true);

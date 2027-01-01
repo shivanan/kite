@@ -452,6 +452,8 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     await wait(100);
     await click(called("Design review"));
     await wait(300);
+    const popped = card.classList.contains("is-popping") && getComputedStyle(card).animationName;
+    check("the card pops up", popped === (matchMedia("(prefers-reduced-motion: reduce)").matches ? "none" : "pop"), String(popped));
     const [copyButton, had, hours] = [card.querySelector<HTMLElement>("[title=Duplicate]")!, copies("Design review"), called("Design review").title];
     check("the card has a Duplicate icon", !!copyButton.querySelector(".icon-duplicate") && copyButton.getBoundingClientRect().right <= card.getBoundingClientRect().right);
     await click(copyButton);
@@ -1076,8 +1078,46 @@ export async function run(reader: HTMLIFrameElement, selected: () => number, ref
     }
   };
   const first = row();
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const second = list.querySelector<HTMLElement>(`li[data-id="${first}"] ~ li[data-id]`)!;
+  let left = "";
+  const leaves = new MutationObserver((all) => {
+    const layer = all.flatMap((m) => [...m.addedNodes]).find((n): n is HTMLElement => n instanceof HTMLElement && n.className === "k-leaving");
+    if (layer) left = `${layer.children.length} leaves, ${layer.querySelectorAll("[data-id]").length} rows, next moves: ${second.getAnimations().length > 0}`;
+  });
+  leaves.observe(document.body, { childList: true, subtree: true });
   await type("e", 14);
   check("E archives and moves on", row() !== first && !list.querySelector(`li[data-id="${first}"]`));
+  await wait(400);
+  check("the archived row slides away and the next one comes up", still ? !left : left === "1 leaves, 0 rows, next moves: true", left);
+  check("and then nothing is left of that", !document.querySelector(".k-leaving") && !second.getAnimations().length);
+  leaves.disconnect();
+  if (wanted && !still) {
+    // Halfway, held still.
+    let layer: HTMLElement | undefined;
+    const hold = new MutationObserver(() => {
+      const found = document.querySelector<HTMLElement>(".k-leaving");
+      if (!found && !layer) return;
+      if (!layer) for (const a of document.getAnimations()) {
+        a.pause();
+        a.currentTime = 90;
+      }
+      layer ??= found!;
+      if (!found) $("inbox").append(layer);
+    });
+    hold.observe(document.body, { childList: true, subtree: true });
+    await type("j", 38);
+    await type("j", 38);
+    await type("e", 14);
+    await wait(300);
+    await picture("archiving");
+    hold.disconnect();
+    layer?.remove();
+    for (const a of document.getAnimations()) a.cancel();
+    await type("z", 6);
+    await type("k", 40);
+    await type("k", 40);
+  }
   await type("z", 6);
   check("Z brings it back", !!list.querySelector(`li[data-id="${first}"]`));
   await type("x", 7);

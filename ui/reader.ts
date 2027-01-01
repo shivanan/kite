@@ -1,3 +1,4 @@
+import { calm } from "./motion";
 import { invoke } from "@tauri-apps/api/core";
 
 /** How far below the top an email stops when you jump to it. */
@@ -8,7 +9,6 @@ const LINE = 80;
 /** How big the text of emails can be, next to the rest of Kite. */
 export const SIZES = [0.85, 1, 1.15, 1.3, 1.5, 1.75, 2];
 
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 /** Moves around inside the open conversation. Its page runs no scripts, so Kite does this from outside. */
 export class Reader {

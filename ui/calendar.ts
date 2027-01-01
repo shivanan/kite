@@ -8,6 +8,7 @@ import { askGuests, askWhich, EventEditor, type EventForm, type Group, type Star
 import { isDay, later, moveBy, startAt, stretchTo, timeOn, until, type Span } from "./event-times";
 import { parseEvent, ruleInWords, type Typed } from "./event-words";
 import { pick, type Item } from "./menu";
+import { pop } from "./motion";
 import { count, el, icon, kbd } from "./parts";
 import { say } from "./toast";
 
@@ -581,13 +582,19 @@ export class CalendarScreen {
 
   /** Puts a panel beside something, wherever there is room. Messages show at the bottom, so it stays above them. */
   private beside(panel: HTMLElement, box: DOMRect) {
+    // Measured at its full size.
+    panel.classList.remove("is-popping");
     const [own, all] = [panel.getBoundingClientRect(), { right: innerWidth, bottom: innerHeight }];
     const zoom = own.width / panel.offsetWidth || 1;
     const right = box.right + 8 + own.width <= all.right - 8;
     const left = right ? box.right + 8 : box.left - 8 - own.width >= 8 ? box.left - 8 - own.width : Math.min(Math.max(8, box.left), all.right - own.width - 8);
     const below = right || box.left - 8 - own.width >= 8 ? box.top : box.bottom + 4;
     panel.style.left = `${left / zoom}px`;
-    panel.style.top = `${Math.max(8, Math.min(below, all.bottom - own.height - MESSAGES * zoom)) / zoom}px`;
+    const top = Math.max(8, Math.min(below, all.bottom - own.height - MESSAGES * zoom));
+    panel.style.top = `${top / zoom}px`;
+    // Out of what it is about, like a bubble.
+    const inside = (at: number, size: number) => Math.max(0, Math.min(at, size)) / zoom;
+    pop(panel, inside(box.left + box.width / 2 - left, own.width), inside(box.top + box.height / 2 - top, own.height));
   }
 
   /**
