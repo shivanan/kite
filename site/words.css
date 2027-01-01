@@ -1,0 +1,28 @@
+/* For the pages that are only text. Colours and the top of the page are as in index.html. */
+:root {
+  --paper: #fbfaf7; --sunken: #f4f2ee; --ink: #24212c; --muted: #5d5869; --accent: #11766f; --accent-strong: #0c5e58;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #18171c; --sunken: #131216; --ink: #f2f0f6; --muted: #b1adbd; --accent: #6fd6cb; --accent-strong: #8fe3da; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 17px/1.6 -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); }
+a:hover { color: var(--accent-strong); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+.wrap { width: min(1120px, 100% - 48px); margin-inline: auto; }
+nav { display: flex; align-items: center; gap: 28px; padding: 20px 0; font-size: 15px; }
+nav a { color: var(--muted); text-decoration: none; }
+nav a:hover { color: var(--ink); }
+nav .home { display: flex; align-items: center; gap: 8px; margin-right: auto; color: var(--ink); font-weight: 700; font-size: 19px; letter-spacing: -.02em; }
+nav img { display: block; width: 34px; height: 34px; }
+main { width: min(680px, 100% - 48px); margin: 48px auto 72px; }
+h1 { margin: 0; font-size: clamp(34px, 5vw, 48px); line-height: 1.08; letter-spacing: -.03em; text-wrap: balance; }
+h2 { margin: 44px 0 0; font-size: 23px; line-height: 1.25; letter-spacing: -.015em; text-wrap: balance; }
+p, ul { margin: 12px 0 0; }
+ul { display: grid; gap: 10px; padding-left: 22px; }
+code { padding: 2px 6px; border-radius: 6px; background: var(--sunken); font: 500 14px ui-monospace, "SF Mono", Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+.date { color: var(--muted); font-size: 15px; }
+.short { margin-top: 28px; padding: 20px 24px; border-radius: 14px; background: var(--sunken); }
+footer { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 36px 0 56px; font-size: 14px; }
+@media (max-width: 560px) { body { font-size: 16px; } nav { gap: 18px; } main { margin-top: 28px; } }

@@ -107,7 +107,7 @@ cargo run --release -p kite-core --example speed_check   # 100,000 messages
 ```
 
 ## Website
-`site/` is the page at https://shivanan.github.io/kite/, published by every push to `main` that changes it. `./scripts/site-pictures.sh` takes its pictures again, with made-up mail.
+`site/` is the page at https://shivanan.github.io/kite/, published by every push to `main` that changes it. `./scripts/site-pictures.sh` takes its pictures again, with made-up mail. `privacy.html` says what Kite keeps and whom it contacts, so update it, and its date, when that changes.
 
 ## Connect your calendars
 Each account's calendar has a login of its own, so trouble with one never stops your mail.

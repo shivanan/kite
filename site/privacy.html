@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Kite</title>
+<meta name="description" content="What Kite does with your mail and calendar, where it is kept, and who else sees it.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="words.css">
+</head>
+<body>
+<header class="wrap">
+  <nav aria-label="Main">
+    <a class="home" href="./"><img src="icon.png" alt="">Kite</a>
+    <a href="https://github.com/shivanan/kite">GitHub</a>
+  </nav>
+</header>
+
+<main>
+<h1>Privacy policy</h1>
+  <p class="date">Last changed on 1 January 2027</p>
+  <p class="short">Kite is an app on your Mac. There is no Kite server and no Kite account. Your mail, calendar and login never reach the people who make Kite, so we can't read, sell or lose them.</p>
+
+  <h2>What Kite can access</h2>
+  <p>When you sign in with Google, you allow the copy of Kite on your Mac to:</p>
+  <ul>
+    <li><b>Gmail:</b> read, label, write, send, archive and bin your email. Kite can't delete email permanently.</li>
+    <li><b>Google Calendar, if you connect it:</b> see your calendars, and see, add, change and delete the events on them.</li>
+  </ul>
+  <p>It uses this only to do what you see in the app. You sign in on Google's own page, so Kite never sees your password.</p>
+
+  <h2>What is kept on your Mac</h2>
+  <ul>
+    <li>Your inbox, about the last year of mail, older mail you have opened or searched for, your calendars, drafts, settings, and a list of what Kite did to your mail. These are in <code>~/Library/Application Support/kite</code>.</li>
+    <li>Hourly backups of what Gmail doesn't have, such as drafts and snippets, in the same folder. One a day is kept for two weeks.</li>
+    <li>Your Google login, the client file you signed in with, and any Pangram key, in the macOS Keychain.</li>
+  </ul>
+  <p>The folder can only be opened from your user account on the Mac, but Kite doesn't encrypt it. Turn on FileVault in System Settings to protect it if your Mac is lost or stolen.</p>
+
+  <h2>Who else gets something</h2>
+  <p>Nothing passes through us. What leaves your Mac goes straight to these, and like any website you visit, they see your internet address.</p>
+  <ul>
+    <li><b>Google</b>, to get your mail and calendar and to save your changes.</li>
+    <li><b>GitHub</b>, once a day, to ask whether there is a newer version. The question says nothing about you or your mail. You can turn it off under Status.</li>
+    <li><b>Senders of email</b>, if you show pictures loaded from the web. That can tell them you opened their email, so these pictures stay off until you allow them. Unsubscribing also contacts the sender.</li>
+    <li><b>Claude, ChatGPT or another assistant</b>, if you connect one. This is off at first. The assistant can read mail and events in the accounts you tick, and what it reads goes to the company that runs it. Kite holds back emails it recognises as sign-in codes or password resets, but it won't catch every one.</li>
+    <li><b>Pangram</b>, if you use Check for AI. It gets the text you check, with your own key, and only when you ask.</li>
+  </ul>
+  <p>What those companies do with it is up to their own privacy policies and your settings with them, including whether an AI company may train on it.</p>
+
+  <h2>What we collect</h2>
+  <p>Nothing. Kite has no analytics, advertising or crash reports. We don't use your data to train AI.</p>
+  <p>This website sets no cookies and has no analytics. GitHub hosts it and the downloads, and may record visits, including internet addresses, under <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">its privacy statement</a>. We can see how often each version was downloaded, but not by whom.</p>
+
+  <h2>Removing your data</h2>
+  <ul>
+    <li><b>One account:</b> remove it under Status in Kite. That deletes its mail, login and backups from your Mac. Gmail keeps everything.</li>
+    <li><b>Kite's access:</b> withdraw it in <a href="https://myaccount.google.com/connections">your Google Account</a>.</li>
+    <li><b>Everything:</b> remove your accounts, quit Kite, then delete the app, the folder above, and anything in the Keychain Access app whose name starts with <code>kite.</code></li>
+  </ul>
+  <p>If Kite ever had to repair a damaged mail file, the old one stays in a <code>damaged-…</code> folder there until you delete it.</p>
+
+  <h2>Changes and questions</h2>
+  <p>If this policy changes, the new one will be here with a new date, and <a href="https://github.com/shivanan/kite/commits/main/site/privacy.html">every earlier version</a> stays on GitHub. You can check all of this in <a href="https://github.com/shivanan/kite">the code</a>.</p>
+  <p>Kite is made by Haran Shivanan. Ask questions <a href="https://github.com/shivanan/kite/issues">on GitHub</a>. Everyone can read what you write there, so leave out anything private.</p>
+</main>
+
+<footer class="wrap">
+  <a href="./">Kite</a>
+  <a href="privacy.html">Privacy</a>
+  <a href="terms.html">Terms</a>
+  <a href="https://github.com/shivanan/kite">GitHub</a>
+</footer>
+</body>
+</html>
